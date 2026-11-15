@@ -3125,6 +3125,13 @@ package asaot.three
             return (material.name != null && material.name.length > 0) ? material.name : '(unnamed)';
         }
 
+        public static var _rmSeen:Object;
+
+        public static function clsName(o:Object):String
+        {
+            return o == null ? "null" : getQualifiedClassName(o);
+        }
+
         private function _renderMesh(mesh:Mesh):void
         {
             var geometry:BufferGeometry = mesh.geometry;

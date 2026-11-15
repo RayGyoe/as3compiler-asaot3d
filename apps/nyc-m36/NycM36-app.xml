@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<application xmlns="http://ns.adobe.com/air/application/51.1">
+
+    <!-- Kept at the app root (next to src/) so both launchers agree: adl resolves
+         <content> from here, and `as-aot --air-app` treats this directory as the app
+         root, scanning src/ and writing NycM36.build.json beside it. -->
+
+    <id>com.asaot.three.example.NycM36</id>
+    <filename>NycM36</filename>
+    <name>NycM36</name>
+    <versionNumber>0.0.1</versionNumber>
+
+    <!-- Stage3D needs the extended-desktop profile, direct rendering and a
+         depth/stencil buffer (city depth test + the shadow pass). -->
+    <supportedProfiles>extendedDesktop</supportedProfiles>
+
+    <initialWindow>
+        <content>build/NycM36.swf</content>
+        <renderMode>direct</renderMode>
+        <depthAndStencil>true</depthAndStencil>
+        <!-- Bigger than the other demos on purpose: this one is a city seen from
+             500 m up as often as from eye level, and the fixture's window is 1.8 km
+             across. -->
+        <width>1400</width>
+        <height>860</height>
+        <visible>true</visible>
+        <requestedDisplayResolution>high</requestedDisplayResolution>
+    </initialWindow>
+
+</application>

@@ -19,7 +19,8 @@
     { "id": "geometry", "title": "几何 / 动画 / 阴影 · M11–M13" },
     { "id": "interaction", "title": "交互与状态 · M14–M20" },
     { "id": "widgets", "title": "控件与资产 · M24–M26" },
-    { "id": "shader", "title": "原生着色器与海洋 · M30–M34" }
+    { "id": "shader", "title": "原生着色器与海洋 · M30–M34" },
+    { "id": "showcase", "title": "综合场景 · 复刻" }
   ],
   "demos": [
     { "dir": "rotating-cube", "title": "旋转立方体", "group": "start",
@@ -84,6 +85,9 @@
     { "dir": "shader-m33", "title": "通道能力审计", "group": "shader",
       "blurb": "M33 · 天空与海洋依赖的五项通道能力审计" },
     { "dir": "ocean-m34", "title": "Ultra-Water 完整复刻", "group": "shader",
-      "blurb": "M34 · 大气 / 焦散 / 光束 / 泛光 / 调色，外加一整块真面板" }
+      "blurb": "M34 · 大气 / 焦散 / 光束 / 泛光 / 调色，外加一整块真面板" },
+
+    { "dir": "nyc-m36", "title": "纽约中城街道", "group": "showcase",
+      "blurb": "M36 · 3384 栋真实建筑 / 2100 辆车 / 1260 个行人 / 1213 棵行道树 / 500 座屋顶水塔 + 全城底商 + 路缘与接触阴影，六个观景点 + 步行 + asaotui 控制面板（纯 AGAL，无实例化）" }
   ]
 }

@@ -1,0 +1,11 @@
+# Extra SOURCE ROOTS for this demo, one per line, relative to the asaot3d root.
+#
+# Both backends consume this file (tools/build-demo.sh): --as-class-path for
+# as-aot and -source-path+= for mxmlc, so the demo cannot build on one backend
+# and miss the other.
+#
+# asaotui is a SEPARATE checkout linked in place, never copied here: a copy is a
+# fork (it drifts, and every widget fix would have to be applied twice). Same two
+# roots as apps/panel-m24 and apps/ocean-m34.
+../asaotui/seam
+../asaotui/kit

@@ -77,3 +77,15 @@ apps/*/assets
 # 它是 24 个 demo 的 wasm 打包（约 210 MB），每次都能从源码重建；发布走 gh-pages
 # 分支（tools/publish-web.sh），不入库也不进 main 的提交历史。
 site/
+
+# Windows 构建产物：与上面 macOS 无扩展名可执行文件同口径——Windows 产出 .exe /
+# .lib（导入库）/ aot-icudtl.dat（ICU 数据）。皆可再生成、不入库。上方按名字精确
+# 列出的无扩展名条目是 macOS 形态；这三条通配补齐 Windows 形态。
+*.exe
+*.lib
+aot-icudtl.dat
+
+# 构建期资产暂存副本：as-aot 在 Windows 把 repo assets/ 拷到 app 目录旁的随机名
+# 临时目录（Cu*，Cu + 6 随机字符，形如 mkdtemp），供 app:/assets 解析。每次构建
+# 重建、可丢，不入库（与 apps/*/assets 符号链接同口径）。
+apps/nyc-m36/Cu*/

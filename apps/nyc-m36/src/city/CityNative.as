@@ -1,0 +1,468 @@
+// CityNative -- the city's lit material, expressed as GLSL ES 3.00 for the E6
+// native shader channel.
+//
+// WHY THIS EXISTS. The AGAL standard program is a hand-assembled port of three.js's
+// physical shader squeezed into 512 instructions and eight fragment samplers. It
+// got the city to parity with slop-newyork, but the ceiling is the register file:
+// no shadow map big enough to matter, no per-pixel fog variant that also carries
+// emissive windows, and every new term has to be paid for by deleting another. The
+// native channel removes the ceiling -- the same GLSL three.js writes is what the
+// driver compiles -- so this file is the city's lit surface, written the way it
+// would be written for the web build.
+//
+// WHAT IT REPLACES, EXACTLY. Not the whole renderer: `NativeShaderRenderer` extends
+// `AGALRenderer` and only redirects meshes whose material is a `ShaderMaterial`
+// (three-api-design.md §7.6). Sky dome, HUD, crowd/traffic and every unlit prop stay
+// on the AGAL path, so a regression here can never be "the demo stopped drawing".
+//
+// HOW A MeshStandardMaterial BECOMES NATIVE. It is mirrored, not rewritten:
+// `install()` walks the finished scene graph and swaps each `MeshStandardMaterial`
+// for a `ShaderMaterial` that reads through to the original (`CityNativeSet` syncs
+// the mirror from the source on every scene change). That keeps `City.setNight()`
+// -- which mutates `emissiveIntensity` and `color` on the ORIGINAL materials,
+// because it was written before this channel existed -- working untouched.
+//
+// COLOUR SPACE. Everything here is LINEAR until the last two steps: the engine's
+// `Color.setHex` already converts sRGB->linear, so material and light colours
+// arrive linear; the maps arrive sRGB-encoded (BGRA8 UNORM) and are decoded with
+// the same EOTF the AGAL path uses (`(c + 0.055)/1.055)^2.4`). The output is
+// tone mapped then encoded, which is what AGAL's tail does and what makes the two
+// backends comparable frame for frame.
+//
+// WHAT IS DELIBERATELY NOT HERE YET: the shadow term (the D3D12 shadow map reads
+// back fully occluded -- see this app's README) and the normal map / AO / roughness
+// map slots (the city has no such textures). Both are additive terms at the end of
+// the fragment; adding them cannot change the rest of the chain.
+package city
+{
+    import asaot.three.core.Object3D;
+    import asaot.three.materials.Material;
+    import asaot.three.materials.MeshBasicMaterial;
+    import asaot.three.materials.MeshStandardMaterial;
+    import asaot.three.materials.ShaderMaterial;
+    import asaot.three.objects.Mesh;
+    import asaot.three.textures.Texture;
+
+    public class CityNative
+    {
+        // Vertex stage. `modelMatrix`, `modelViewMatrix`, `projectionMatrix` are the
+        // AUTO uniforms NativeShaderRenderer supplies to every ShaderMaterial, so
+        // they cost nothing here. World position drives fog and the light vector;
+        // the world normal is the model matrix's upper-left 3x3 (the city uses no
+        // non-uniform scale, so `mat3(modelMatrix)` is exact and an inverse-
+        // transpose is unnecessary work).
+        // TEMP probe: the smallest possible native pair, to separate "the channel
+        // plumbed the city wrong" from "the full lit shader is wrong".
+        public static const VSMIN:String =
+            "#version 300 es\n" +
+            "uniform mat4 projectionMatrix;\n" +
+            "uniform mat4 modelViewMatrix;\n" +
+            "in vec3 aPos;\n" +
+            "void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(aPos, 1.0); }\n";
+        public static const FSMIN:String =
+            "#version 300 es\n" +
+            "precision highp float;\n" +
+            "out vec4 fragColor;\n" +
+            "void main() { fragColor = vec4(1.0, 0.0, 1.0, 1.0); }\n";
+        public static const VS:String =
+            "#version 300 es\n" +
+            "layout(location = 0) in vec3 aPos;\n" +
+            "layout(location = 1) in vec3 aNormal;\n" +
+            "layout(location = 2) in vec2 aUV;\n" +
+            "uniform mat4 modelMatrix;\n" +
+            "uniform mat4 modelViewMatrix;\n" +
+            "uniform mat4 projectionMatrix;\n" +
+            "out vec3 vWorld;\n" +
+            "out vec3 vNormal;\n" +
+            "out vec2 vUV;\n" +
+            "out float vDepth;\n" +
+            "void main() {\n" +
+            "  vec4 world = modelMatrix * vec4(aPos, 1.0);\n" +
+            "  vWorld = world.xyz;\n" +
+            "  vNormal = mat3(modelMatrix) * aNormal;\n" +
+            "  vUV = aUV;\n" +
+            "  vec4 mv = modelViewMatrix * vec4(aPos, 1.0);\n" +
+            "  vDepth = -mv.z;\n" +
+            "  gl_Position = projectionMatrix * mv;\n" +
+            "}\n";
+
+        // Fragment stage. The term order is three.js's, not an optimiser's:
+        // base colour -> direct (sun + fill) -> indirect (ambient) -> emissive ->
+        // fog -> tone map -> encode. Fog is mixed in LINEAR space before the tone
+        // operator, exactly like the AGAL path, because the fog colour IS the sky
+        // horizon and encoding twice would grey the whole skyline.
+        public static const FS:String =
+            "#version 300 es\n" +
+            "precision highp float;\n" +
+            "in vec3 vWorld;\n" +
+            "in vec3 vNormal;\n" +
+            "in vec2 vUV;\n" +
+            "in float vDepth;\n" +
+            "uniform vec3 uColor;\n" +
+            "uniform float uOpacity;\n" +
+            "uniform vec3 uEmissive;\n" +
+            "uniform float uEmissiveIntensity;\n" +
+            "uniform float uRoughness;\n" +
+            "uniform float uMetalness;\n" +
+            "uniform float uAlphaTest;\n" +
+            "uniform int uHasMap;\n" +
+            "uniform int uHasEmissiveMap;\n" +
+            "uniform sampler2D uMap;\n" +
+            "uniform sampler2D uEmissiveMap;\n" +
+            "uniform vec3 uSunDir;\n" +
+            "uniform vec3 uSunColor;\n" +
+            "uniform vec3 uFillDir;\n" +
+            "uniform vec3 uFillColor;\n" +
+            "uniform vec3 uAmbient;\n" +
+            "uniform vec3 cameraPosition;\n" +
+            "uniform sampler2D uEnvMap;\n" +
+            "uniform int uHasEnv;\n" +
+            "uniform float uEnvIntensity;\n" +
+            // The sun's shadow map (CityShadow renders it into an R32F target).
+            // uShadowMatrix is bias * lightVP, so the lookup is one mat4 multiply
+            // of the world position; the ortho w is 1 and needs no divide.
+            "uniform sampler2D uShadowMap;\n" +
+            "uniform mat4 uShadowMatrix;\n" +
+            "uniform int uShadowOn;\n" +
+            "uniform float uShadowBias;\n" +
+            "uniform float uShadowNormalBias;\n" +
+            "uniform float uShadowTexel;\n" +
+            "uniform int uFogOn;\n" +
+            "uniform vec3 uFogColor;\n" +
+            "uniform float uFogNear;\n" +
+            "uniform float uFogFar;\n" +
+            "uniform float uExposure;\n" +
+            // Planar reflection of the scene across the road plane (CityReflection
+            // renders a mirror camera into uReflectionMap). Sampled in screen space
+            // and blended in DISPLAY space so the reflection -- already tone-mapped
+            // and sRGB-encoded in its own pass -- is not tone-mapped a second time.
+            "uniform sampler2D uReflectionMap;\n" +
+            "uniform int uHasReflection;\n" +
+            "uniform vec2 uResolution;\n" +
+            "uniform float uReflectStrength;\n" +
+            // Screen-space half-length of the vertical smear applied to the mirror
+            // target. Wet asphalt is NOT a mirror: the micro-roughness stretches a
+            // reflection along the view direction, which on screen is vertical.
+            "uniform float uReflectBlur;\n" +
+            "out vec4 fragColor;\n" +
+            "const float PI = 3.141592653589793;\n" +
+            "vec3 srgbToLinear(vec3 c) {\n" +
+            "  return pow((c + 0.055) / 1.055, vec3(2.4));\n" +
+            "}\n" +
+            "vec3 linearToSrgb(vec3 c) {\n" +
+            "  c = clamp(c, 0.0, 1.0);\n" +
+            "  return clamp(pow(c, vec3(1.0 / 2.4)) * 1.055 - 0.055, 0.0, 1.0);\n" +
+            "}\n" +
+            "const mat3 ACES_IN = mat3(0.59719, 0.07600, 0.02840,\n" +
+            "                          0.35458, 0.90834, 0.13383,\n" +
+            "                          0.04823, 0.01566, 0.83777);\n" +
+            "const mat3 ACES_OUT = mat3(1.60475, -0.10208, -0.00327,\n" +
+            "                          -0.53108, 1.10813, -0.07276,\n" +
+            "                          -0.07367, -0.00605, 1.07602);\n" +
+            "vec3 acesFilmic(vec3 c) {\n" +
+            "  c = ACES_IN * c;\n" +
+            "  vec3 a = c * (c + 0.0245786) - 0.000090537;\n" +
+            "  vec3 b = c * (0.983729 * c + 0.4329510) + 0.238081;\n" +
+            "  return clamp(ACES_OUT * (a / b), 0.0, 1.0);\n" +
+            "}\n" +
+            "float D_GGX(float NoH, float a) {\n" +
+            "  float c = (NoH * a * a - NoH) * NoH + 1.0;\n" +
+            "  return a * a / (PI * c * c);\n" +
+            "}\n" +
+            "float V_GGX(float NoL, float NoV, float a) {\n" +
+            "  float a2 = a * a;\n" +
+            "  float gv = NoL * sqrt(NoV * NoV * (1.0 - a2) + a2);\n" +
+            "  float gl = NoV * sqrt(NoL * NoL * (1.0 - a2) + a2);\n" +
+            "  return 0.5 / max(gv + gl, 1e-6);\n" +
+            "}\n" +
+            "vec3 F_Schlick(vec3 f0, float VoH) {\n" +
+            "  float f = pow(1.0 - VoH, 5.0);\n" +
+            "  return f0 + (vec3(1.0) - f0) * f;\n" +
+            "}\n" +
+            "vec3 directLight(vec3 N, vec3 V, vec3 L, vec3 rColor, vec3 f0,\n" +
+            "                 vec3 diffuse, float roughness) {\n" +
+            "  float NoL = dot(N, L);\n" +
+            "  if (NoL <= 0.0) return vec3(0.0);\n" +
+            "  vec3 H = normalize(L + V);\n" +
+            "  float NoV = max(dot(N, V), 1e-4);\n" +
+            "  float NoH = max(dot(N, H), 0.0);\n" +
+            "  float VoH = max(dot(V, H), 0.0);\n" +
+            "  float alpha = max(roughness * roughness, 1e-4);\n" +
+            "  vec3 F = F_Schlick(f0, VoH);\n" +
+            "  float D = D_GGX(NoH, alpha);\n" +
+            "  float Vis = V_GGX(NoL, NoV, alpha);\n" +
+            "  vec3 specular = D * Vis * F;\n" +
+            "  vec3 kd = vec3(1.0) - F;\n" +
+            "  return (kd * diffuse / PI + specular) * rColor * NoL;\n" +
+            "}\n" +
+            // Shadow lookup. The receiver is offset along its normal (normalBias,
+            // world units) before projecting, which keeps a grazing facade from
+            // shadowing itself; the constant bias then nudges the compared depth.
+            // 3x3 PCF over point-sampled float depth: the map is NOT bilinear
+            // filtered (interpolating two depths across a silhouette is wrong),
+            // the softening comes from averaging nine binary comparisons instead.
+            // Outside the light frustum the term is 1 (lit) -- the cascade only
+            // covers the shot's extent, and the fog hides the boundary.
+            "float shadowTerm(vec3 wp, vec3 N) {\n" +
+            "  if (uShadowOn == 0) return 1.0;\n" +
+            "  vec4 sc = uShadowMatrix * vec4(wp + N * uShadowNormalBias, 1.0);\n" +
+            "  if (sc.x < 0.0 || sc.x > 1.0 || sc.y < 0.0 || sc.y > 1.0 || sc.z > 1.0) return 1.0;\n" +
+            "  float ref = sc.z + uShadowBias;\n" +
+            "  float sum = 0.0;\n" +
+            "  for (int y = -1; y <= 1; y++) {\n" +
+            "    for (int x = -1; x <= 1; x++) {\n" +
+            "      float d = texture(uShadowMap, sc.xy + vec2(float(x), float(y)) * uShadowTexel).r;\n" +
+            "      sum += ref > d ? 0.0 : 1.0;\n" +
+            "    }\n" +
+            "  }\n" +
+            "  return sum / 9.0;\n" +
+            "}\n" +
+            // ---- wet-road helpers
+            //
+            // WHY A BLUR AT ALL. A sharp mirror sample reads as glass, not water. Real
+            // wet asphalt is micro-rough, so the reflected scene is smeared along the
+            // view direction; on a road seen from standing height that smear is
+            // (almost exactly) vertical in screen space, so four extra taps offset in
+            // uv.y -- widening with distance, where the grazing angle compresses the
+            // reflected detail the most -- buy the look for five fetches.
+            //
+            // WHY A WETNESS MASK. The reference's road is not uniformly wet: the
+            // reflection appears in patches and disappears where the asphalt is dry.
+            // Two octaves of a value hash over WORLD x-z give a stationary patch
+            // pattern (it does not swim when the camera moves, unlike a screen-space
+            // mask), and dry patches simply keep their lit asphalt colour.
+            "float wetHash(vec2 p) {\n" +
+            "  return fract(sin(dot(p, vec2(41.31, 289.17))) * 43758.5453);\n" +
+            "}\n" +
+            "float wetNoise(vec2 p) {\n" +
+            "  vec2 i = floor(p); vec2 f = fract(p);\n" +
+            "  f = f * f * (3.0 - 2.0 * f);\n" +
+            "  float a = wetHash(i);\n" +
+            "  float b = wetHash(i + vec2(1.0, 0.0));\n" +
+            "  float c = wetHash(i + vec2(0.0, 1.0));\n" +
+            "  float d = wetHash(i + vec2(1.0, 1.0));\n" +
+            "  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);\n" +
+            "}\n" +
+            "vec3 wetReflection(vec2 suv, float spread) {\n" +
+            "  vec3 c = texture(uReflectionMap, suv).rgb * 0.4;\n" +
+            "  c += texture(uReflectionMap, suv + vec2(0.0, spread)).rgb * 0.2;\n" +
+            "  c += texture(uReflectionMap, suv - vec2(0.0, spread)).rgb * 0.2;\n" +
+            "  c += texture(uReflectionMap, suv + vec2(0.0, spread * 2.0)).rgb * 0.1;\n" +
+            "  c += texture(uReflectionMap, suv - vec2(0.0, spread * 2.0)).rgb * 0.1;\n" +
+            "  return c;\n" +
+            "}\n" +
+            "void main() {\n" +
+            "  vec3 texel = vec3(1.0);\n" +
+            "  float alpha = uOpacity;\n" +
+            "  if (uHasMap != 0) {\n" +
+            "    vec4 t = texture(uMap, vUV);\n" +
+            "    texel = srgbToLinear(t.rgb);\n" +
+            "    alpha *= t.a;\n" +
+            "  }\n" +
+            "  if (alpha < uAlphaTest) discard;\n" +
+            "  vec3 albedo = uColor * texel;\n" +
+            "  vec3 N = normalize(vNormal);\n" +
+            "  vec3 V = normalize(cameraPosition - vWorld);\n" +
+            "  if (dot(N, V) < 0.0) N = -N;\n" +
+            "  vec3 f0 = mix(vec3(0.04), albedo, uMetalness);\n" +
+            "  vec3 diffuse = albedo * (1.0 - uMetalness);\n" +
+            "  float sh = shadowTerm(vWorld, N);\n" +
+            "  vec3 color = vec3(0.0);\n" +
+            // Only the sun is shadowed; the fill is the shadowless sky stand-in.
+            "  color += directLight(N, V, uSunDir, uSunColor, f0, diffuse, uRoughness) * sh;\n" +
+            "  color += directLight(N, V, uFillDir, uFillColor, f0, diffuse, uRoughness);\n" +
+            "  color += uAmbient * diffuse / PI;\n" +
+            "  if (uHasEnv != 0) {\n" +
+            "    // Equirectangular lookup of the sky dome texture. R.y = +1 is the zenith and\n" +
+            "    // SphereGeometry's v = 0 is the zenith too, so the acos term needs no flip.\n" +
+            "    // Mirror term only: an irradiance term would double-count the ambient the\n" +
+            "    // lighting rig already supplies (three.js keeps IBL and AmbientLight apart;\n" +
+            "    // here both come from the same sky), so the probe is the specular half of the\n" +
+            "    // split sum. One mip, no chain -- roughness instead scales uEnvIntensity.\n" +
+            "    // \n" +
+            "    vec3 R = reflect(-V, N);\n" +
+            "    vec2 euv = vec2(atan(R.z, R.x) / (2.0 * PI) + 0.5,\n" +
+            "                    acos(clamp(R.y, -1.0, 1.0)) / PI);\n" +
+            "    vec3 env = srgbToLinear(texture(uEnvMap, euv).rgb);\n" +
+            "    float envVoH = max(dot(N, V), 0.0);\n" +
+            // On the road the planar reflection already carries the reflected sky
+            // (that is what its target was rendered from), so adding the probe on
+            // top would count the same radiance twice -- the same mistake the
+            // diffuse*0.35 term made, one term over. The probe keeps serving every
+            // surface that has no mirror pass, which is all the rest.
+            "    float envW = uHasReflection != 0 ? 0.0 : 1.0;\n" +
+            "    color += env * F_Schlick(f0, envVoH) * uEnvIntensity * envW;\n" +
+            "  }\n" +
+            "  if (uHasEmissiveMap != 0) {\n" +
+            "    vec3 e = srgbToLinear(texture(uEmissiveMap, vUV).rgb);\n" +
+            "    color += uEmissive * e * uEmissiveIntensity;\n" +
+            "  } else {\n" +
+            "    color += uEmissive * uEmissiveIntensity;\n" +
+            "  }\n" +
+            "  if (uFogOn != 0) {\n" +
+            "    float f = smoothstep(uFogNear, uFogFar, vDepth);\n" +
+            "    color = mix(color, uFogColor, f);\n" +
+            "  }\n" +
+            "  color = acesFilmic(color * uExposure);\n" +
+            "  vec3 outSrgb = linearToSrgb(color);\n" +
+            "  if (uHasReflection != 0) {\n" +
+            "    vec2 suv = gl_FragCoord.xy / uResolution;\n" +
+            // Grazing angle both widens the smear and lengthens it: the same surface
+            // detail is compressed into fewer screen pixels the further away it is.
+            "    float smear = uReflectBlur * clamp(1.0 + vDepth * 0.006, 1.0, 3.0);\n" +
+            "    vec3 reflSrgb = wetReflection(suv, smear);\n" +
+            "    float fres = F_Schlick(vec3(0.04), max(dot(N, V), 0.0)).r;\n" +
+            "    float wet = wetNoise(vWorld.xz * 0.16) * 0.62 + wetNoise(vWorld.xz * 0.85) * 0.38;\n" +
+            "    wet = mix(0.30, 1.0, smoothstep(0.34, 0.72, wet));\n" +
+            "    outSrgb = mix(outSrgb, reflSrgb, clamp(fres * uReflectStrength * wet, 0.0, 0.85));\n" +
+            "  }\n" +
+            "  fragColor = vec4(outSrgb, alpha);\n" +
+            "}\n";
+
+
+        // ---- the unlit pass: sky dome, billboards, lamp heads, subway mouths, crown
+        //
+        // WHY THESE ALSO RUN THROUGH THE NATIVE CHANNEL. They are MeshBasicMaterial, so
+        // they need no lighting -- but leaving them on AGAL keeps a SECOND renderer live
+        // in the same frame, and that is not free: every channel switch re-enters
+        // Context3D_submit, which rebinds the AGAL program's t0..t7, re-validates its
+        // sampler flags and can fire the AGAL lazy compile. With these nine draws on the
+        // native path the frame has exactly one renderer, and `calls=` (the AGAL counter)
+        // goes to 0 -- which is also the cleanest possible proof that nothing fell back.
+        //
+        // The tail is three.js's: fog -> ACES(exposure) -> sRGB, the same order the lit
+        // shader uses, so an unlit surface and a lit one agree on how a colour leaves
+        // the pipeline.
+        public static const UNLIT_VS:String =
+            "#version 300 es\n" +
+            "in vec3 aPos;\n" +
+            "in vec2 aUV;\n" +
+            "uniform mat4 projectionMatrix;\n" +
+            "uniform mat4 modelViewMatrix;\n" +
+            "out vec2 vUV;\n" +
+            "out float vDepth;\n" +
+            "void main() {\n" +
+            "  vec4 mv = modelViewMatrix * vec4(aPos, 1.0);\n" +
+            "  vDepth = -mv.z;\n" +
+            "  vUV = aUV;\n" +
+            "  gl_Position = projectionMatrix * mv;\n" +
+            "}\n";
+
+        public static const UNLIT_FS:String =
+            "#version 300 es\n" +
+            "precision highp float;\n" +
+            "in vec2 vUV;\n" +
+            "in float vDepth;\n" +
+            "uniform vec3 uColor;\n" +
+            "uniform float uOpacity;\n" +
+            "uniform float uAlphaTest;\n" +
+            "uniform int uHasMap;\n" +
+            "uniform sampler2D uMap;\n" +
+            "uniform int uFogOn;\n" +
+            "uniform vec3 uFogColor;\n" +
+            "uniform float uFogNear;\n" +
+            "uniform float uFogFar;\n" +
+            // WHY NO TONE MAPPING ON THE UNLIT PASS. These surfaces carry colours
+            // authored as final pixels: the sky gradient is painted straight into a
+            // BitmapData, the LED walls and shop fascia are sRGB bitmaps, and the
+            // lamp heads are one flat value. Running them through ACES(exposure) --
+            // which the lit pass needs -- lifted the sky about 30 code values
+            // towards white and greyed the blue out of it (measured at one pixel:
+            // 166,195,217 -> 199,219,233). So this pass is a straight multiply plus
+            // a fog mix, and its output is already display-referred; that also means
+            // it declares no uExposure at all (a uniform the compiler drops cannot
+            // be set -- as_shader_set_uniform_vec would throw ArgumentError 2008).
+            "out vec4 fragColor;\n" +
+            "void main() {\n" +
+            "  vec3 color = uColor;\n" +
+            "  float alpha = uOpacity;\n" +
+            "  if (uHasMap != 0) {\n" +
+            "    vec4 t = texture(uMap, vUV);\n" +
+            "    color *= t.rgb;\n" +
+            "    alpha *= t.a;\n" +
+            "  }\n" +
+            "  if (alpha < uAlphaTest) discard;\n" +
+            "  if (uFogOn != 0) {\n" +
+            "    float f = smoothstep(uFogNear, uFogFar, vDepth);\n" +
+            "    color = mix(color, uFogColor, f);\n" +
+            "  }\n" +
+            "  fragColor = vec4(color, alpha);\n" +
+            "}\n";
+
+
+        // Walk a finished scene graph and mirror every lit material. Returns the set
+        // to sync (empty when the build has no native channel -- then nothing is
+        // swapped and the AGAL path draws the city exactly as before).
+        public static function install(root:Object3D):CityNativeSet
+        {
+            var set:CityNativeSet = new CityNativeSet();
+            addTree(set, root);
+            return set;
+        }
+
+        // Mirror every lit mesh under `root` into `set`. Separate from install() because
+        // the city is NOT the whole scene: Traffic and Crowd build their meshes in the
+        // same frame but after `_city.root` exists, and leaving them out meant their
+        // MeshStandardMaterials kept drawing through the AGAL standard program -- a
+        // measured 19 AGAL draws per frame next to the 31 native ones, which looked
+        // exactly like "the native channel is not used".
+        public static function addTree(set:CityNativeSet, root:Object3D):void
+        {
+            if (set == null || root == null) return;
+            root.traverse(function(o:Object3D):void
+            {
+                var mesh:Mesh = o as Mesh;
+                if (mesh == null) return;
+                var std:MeshStandardMaterial = mesh.material as MeshStandardMaterial;
+                if (std != null)
+                {
+                    var mirror:ShaderMaterial = set.mirror(std);
+                    if (mirror != null) mesh.material = mirror;
+                    return;
+                }
+                // Unlit surfaces (sky dome, billboards, lamp heads, subway mouths,
+                // crowns) have their own mirror: same channel, no lighting terms.
+                var basic:MeshBasicMaterial = mesh.material as MeshBasicMaterial;
+                if (basic == null) return;
+                var um:ShaderMaterial = set.mirrorBasic(basic);
+                if (um != null) mesh.material = um;
+            });
+        }
+
+        // The sampler state for a map, taken from the TEXTURE's own fields rather than
+        // guessed. Returns the channel's general `wrap/filter/mip` token.
+        //
+        // WHY IT IS NOT JUST "repeat". Every one of these three axes has a wrong answer
+        // that is invisible in a screenshot until it is very visible:
+        //   * wrap -- a facade tiled 40 times across an 80 m wall needs RepeatWrapping,
+        //     the storefront strip is clamped in T;
+        //   * mip  -- a tiled road without a chain moires at distance, while a mip
+        //     filter on a texture that has NO chain makes the backend drop the whole
+        //     draw (AIR's rule, and the native channel inherits it -- the 4x64 signal
+        //     strip is `generateMipmaps = false`, and asking for mips on it deleted the
+        //     entire street light);
+        //   * filter -- nearest minification is nearest, not linear.
+        // So the token is derived, and the renderer executes it verbatim.
+        public static function samplerModeFor(map:Texture):String
+        {
+            if (map == null) return "";
+            var repeat:Boolean = (map.wrapS == Texture.RepeatWrapping || map.wrapT == Texture.RepeatWrapping);
+            var nearest:Boolean = (map.minFilter == Texture.NearestFilter
+                                   || map.minFilter == Texture.NearestMipmapNearestFilter
+                                   || map.minFilter == Texture.NearestMipmapLinearFilter);
+            // A 1x1 has no chain to build, so a mip filter on it would drop the draw
+            // (this is the same trap AGALRenderer's upload path documents).
+            var sized:Boolean = (map.image == null
+                                 || map.image.width > 1 || map.image.height > 1);
+            var mip:String = "none";
+            if (map.generateMipmaps && sized)
+            {
+                if (map.minFilter == Texture.LinearMipmapLinearFilter
+                    || map.minFilter == Texture.NearestMipmapLinearFilter) mip = "linear";
+                else if (map.minFilter == Texture.LinearMipmapNearestFilter
+                         || map.minFilter == Texture.NearestMipmapNearestFilter) mip = "nearest";
+            }
+            return (repeat ? "repeat" : "clamp") + "/" + (nearest ? "nearest" : "linear") + "/" + mip;
+        }
+    }
+}

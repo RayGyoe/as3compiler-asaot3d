@@ -1,0 +1,141 @@
+// NycPanelView -- the control panel's description (asaotui, linked in place).
+//
+// The tree is DESCRIBED, not built: render() returns a fresh Node tree and
+// asaot.ui reconciles it against the retained one, so widget instances (and their
+// drag state) survive a re-description. Every control therefore carries a stable
+// `key` -- without one the reconciler matches positionally and a click that
+// inserted a row would re-create the slider under the pointer.
+//
+// WHERE IT SITS: the root is the full stage and the panel is pushed to the right
+// edge, which leaves the top-left Stats HUD and the whole 3D view uncovered. That
+// is the same split a three.js example makes between stats.js and lil-gui, and it
+// is the seat asaot3d reserved for panels (README §8).
+package city
+{
+    import asaot.ui.ButtonNode;
+    import asaot.ui.Dirty;
+    import asaot.ui.Node;
+    import asaot.ui.View;
+    import asaot.ui.button;
+    import asaot.ui.checkbox;
+    import asaot.ui.column;
+    import asaot.ui.divider;
+    import asaot.ui.row;
+    import asaot.ui.select;
+    import asaot.ui.slider;
+    import asaot.ui.text;
+    import asaot.ui.style.Length;
+
+    public class NycPanelView extends View
+    {
+        public static const PANEL_W:Number = 268;
+        public static const PANEL_PAD:Number = 14;
+        public static const PANEL_GAP:Number = 8;
+
+        private var state:NycPanelState;
+        private var changed:Function;
+        private var _stageW:Number = 1280;
+        private var _stageH:Number = 720;
+
+        public function NycPanelView(state:NycPanelState, changed:Function):void
+        {
+            super();
+            this.state = state;
+            this.changed = changed;
+        }
+
+        // Called from the app's createScene() and onViewportResize(). The width is
+        // what the pointer guard needs; the height is kept for the same reason the
+        // ocean panel keeps it (a staged future scroll view), not used yet.
+        public function setStageSize(w:int, h:int):void
+        {
+            _stageW = w;
+            _stageH = h;
+        }
+
+        // DOES THE PANEL OWN THIS POINTER? Read by `OrbitControls.pointerFilter`,
+        // the AIR stand-in for the DOM layering that keeps three.js's GUI out of
+        // the canvas's pointer stream: in AIR the panel's mouse-down bubbles to the
+        // same `stage` listener that orbits the camera, so dragging a slider would
+        // also rotate the city.
+        //
+        // It answers from LAYOUT, not from a hit test on a display object, because
+        // an open dropdown is hoisted onto the stage container (SelectWidget.
+        // liftForPopup) and is therefore not a descendant of the panel box. The
+        // panel is full-height and right-aligned, so the answer is one compare.
+        public function blocksPointer(x:Number, y:Number):Boolean
+        {
+            return x >= _stageW - PANEL_W;
+        }
+
+        public override function render():Node
+        {
+            var s:NycPanelState = this.state;
+            var cb:Function = this.changed;
+
+            return row({ flexDirection: "row", justifyContent: "flex-end",
+                         size: [Length.pct(1), Length.pct(1)] }, [
+                column({ key: "panel", width: Length.px(PANEL_W), height: Length.pct(1),
+                         background: 0x0C1017, padding: PANEL_PAD, gap: PANEL_GAP,
+                         borderWidths: [0, 0, 0, 1], borderColor: 0x1E2634,
+                         text: { color: 0xC9D2E0 } }, [
+                    text("SLOP NEW YORK", { text: { fontSize: 13, fontWeight: "bold",
+                                                    color: 0xEDF2F8 } }),
+                    text("asaotui · linked in place", { text: { fontSize: 10, color: 0x6E7A90 } }),
+                    divider({ size: [Length.pct(1), Length.px(1)], background: 0x1E2634 }),
+
+                    // ---- clock ------------------------------------------------
+                    text("CLOCK", { text: { fontSize: 9, fontWeight: "bold", color: 0x5C6779 } }),
+                    slider(timeLabel(s.hour), { key: "hour", value: s.hour01(),
+                        onChange: function (v:Number):void { s.setHour01(v); cb(Dirty.ALL); } }),
+                    slider("Glow " + round2(s.glow), { key: "glow", value: s.glow01(),
+                        onChange: function (v:Number):void { s.setGlow01(v); cb(Dirty.ALL); } }),
+
+                    // ---- street ----------------------------------------------
+                    text("STREET", { text: { fontSize: 9, fontWeight: "bold", color: 0x5C6779 } }),
+                    slider("Traffic " + int(s.traffic * 100) + "%", { key: "traffic",
+                        value: s.traffic,
+                        onChange: function (v:Number):void { s.traffic = v; cb(Dirty.ALL); } }),
+                    slider("Pedestrians " + int(s.crowd * 100) + "%", { key: "crowd",
+                        value: s.crowd,
+                        onChange: function (v:Number):void { s.crowd = v; cb(Dirty.ALL); } }),
+
+                    // ---- atmosphere ------------------------------------------
+                    text("ATMOSPHERE", { text: { fontSize: 9, fontWeight: "bold", color: 0x5C6779 } }),
+                    checkbox({ key: "fog", label: "Haze", checked: s.fogOn,
+                               onChange: function (v:Boolean):void { s.fogOn = v; cb(Dirty.ALL); } }),
+                    slider("Visibility " + int(s.fogScale * 100) + "%", { key: "fogS",
+                        value: s.fogScale01(),
+                        onChange: function (v:Number):void { s.setFogScale01(v); cb(Dirty.ALL); } }),
+                    checkbox({ key: "shadow", label: "Sun shadows",
+                               checked: s.shadows,
+                               onChange: function (v:Boolean):void { s.shadows = v; cb(Dirty.ALL); } }),
+
+                    // ---- camera ----------------------------------------------
+                    text("CAMERA", { text: { fontSize: 9, fontWeight: "bold", color: 0x5C6779 } }),
+                    select({ key: "view", value: NycPanelState.VIEWS[s.view],
+                             options: NycPanelState.VIEWS, width: PANEL_W - 2 * PANEL_PAD,
+                             onSelect: function (i:int):void { s.pickView(i); cb(Dirty.ALL); } }),
+                    button({ key: "reset", label: "Reset",
+                             onClick: function ():void { s.reset(); cb(Dirty.ALL); } })
+                ])
+            ]);
+        }
+
+        private static function round2(v:Number):String
+        {
+            return String(Math.round(v * 100) / 100);
+        }
+
+        // "18:30" -- the same clock the HUD prints, so the slider label and the HUD
+        // cannot disagree about what hour it is.
+        private static function timeLabel(h:Number):String
+        {
+            var hh:int = int(h);
+            var mm:int = int((h - hh) * 60 + 0.5);
+            if (mm >= 60) { mm -= 60; hh = (hh + 1) % 24; }
+            var s:String = (mm < 10) ? ("0" + mm) : String(mm);
+            return "Time " + hh + ":" + s;
+        }
+    }
+}

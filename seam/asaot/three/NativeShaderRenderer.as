@@ -39,6 +39,7 @@
 // otherwise indistinguishable from a math bug.
 package asaot.three
 {
+    import flash.display.BitmapData;
     import flash.display3D.Context3D;
     import flash.display3D.Context3DTextureFormat;
     import flash.display3D.Context3DVertexBufferFormat;
@@ -186,6 +187,7 @@ package asaot.three
         // ------------------------------------------------------------------
         override protected function _drawShaderMaterial(mesh:Mesh, material:ShaderMaterial):void
         {
+
             if (material.lights)
             {
                 this._warn("lights", "ShaderMaterial.lights = true is not implemented by the native " +
@@ -253,19 +255,39 @@ package asaot.three
                 var unit:int = int(t["slot"]);
                 // One canonical token per state, so the comparison is a string identity
                 // check rather than three branches.
+                //
+                // THREE SHORTHANDS, ONE GENERAL FORM. "repeat" and "repeat-nearest" are
+                // the two the ocean shaders use; a texture that asks for anything else
+                // -- clamp-wrapped WITH a mip chain, a nearest-minified strip without
+                // one -- cannot be expressed by either, and reading the absent token as
+                // "clamp/linear/no-mip" silently turns its mip filter off (visible as
+                // moire) or, worse, leaves a mip filter on a chain-less texture, which
+                // makes the backend DROP the draw (AIR's own rule). So the general form
+                // is `wrap/filter/mip`, e.g. "clamp/linear/linear", and it comes from
+                // the Texture's own fields.
+                var wrapMode:String = "clamp";
+                var filterMode:String = "linear";
+                var mipMode:String = "none";
                 var state:String;
-                if (mode == "repeat") state = "repeat";
-                else if (mode == "repeat-nearest") state = "repeat-nearest";
-                else state = "clamp";
+                if (mode.indexOf("/") > 0) {
+                    var parts:Array = mode.split("/");
+                    wrapMode = String(parts[0]);
+                    filterMode = String(parts[1]);
+                    mipMode = String(parts[2]);
+                    state = mode;
+                } else if (mode == "repeat") {
+                    wrapMode = "repeat"; filterMode = "linear"; mipMode = "linear";
+                    state = "repeat";
+                } else if (mode == "repeat-nearest") {
+                    wrapMode = "repeat"; filterMode = "nearest"; mipMode = "nearest";
+                    state = "repeat-nearest";
+                } else {
+                    state = "clamp";
+                }
                 var key:int = stage * 32 + unit;
                 if (_samplerInstalled[key] == state) continue;
                 _samplerInstalled[key] = state;
-                if (mode == "repeat")
-                    _fnSetSamplerState(stage, unit, "repeat", "linear", "linear");
-                else if (mode == "repeat-nearest")
-                    _fnSetSamplerState(stage, unit, "repeat", "nearest", "nearest");
-                else
-                    _fnSetSamplerState(stage, unit, "clamp", "linear", "none");
+                _fnSetSamplerState(stage, unit, wrapMode, filterMode, mipMode);
             }
         }
 
@@ -509,7 +531,6 @@ package asaot.three
 
             var baseType:int = int(spec["baseType"]);
             var want:int = int(spec["components"]) * int(spec["size"]);
-
             if (value is Vector.<Number> || value is Array)
             {
                 var v:Vector.<Number> = (value is Vector.<Number>) ? Vector.<Number>(value) : this._toNumbers(value);
@@ -592,13 +613,23 @@ package asaot.three
                 _meshes[mesh] = b;
             }
 
-            if (b["vbo"] == null || b["positionVersion"] != position.version || b["count"] != position.count)
+            // Re-upload into the SAME buffer when only the contents changed. Traffic and
+            // Crowd bump their attributes every frame (that is what makes the cars
+            // move), and creating a VertexBuffer3D per frame per mesh means a D3D12
+            // resource creation per frame per mesh -- measured before this branch
+            // existed: the dynamic meshes still drew, they just cost a buffer each.
+            if (b["vbo"] == null || b["count"] != position.count)
             {
                 var vbo:VertexBuffer3D = _context.createVertexBuffer(position.count, position.itemSize);
                 vbo.uploadFromVector(position.array, 0, position.count);
                 b["vbo"] = vbo;
                 b["positionVersion"] = position.version;
                 b["count"] = position.count;
+            }
+            else if (b["positionVersion"] != position.version)
+            {
+                VertexBuffer3D(b["vbo"]).uploadFromVector(position.array, 0, position.count);
+                b["positionVersion"] = position.version;
             }
 
             // Non-indexed geometry: Stage3D has no drawArrays, so the implicit
@@ -616,13 +647,18 @@ package asaot.three
                     b["indexVersion"] = -1;
                 }
             }
-            else if (b["ibo"] == null || b["indexVersion"] != index.version || b["indexCount"] != index.count)
+            else if (b["ibo"] == null || b["indexCount"] != index.count)
             {
                 var ibo:IndexBuffer3D = _context.createIndexBuffer(index.count, "staticDraw");
                 ibo.uploadFromVector(this._toUints(index.array), 0, index.count);
                 b["ibo"] = ibo;
                 b["indexVersion"] = index.version;
                 b["indexCount"] = index.count;
+            }
+            else if (b["indexVersion"] != index.version)
+            {
+                IndexBuffer3D(b["ibo"]).uploadFromVector(this._toUints(index.array), 0, index.count);
+                b["indexVersion"] = index.version;
             }
             return b;
         }
@@ -682,8 +718,15 @@ package asaot.three
             var perGeometry:Object = _attrCache[geometry];
             if (perGeometry == null) { perGeometry = {}; _attrCache[geometry] = perGeometry; }
             var rec:Object = perGeometry[key];
-            if (rec != null && rec["version"] == attr.version && rec["count"] == attr.count)
+            if (rec != null && rec["count"] == attr.count)
             {
+                // Same size, new contents (a dynamic mesh): re-upload in place rather
+                // than allocate a buffer per frame.
+                if (rec["version"] != attr.version)
+                {
+                    VertexBuffer3D(rec["buffer"]).uploadFromVector(attr.array, 0, attr.count);
+                    rec["version"] = attr.version;
+                }
                 return rec["buffer"];
             }
             var buf:VertexBuffer3D = _context.createVertexBuffer(attr.count, attr.itemSize);
@@ -710,16 +753,39 @@ package asaot.three
         // whole point of the texture layer -- it is backend-agnostic). So a native
         // sampler needs the same upload the AGAL path does, keyed on
         // Texture.version so a `needsUpdate` re-uploads.
+        // Row order and the mip chain come from the TEXTURE, exactly as they do on
+        // the AGAL path; only the upload differs.
+        //
+        // Both mattered the first time a real textured scene came through this
+        // channel (nyc-m36). Stage3D's t=0 is the bitmap's top row, three.js's
+        // flipY=true means t=0 is the bottom, so skipping the flip mirrors every
+        // facade vertically -- invisible on a 1x1 and on the procedural quad that
+        // shader-m30 draws, obvious on a window grid. And a sampled texture is
+        // created with optimizeForRenderToTexture=false, i.e. NO mip storage, so a
+        // road tiled across 1.8 km shimmered into moire: the chain has to be
+        // uploaded level by level (AGALRenderer.uploadMipChain), not requested.
         private function _ensureTexture(tex:Texture):TextureBase
         {
             if (tex == null || tex.image == null) return null;
             var rec:Object = _textures[tex];
             if (rec != null && rec["version"] == tex.version) return TextureBase(rec["gpu"]);
 
+            var bmp:BitmapData = tex.image;
+            var mip:String = AGALRenderer.mipFilterFor(tex.minFilter, tex.generateMipmaps);
+            // A 1x1 image has no chain (mipLevelCount(1,1) == 1) and a mip filter on
+            // a chain-less texture drops the draw, so ask for no mip filter there.
+            if (bmp.width <= 1 && bmp.height <= 1) mip = "mipnone";
+            var wantsChain:Boolean = mip != "mipnone";
             var gpu:flash.display3D.textures.Texture = _context.createTexture(
-                tex.image.width, tex.image.height, Context3DTextureFormat.BGRA, false);
-            gpu.uploadFromBitmapData(tex.image, 0);
-            _textures[tex] = { gpu: gpu, version: tex.version };
+                bmp.width, bmp.height, Context3DTextureFormat.BGRA, false);
+            var src:BitmapData = tex.flipY ? AGALRenderer.flipRows(bmp) : bmp;
+            gpu.uploadFromBitmapData(src, 0);
+            if (wantsChain) AGALRenderer.uploadMipChain(gpu, src);
+            if (rec == null) rec = {};
+            rec["gpu"] = gpu;
+            rec["version"] = tex.version;
+            rec["mipmapped"] = wantsChain;
+            _textures[tex] = rec;
             return gpu;
         }
 

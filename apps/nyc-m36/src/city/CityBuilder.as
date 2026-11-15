@@ -1,0 +1,1191 @@
+// CityBuilder -- turns the Manhattan fixture into merged, batched geometry.
+//
+// The whole point of this file is DRAW CALLS. The kit has no instancing, so the
+// only way to put 3,384 buildings, 354 sidewalk slabs, 1,213 trees and 15 km of
+// lane paint on screen without a thousand draws is to weld them into a handful
+// of buffers, split only where the 16-bit index buffer forces a split
+// (CityGeo's chunk cap). Nothing here is per-frame: the city is static, built
+// once from CityData, and every per-frame system (traffic, pedestrians) owns its
+// own geometry and rewrites it in place.
+//
+// Buckets. A single facade material would make every building the same colour,
+// and mesh vertex colours are not supported by the standard program, so the
+// buildings are split by ERA (the reference tints by construction decade too):
+//
+//   masonry warm  pre-war brick          (year < 1940, not tall)
+//   masonry pale  pre-war limestone      (year < 1940, tall)
+//   concrete      post-war slab          (1940 <= year < 1975)
+//   glass         1975+ / >= 120 m       curtain wall
+//
+// That is four (geometry, material) pairs; each may need two chunks, so the city
+// costs ~10 draws instead of 3,384.
+package city
+{
+    import asaot.three.core.BufferGeometry;
+    import asaot.three.core.Object3D;
+    import asaot.three.geometries.PlaneGeometry;
+    import asaot.three.materials.Material;
+    import asaot.three.materials.MeshBasicMaterial;
+    import asaot.three.materials.MeshStandardMaterial;
+    import asaot.three.math.Color;
+    import asaot.three.objects.Group;
+    import asaot.three.objects.Mesh;
+    import asaot.three.textures.Texture;
+
+    public class CityBuilder
+    {
+        // Era buckets.
+        public static const MASONRY_WARM:int = 0;
+        public static const MASONRY_PALE:int = 1;
+        public static const CONCRETE:int = 2;
+        public static const GLASS:int = 3;
+
+        // These are MULTIPLIED with the facade bitmap (three.js semantics), so a
+        // mid-tone here darkens twice: the first port used 0xa97c5f / 0x8fa3b3 and
+        // a shaded glass wall measured (0,18,41) -- colour 0.28 linear times a
+        // 0x38505f pane 0.05 linear. The tints are therefore near-white: the TILE
+        // carries the hue, this table only nudges the era.
+        // Deepened from [0xe0bfa4,0xece6dc,0xded8cc,0xdfe6ec]: at 0.85+ albedo the
+        // sun term saturates every wall to white, so from the ESB deck the whole city
+        // read as one pale mass and the generated window texture lost its contrast.
+        // These are ~0.72x the old values, which keeps the hue (warm prewar, cool
+        // curtain-wall) while leaving headroom for the light to shape a face.
+        private static const BUCKET_COLORS:Array = [0xa8876a, 0xbdb6a8, 0xb0a897, 0xa8b6c2];
+        // GLASS drops from 0.42 to 0.30. At 0.17 with metalness 0.85 the towers went
+        // pale: a single unblurred env sample has no roughness to fall back on, so the
+        // sheen has to come from a lower weight rather than from mip selection.
+        private static const BUCKET_ROUGH:Array = [0.92, 0.88, 0.86, 0.30];
+
+        // 7th Ave & 47th-ish: the avenue the Times Square billboards hang on.
+        private static const TS_AVE_X:Number = -584.8;
+
+        private var _data:CityData;
+        private var _city:City;
+
+        public function build(data:CityData):City
+        {
+            _data = data;
+            // NOT `var city:` -- mxmlc rejects a local whose name matches the
+            // enclosing package ("the name conflicts with a definition imported
+            // from another package"), while as-aot's front end accepts it. Same
+            // source has to compile on both backends, so the local is `out`.
+            var out:City = new City();
+            _city = out;
+            out.data = data;
+
+            var root:Group = new Group();
+            root.name = "city";
+            out.root = root;
+
+            buildGround(root);
+            buildBlocks(root);
+            buildCurbs(root);
+            buildContactShadow(root);
+            buildStreetFurniture(root);
+            buildParks(root);
+            buildStreetPaint(root);
+            buildBuildings(root);
+            buildTrees(root);
+            buildLamps(root);
+            buildSubway(root);
+            buildBillboards(root);
+            buildCrown(root);
+
+            return out;
+        }
+
+        // ---------------------------------------------------------------- ground
+
+        private function buildGround(root:Group):void
+        {
+            // The asphalt plane runs far past the fixture window: the fixture stops
+            // at 900 m east, and from a helicopter the edge would otherwise be a
+            // visible cliff into the sky. Distance + fog swallow the rest.
+            var plane:PlaneGeometry = new PlaneGeometry(16000, 16000, 1, 1);
+            var material:MeshStandardMaterial = new MeshStandardMaterial();
+            // Tagged so CityNativeSet knows this is the one surface that takes the
+            // planar reflection (CityReflection / CityNative.FS uHasReflection).
+            material.name = "asphalt";
+            material.color.setHex(0xffffff);
+            // A wet street, but NOT a mirror, and not darker than a dry one: dropping
+            // roughness narrows the sun's GGX lobe, and the road is the largest surface
+            // in frame, so 0.62 measured a whole-frame mean of 61 with washed-out white
+            // asphalt while 0.78 fell to 35. 0.90 is where the probe still shows a sheen
+            // at grazing angles and the road keeps the luminance the exposure was tuned
+            // against.
+            material.roughness = 0.90;
+            material.metalness = 0.03;
+            var map:Texture = CityTextures.asphalt();
+            map.repeat.set(400, 400);
+            material.map = map;
+            // Night bounce. 0x33291d was a warm sodium brown and, once the exposure went
+            // to 1.30, it turned the whole street into mud: every square metre of road
+            // read the same colour, which is the one thing real night asphalt never
+            // does (it is dark and it is cool; the warmth comes in pools under lamps).
+            material.emissive.setHex(0x1b2027);
+            material.emissiveIntensity = 0;
+            _city.grounds.push(material);
+
+            var mesh:Mesh = new Mesh(plane, material);
+            // PlaneGeometry lies in XY; lay it down so its +Y becomes world +Y.
+            mesh.rotation.x = -Math.PI * 0.5;
+            mesh.receiveShadow = true;
+            mesh.name = "ground";
+            root.add(mesh);
+            _city.drawMeshes++;
+        }
+
+        // ---------------------------------------------------------------- blocks
+        //
+        // Every curb island from the fixture, as a raised cap at sidewalk height.
+        // The vertical faces are buildCurbs(); they were skipped at first on the
+        // argument that contrast alone sells the 15 cm step, which is true from a
+        // helicopter and false at eye level.
+        private function buildBlocks(root:Group):void
+        {
+            var geo:CityGeo = new CityGeo();
+            var i:int;
+            for (i = 0; i < _data.blocks.length; i++)
+            {
+                var ring:Array = _data.blocks[i] as Array;
+                geo.addFlatRing(ring, City.SIDEWALK_Y, 0.25);
+            }
+            if (geo.isEmpty) return;
+
+            var material:MeshStandardMaterial = new MeshStandardMaterial();
+            material.color.setHex(0xffffff);
+            material.roughness = 0.95;
+            material.map = CityTextures.sidewalk();
+            material.emissive.setHex(0x212429);
+            material.emissiveIntensity = 0;
+            _city.grounds.push(material);
+            addChunks(root, geo, material, "sidewalks", false, true);
+        }
+
+        // Curb faces: a 15 cm vertical band round every block.
+        //
+        // The caps above already sell the step from a distance ("pale concrete over
+        // dark asphalt"), but at eye level the missing face is glaring: the pavement
+        // looks like a rug laid on the road. Cost is one quad per ring segment
+        // (~20.9 k segments city-wide = 41.8 k triangles) in ONE draw.
+        //
+        // Winding: the fixture's block rings are CW in this +x-east / +z-south frame
+        // (negative signed area, see CityGeo._fan), while addWall derives its
+        // outward normal for a CCW ring. So the ring's orientation decides whether
+        // the normal points into the street or into the block -- get it wrong and
+        // the whole curb is lit as if it were facing the buildings. The material is
+        // DoubleSide anyway, so a wrong call here costs shading, not visibility.
+        private function buildCurbs(root:Group):void
+        {
+            var geo:CityGeo = new CityGeo(60000);
+            var i:int;
+            var k:int;
+            for (i = 0; i < _data.blocks.length; i++)
+            {
+                var ring:Array = _data.blocks[i] as Array;
+                var n:int = ring.length / 2;
+                if (n < 3) continue;
+
+                var area:Number = 0;
+                for (k = 0; k < n; k++)
+                {
+                    var xa:Number = Number(ring[k * 2]);
+                    var za:Number = Number(ring[k * 2 + 1]);
+                    var k2:int = (k + 1) % n;
+                    var xb:Number = Number(ring[k2 * 2]);
+                    var zb:Number = Number(ring[k2 * 2 + 1]);
+                    area += xa * zb - xb * za;
+                }
+
+                // uv runs along the perimeter in metres so the concrete joints line
+                // up with the paving above instead of drifting.
+                var run:Number = 0;
+                for (k = 0; k < n; k++)
+                {
+                    var i2:int = (k + 1) % n;
+                    var ax:Number = Number(ring[k * 2]);
+                    var az:Number = Number(ring[k * 2 + 1]);
+                    var bx:Number = Number(ring[i2 * 2]);
+                    var bz:Number = Number(ring[i2 * 2 + 1]);
+                    var seg:Number = Math.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
+                    if (seg < 0.4) continue;
+                    if (area > 0)
+                        geo.addWall(ax, az, bx, bz, 0.02, City.SIDEWALK_Y, run * 0.25, seg * 0.25, 1);
+                    else
+                        geo.addWall(bx, bz, ax, az, 0.02, City.SIDEWALK_Y, run * 0.25, seg * 0.25, 1);
+                    run += seg;
+                }
+            }
+            if (geo.isEmpty) return;
+
+            var material:MeshStandardMaterial = new MeshStandardMaterial();
+            // 0x8e8a80, not the paving's white: the curb saw the sun head-on and the
+            // white texture turned the 13 cm face into a bright band brighter than
+            // the pavement it edges.
+            material.color.setHex(0x8e8a80);
+            material.roughness = 0.98;
+            material.map = CityTextures.sidewalk();
+            material.side = MeshStandardMaterial.DoubleSide;
+            addChunks(root, geo, material, "curbs", false, true);
+        }
+
+        // Contact shadow: a 1.4 m strip of black at 60% alpha laid round the base
+        // of every building.
+        //
+        // This build has no working shadow map on D3D12 (see the README defect
+        // list), so nothing anchors a wall to the pavement: buildings look pasted
+        // onto the sidewalk. A real shadow map is out of reach; ambient occlusion
+        // at the contact line is not, because it does not depend on the sun at all.
+        // Normal blending with black darkens whatever is underneath by exactly the
+        // alpha, which is the same arithmetic ambient occlusion wants.
+        private function buildContactShadow(root:Group):void
+        {
+            var geo:CityGeo = new CityGeo(60000);
+            var i:int;
+            var k:int;
+            var n:int = _data.buildingCount;
+            for (i = 0; i < n; i++)
+            {
+                var shells:Array = (_data.buildings[i] as Object)["s"] as Array;
+                var s:int;
+                for (s = 0; s < shells.length; s++)
+                {
+                    var rings:Array = (shells[s] as Array);
+                    var outer:Array = ccw(rings[0] as Array, true);
+                    var cnt:int = outer.length / 2;
+                    if (cnt < 3) continue;
+                    for (k = 0; k < cnt; k++)
+                    {
+                        var k2:int = (k + 1) % cnt;
+                        var ax:Number = Number(outer[k * 2]);
+                        var az:Number = Number(outer[k * 2 + 1]);
+                        var bx:Number = Number(outer[k2 * 2]);
+                        var bz:Number = Number(outer[k2 * 2 + 1]);
+                        var dx:Number = bx - ax;
+                        var dz:Number = bz - az;
+                        var len:Number = Math.sqrt(dx * dx + dz * dz);
+                        if (len < 1.0) continue;
+                        // ccw(..., true) has already made (dz,-dx) the outward normal.
+                        var ox:Number = dz / len * 1.4;
+                        var oz:Number = -dx / len * 1.4;
+                        // Sit 1.5 cm above the pavement: coplanar would z-fight, and
+                        // a bigger gap makes the strip float on the curb edge.
+                        var y:Number = City.SIDEWALK_Y + 0.015;
+                        shadowQuad(geo,
+                                   ax, y, az,
+                                   bx, y, bz,
+                                   bx + ox, y, bz + oz,
+                                   ax + ox, y, az + oz);
+                    }
+                }
+            }
+            if (geo.isEmpty) return;
+
+            var material:MeshStandardMaterial = new MeshStandardMaterial();
+            material.color.setHex(0x000000);
+            material.roughness = 1;
+            material.map = CityTextures.contactShadow();
+            material.transparent = true;
+            // No depth writes: two neighbouring strips overlap and would otherwise
+            // punch holes in each other. Depth TEST stays on so a strip behind a
+            // parked car is still hidden by it.
+            material.depthWrite = false;
+            var mesh:Mesh = null;
+            addChunks(root, geo, material, "contact-shadow", false, false);
+        }
+
+        private function shadowQuad(geo:CityGeo, ax:Number, ay:Number, az:Number,
+                                    bx:Number, by:Number, bz:Number,
+                                    cx:Number, cy:Number, cz:Number,
+                                    dx:Number, dy:Number, dz:Number):void
+        {
+            var a:Vector.<Number> = new Vector.<Number>(3);
+            var b:Vector.<Number> = new Vector.<Number>(3);
+            var c:Vector.<Number> = new Vector.<Number>(3);
+            var d:Vector.<Number> = new Vector.<Number>(3);
+            a[0] = ax; a[1] = ay; a[2] = az;
+            b[0] = bx; b[1] = by; b[2] = bz;
+            c[0] = cx; c[1] = cy; c[2] = cz;
+            d[0] = dx; d[1] = dy; d[2] = dz;
+            // uv: (a,b) sit at the wall and get v = 0 = opaque; the outer corners
+            // get v = 1 = fully transparent.
+            geo.addQuadUV(a, b, c, d, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 1);
+        }
+
+        // ------------------------------------------------------- street furniture
+        //
+        // Traffic signals, hydrants, bins. The reference frame that this demo is
+        // measured against is full of them, and they are what makes a street read
+        // as regulated rather than as a corridor: the eye expects a signal head at
+        // every corner, and its absence is far more noticeable than its cost.
+        //
+        // One mast per corner, two corners per intersection (diagonal). The arm
+        // points at the intersection centre and the head hangs at its end, so the
+        // signal faces the traffic it controls without any per-street-direction
+        // analysis.
+        private function buildStreetFurniture(root:Group):void
+        {
+            var steel:CityGeo = new CityGeo(30000);
+            var redLens:CityGeo = new CityGeo(4000);
+            var greenLens:CityGeo = new CityGeo(4000);
+            var hydro:CityGeo = new CityGeo(6000);
+            var bins:CityGeo = new CityGeo(6000);
+
+            var ai:int;
+            var si:int;
+            var corner:int;
+            var count:int = 0;
+            for (ai = 0; ai < _data.avenues.length; ai++)
+            {
+                var av:Object = _data.avenues[ai];
+                var ax:Number = Number(av["x"]);
+                var aSegs:Array = av["segs"] as Array;
+                for (si = 0; si < _data.streets.length; si++)
+                {
+                    var st:Object = _data.streets[si];
+                    var sz:Number = Number(st["z"]);
+                    // Does the street actually cross this avenue?
+                    if (!crossesX(aSegs, sz)) continue;
+                    var sSegs:Array = st["segs"] as Array;
+                    var sWidth:Number = 0;
+                    var inStreet:Boolean = false;
+                    var q:int;
+                    for (q = 0; q < sSegs.length; q++)
+                    {
+                        var seg:Array = sSegs[q] as Array;
+                        var x0:Number = Math.min(Number(seg[0]), Number(seg[1]));
+                        var x1:Number = Math.max(Number(seg[0]), Number(seg[1]));
+                        if (ax > x0 && ax < x1)
+                        {
+                            inStreet = true;
+                            sWidth = Number(seg[3]);
+                            break;
+                        }
+                    }
+                    if (!inStreet) continue;
+                    var aWidth:Number = widthAt(aSegs, sz);
+
+                    for (corner = 0; corner < 2; corner++)
+                    {
+                        var sgn:Number = (corner == 0) ? 1 : -1;
+                        var px:Number = ax + sgn * (aWidth * 0.5 + 1.8);
+                        var pz:Number = sz - sgn * (sWidth * 0.5 + 1.8);
+                        var tx:Number = ax - px;
+                        var tz:Number = sz - pz;
+                        var len:Number = Math.sqrt(tx * tx + tz * tz);
+                        if (len < 1) continue;
+                        tx /= len; tz /= len;
+
+                        // Pole: 7.2 m, thin enough to disappear at 100 m.
+                        steel.addPrism(px, pz, City.SIDEWALK_Y, City.SIDEWALK_Y + 7.2, 0.14, 4);
+                        // Arm: from the pole toward the centre, 0.28 m thick.
+                        var armLen:Number = len + 1.2;
+                        var yaw:Number = Math.atan2(-tz, tx);
+                        steel.addBox(px + tx * armLen * 0.5, City.SIDEWALK_Y + 7.0,
+                                     pz + tz * armLen * 0.5, armLen, 0.20, 0.20, yaw);
+                        // Head: hangs 0.9 m below the arm end, 0.42 wide.
+                        var hx:Number = px + tx * armLen;
+                        var hz:Number = pz + tz * armLen;
+                        steel.addBox(hx, City.SIDEWALK_Y + 6.0, hz, 0.40, 1.15, 0.34, yaw);
+                        // One lit lens per head, alternating so a corridor is not
+                        // an unbroken wall of green.
+                        var lensGeo:CityGeo = ((count & 1) == 0) ? greenLens : redLens;
+                        var ly:Number = City.SIDEWALK_Y + (((count & 1) == 0) ? 5.7 : 6.3);
+                        lensGeo.addBox(hx + tx * 0.20, ly, hz + tz * 0.20, 0.20, 0.20, 0.20, yaw);
+                        count++;
+
+                        // Hydrant + bin on some corners only: one per corner would
+                        // read as scenery repetition.
+                        if ((count % 3) == 0)
+                        {
+                            hydro.addPrism(px - tz * 1.0, pz + tx * 1.0, City.SIDEWALK_Y,
+                                           City.SIDEWALK_Y + 0.78, 0.17, 6);
+                            hydro.addPrism(px - tz * 1.0, pz + tx * 1.0, City.SIDEWALK_Y + 0.78,
+                                           City.SIDEWALK_Y + 0.95, 0.11, 6);
+                        }
+                        if ((count % 4) == 0)
+                        {
+                            bins.addPrism(px + tz * 1.2, pz - tx * 1.2, City.SIDEWALK_Y,
+                                          City.SIDEWALK_Y + 1.05, 0.30, 6);
+                        }
+                    }
+                }
+            }
+
+            var steelMat:MeshStandardMaterial = new MeshStandardMaterial();
+            steelMat.color.setHex(0x2c3238);
+            steelMat.roughness = 0.55;
+            steelMat.metalness = 0.0;
+            addChunks(root, steel, steelMat, "signal-poles", false, true);
+
+            var redMat:MeshStandardMaterial = new MeshStandardMaterial();
+            redMat.color.setHex(0x6b1410);
+            redMat.roughness = 0.4;
+            redMat.emissive.setHex(0xff2a12);
+            redMat.emissiveIntensity = 0.35;
+            _city.signals.push(redMat);
+            addChunks(root, redLens, redMat, "signal-red", false, false);
+
+            var greenMat:MeshStandardMaterial = new MeshStandardMaterial();
+            greenMat.color.setHex(0x0d3a1c);
+            greenMat.roughness = 0.4;
+            greenMat.emissive.setHex(0x36ff78);
+            greenMat.emissiveIntensity = 0.35;
+            _city.signals.push(greenMat);
+            addChunks(root, greenLens, greenMat, "signal-green", false, false);
+
+            var hydrantMat:MeshStandardMaterial = new MeshStandardMaterial();
+            hydrantMat.color.setHex(0x9d2e26);
+            hydrantMat.roughness = 0.75;
+            addChunks(root, hydro, hydrantMat, "hydrants", false, true);
+
+            var binMat:MeshStandardMaterial = new MeshStandardMaterial();
+            binMat.color.setHex(0x2f3a34);
+            binMat.roughness = 0.9;
+            addChunks(root, bins, binMat, "bins", false, true);
+        }
+
+        // Is z inside any segment of an avenue's list?
+        private function crossesX(segs:Array, z:Number):Boolean
+        {
+            var i:int;
+            for (i = 0; i < segs.length; i++)
+            {
+                var seg:Array = segs[i] as Array;
+                var z0:Number = Math.min(Number(seg[0]), Number(seg[1]));
+                var z1:Number = Math.max(Number(seg[0]), Number(seg[1]));
+                if (z > z0 && z < z1) return true;
+            }
+            return false;
+        }
+
+        private function widthAt(segs:Array, z:Number):Number
+        {
+            var i:int;
+            for (i = 0; i < segs.length; i++)
+            {
+                var seg:Array = segs[i] as Array;
+                var z0:Number = Math.min(Number(seg[0]), Number(seg[1]));
+                var z1:Number = Math.max(Number(seg[0]), Number(seg[1]));
+                if (z > z0 && z < z1) return Number(seg[2]);
+            }
+            return 18;
+        }
+
+        private function buildParks(root:Group):void
+        {
+            var geo:CityGeo = new CityGeo();
+            var i:int;
+            for (i = 0; i < _data.parks.length; i++)
+            {
+                var park:Object = _data.parks[i];
+                var ring:Array = park["ring"] as Array;
+                // Parks sit a hair above the sidewalk so they never z-fight with the
+                // curb caps of the blocks they replace.
+                geo.addFlatRing(ring, City.SIDEWALK_Y + 0.04, 0.12);
+            }
+            if (geo.isEmpty) return;
+
+            var material:MeshStandardMaterial = new MeshStandardMaterial();
+            material.color.setHex(0xffffff);
+            material.roughness = 0.95;
+            material.map = CityTextures.park();
+            // A park is lit by its own lamps, not by the sodium of the avenue, so
+            // its emissive floor is dimmer and greener than the roadway's.
+            material.emissive.setHex(0x1d2618);
+            material.emissiveIntensity = 0;
+            _city.grounds.push(material);
+            addChunks(root, geo, material, "parks", false, false);
+        }
+
+        // ------------------------------------------------------------ street paint
+
+        // Dashed centre lines down the avenues. Streets are too narrow for the
+        // dashes to survive at street level and cost another 30 k vertices, so they
+        // are left bare -- the reference paints them, this port deliberately does
+        // not (registered as a divergence).
+        private function buildStreetPaint(root:Group):void
+        {
+            var geo:CityGeo = new CityGeo(60000);
+            var uv:Vector.<Number> = new Vector.<Number>();
+            var i:int;
+            var j:int;
+            for (i = 0; i < _data.avenues.length; i++)
+            {
+                var avenue:Object = _data.avenues[i];
+                var x:Number = Number(avenue["x"]);
+                var segs:Array = avenue["segs"] as Array;
+                for (j = 0; j < segs.length; j++)
+                {
+                    var seg:Array = segs[j] as Array;
+                    var z0:Number = Number(seg[0]);
+                    var z1:Number = Number(seg[1]);
+                    var zA:Number = Math.min(z0, z1);
+                    var zB:Number = Math.max(z0, z1);
+                    var z:Number = zA + 4;
+                    while (z + 3 < zB)
+                    {
+                        geo.addRect(x - 0.09, z, x + 0.09, z + 3, 0.02);
+                        z += 9;
+                    }
+                }
+            }
+
+            // Crosswalks: a ladder of white bars either side of every numbered
+            // street crossing an avenue, which is the reference's most readable
+            // street-level detail.
+            for (i = 0; i < _data.streets.length; i++)
+            {
+                var street:Object = _data.streets[i];
+                var sz:Number = Number(street["z"]);
+                var runs:Array = street["segs"] as Array;
+                for (j = 0; j < runs.length; j++)
+                {
+                    var run:Array = runs[j] as Array;
+                    var rx0:Number = Math.min(Number(run[0]), Number(run[1]));
+                    var rx1:Number = Math.max(Number(run[0]), Number(run[1]));
+                    var k:int;
+                    for (k = 0; k < _data.avenues.length; k++)
+                    {
+                        var ax:Number = Number(_data.avenues[k]["x"]);
+                        if (ax < rx0 || ax > rx1) continue;
+                        // Two bars 5 m apart straddling the avenue centreline.
+                        geo.addRect(ax - 5.5, sz - 2.2, ax - 1.4, sz + 2.2, 0.025);
+                        geo.addRect(ax + 1.4, sz - 2.2, ax + 5.5, sz + 2.2, 0.025);
+                    }
+                }
+            }
+
+            if (geo.isEmpty) return;
+            // LIT, not unlit: street paint is paint. As a MeshBasicMaterial the
+            // crosswalk bars stayed 0xd8d2bd whatever the hour, so they glowed like
+            // strip lights at 21:30 while the road under them went black.
+            var material:MeshStandardMaterial = new MeshStandardMaterial();
+            material.color.setHex(0xc8c2ad);
+            material.roughness = 0.92;
+            material.metalness = 0.0;
+            material.fog = true;
+            addChunks(root, geo, material, "paint", false, false);
+        }
+
+        // ------------------------------------------------------------- buildings
+
+        private function buildBuildings(root:Group):void
+        {
+            var geos:Vector.<CityGeo> = new Vector.<CityGeo>();
+            var i:int;
+            for (i = 0; i < 4; i++) geos.push(new CityGeo(58000));
+
+            var roofGeo:CityGeo = new CityGeo(58000);
+            // Ground-floor shop strip. One bucket, not four: the tile carries its
+            // own fascia colour, so era tinting would only wash it out.
+            var storeGeo:CityGeo = new CityGeo(58000);
+            // Rooftop water towers: the one silhouette that says "New York" from
+            // the air, and the cheapest one to fake (a tank + a conical lid + a
+            // dark leg band, six sides).
+            var towerGeo:CityGeo = new CityGeo(24000);
+
+            var n:int = _data.buildingCount;
+            for (i = 0; i < n; i++)
+            {
+                var b:Object = _data.buildings[i];
+                var height:Number = Number(b["h"]);
+                var year:int = int(b["y"]);
+                var bucket:int = bucketFor(height, year);
+                var geo:CityGeo = geos[bucket];
+                var glass:Boolean = (bucket == GLASS);
+                var periodU:Number = glass ? CityTextures.BAY_WIDTH * 3 : CityTextures.BAY_WIDTH * 2;
+                var periodV:Number = glass ? CityTextures.FLOOR_HEIGHT * 5 : CityTextures.FLOOR_HEIGHT * 4;
+
+                var shells:Array = b["s"] as Array;
+                var s:int;
+                for (s = 0; s < shells.length; s++)
+                {
+                    var rings:Array = shells[s] as Array;
+                    var outer:Array = ccw(rings[0] as Array, true);
+                    if (outer.length < 6) continue;
+                    extrudeShell(geo, outer, City.SIDEWALK_Y, City.SIDEWALK_Y + height, periodU, periodV);
+                    storeShell(storeGeo, outer, City.SIDEWALK_Y, height);
+                    roofGeo.addRoofCap(outer, City.SIDEWALK_Y + height);
+                    maybeWaterTower(towerGeo, outer, height, i);
+
+                    var holes:Array = rings[1] as Array;
+                    var h:int;
+                    for (h = 0; h < holes.length; h++)
+                    {
+                        var hole:Array = ccw(holes[h] as Array, false);
+                        if (hole.length < 6) continue;
+                        extrudeShell(geo, hole, City.SIDEWALK_Y, City.SIDEWALK_Y + height, periodU, periodV);
+                    }
+                }
+            }
+
+            var j:int;
+            for (j = 0; j < 4; j++)
+            {
+                var material:MeshStandardMaterial = new MeshStandardMaterial();
+                material.color.setHex(BUCKET_COLORS[j]);
+                material.roughness = BUCKET_ROUGH[j];
+                // Metalness stays 0 even though an environment probe now exists: the
+                // probe is a single sky sample, so paying for it out of the diffuse
+                // term (albedo * (1 - metalness)) loses more than the reflection adds.
+                // The glass bucket gets its sheen from roughness instead (0.30), which
+                // is what CityNativeSet.envIntensity keys off.
+                material.metalness = 0.0;
+                var kind:int = (j == GLASS) ? CityTextures.GLASS : CityTextures.MASONRY;
+                material.map = CityTextures.facade(kind, false);
+                material.emissiveMap = CityTextures.facade(kind, true);
+                material.emissive.setHex(0xffe6c0);
+                material.emissiveIntensity = 0;
+                _city.facades.push(material);
+                addChunks(root, geos[j], material, "buildings" + j, true, true);
+            }
+
+            // Storefronts: albedo tile + the lit companion as the emissive map, so
+            // the shops come up with the street lamps rather than with the sun.
+            var storeMaterial:MeshStandardMaterial = new MeshStandardMaterial();
+            storeMaterial.color.setHex(0xffffff);
+            storeMaterial.roughness = 0.45;
+            storeMaterial.metalness = 0.0;
+            storeMaterial.map = CityTextures.storefront(false);
+            storeMaterial.emissiveMap = CityTextures.storefront(true);
+            storeMaterial.emissive.setHex(0xffffff);
+            storeMaterial.emissiveIntensity = 0;
+            _city.storefronts.push(storeMaterial);
+            addChunks(root, storeGeo, storeMaterial, "storefronts", true, true);
+
+            var towerMaterial:MeshStandardMaterial = new MeshStandardMaterial();
+            // Cedar tanks weather to a grey-brown; a bright tank would read as a
+            // vent box, which is exactly the thing this is meant to stop looking like.
+            towerMaterial.color.setHex(0x6d6152);
+            towerMaterial.roughness = 0.92;
+            towerMaterial.metalness = 0.0;
+            addChunks(root, towerGeo, towerMaterial, "water-towers", true, true);
+
+            var roofMaterial:MeshStandardMaterial = new MeshStandardMaterial();
+            // 0x6f6b63 read as a black slab from the Empire State deck: a roof is
+            // tar and gravel, and with no shadow term the only thing separating it
+            // from the sky is its own albedo.
+            roofMaterial.color.setHex(0x6f6e66);
+            roofMaterial.roughness = 0.95;
+            _city.roofs = roofMaterial;
+            addChunks(root, roofGeo, roofMaterial, "roofs", true, true);
+
+            // Bounds for the scene culling debug and the acceptance log.
+            _city.wallTriangles = 0;
+            for (j = 0; j < geos.length; j++) _city.wallTriangles += geos[j].triangleCount;
+            _city.wallTriangles += roofGeo.triangleCount;
+        }
+
+        public static function bucketFor(height:Number, year:int):int
+        {
+            if (height >= 120 || year >= 1975) return GLASS;
+            if (year >= 1940) return CONCRETE;
+            if (height >= 45) return MASONRY_PALE;
+            return MASONRY_WARM;
+        }
+
+        // One water tower per eligible roof. Eligibility is deliberately narrow:
+        // only masonry-height buildings (a 300 m curtain-wall tower has plant rooms,
+        // not a cedar tank) with a roof wide enough that the tank is not hanging over
+        // the parapet, and only every fourth one so a block does not look combed.
+        private function maybeWaterTower(geo:CityGeo, ring:Array, height:Number, index:int):void
+        {
+            if (height < 18 || height > 145) return;
+            if ((index % 4) != 0) return;
+            var n:int = ring.length / 2;
+            if (n < 3) return;
+            var minX:Number = Number.MAX_VALUE, maxX:Number = -Number.MAX_VALUE;
+            var minZ:Number = Number.MAX_VALUE, maxZ:Number = -Number.MAX_VALUE;
+            var i:int;
+            for (i = 0; i < n; i++)
+            {
+                var px:Number = Number(ring[i * 2]);
+                var pz:Number = Number(ring[i * 2 + 1]);
+                if (px < minX) minX = px;
+                if (px > maxX) maxX = px;
+                if (pz < minZ) minZ = pz;
+                if (pz > maxZ) maxZ = pz;
+            }
+            var sx:Number = maxX - minX;
+            var sz:Number = maxZ - minZ;
+            if (sx < 11 || sz < 11) return;
+            var cx:Number = (minX + maxX) * 0.5;
+            var cz:Number = (minZ + maxZ) * 0.5;
+            // Nudged off-centre, like a real one squatting on the rear of the roof.
+            cx += sx * 0.18;
+            cz -= sz * 0.14;
+            var roofY:Number = City.SIDEWALK_Y + height;
+            var radius:Number = 2.4 + ((index % 3) * 0.35);
+            // Frame: a dark stand the tank sits on, so it does not grow out of the roof.
+            geo.addPrism(cx, cz, roofY, roofY + 3.2, radius * 0.62, 6);
+            geo.addPrism(cx, cz, roofY + 3.2, roofY + 8.0, radius, 6);
+            geo.addCone(cx, cz, roofY + 8.0, roofY + 9.9, radius * 1.06, 6);
+        }
+
+        // Storefront strip for one ring: the bottom STORE_HEIGHT of every wall,
+        // 8 cm proud, uv run accumulating in metres so a 40 m block gets ten 4 m
+        // bays. Skipped entirely on buildings too short to have a shopfront --
+        // a 6 m garage rendered with a plinth + sign band looks like a kiosk.
+        private function storeShell(geo:CityGeo, ring:Array, baseY:Number, height:Number):void
+        {
+            if (height < 7) return;
+            var band:Number = CityTextures.STORE_HEIGHT;
+            if (height < band + 3) band = height - 3;
+            var n:int = ring.length / 2;
+            var i:int;
+            var run:Number = 0;
+            for (i = 0; i < n; i++)
+            {
+                var j:int = (i + 1) % n;
+                var ax:Number = Number(ring[i * 2]);
+                var az:Number = Number(ring[i * 2 + 1]);
+                var bx:Number = Number(ring[j * 2]);
+                var bz:Number = Number(ring[j * 2 + 1]);
+                var len:Number = Math.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
+                if (len < 0.05) continue;
+                if (len >= 1.5)
+                {
+                    geo.addWall(ax, az, bx, bz, baseY, baseY + band,
+                                run / CityTextures.STORE_BAY, len / CityTextures.STORE_BAY,
+                                band, 0.08);
+                }
+                run += len;
+            }
+        }
+
+        // Walls for one closed ring, with the uv run accumulating along the
+        // perimeter so the window grid never stretches on a long facade.
+        private function extrudeShell(geo:CityGeo, ring:Array, y0:Number, y1:Number,
+                                      periodU:Number, periodV:Number):void
+        {
+            var n:int = ring.length / 2;
+            var i:int;
+            var run:Number = 0;
+            for (i = 0; i < n; i++)
+            {
+                var j:int = (i + 1) % n;
+                var ax:Number = Number(ring[i * 2]);
+                var az:Number = Number(ring[i * 2 + 1]);
+                var bx:Number = Number(ring[j * 2]);
+                var bz:Number = Number(ring[j * 2 + 1]);
+                var len:Number = Math.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az));
+                if (len < 0.05) continue;
+                geo.addWall(ax, az, bx, bz, y0, y1, run / periodU, len / periodU, periodV);
+                run += len;
+            }
+        }
+
+        // Ring orientation, without allocating for the common case. `wantCCW`
+        // selects the winding a SOLID wants (walls face out) versus the one a HOLE
+        // wants (walls face into the courtyard).
+        private static function ccw(ring:Array, wantCCW:Boolean):Array
+        {
+            var n:Number = ring.length;
+            var area:Number = 0;
+            var i:int;
+            var points:int = n / 2;
+            for (i = 0; i < points; i++)
+            {
+                var j:int = (i + 1) % points;
+                area += Number(ring[i * 2]) * Number(ring[j * 2 + 1]) - Number(ring[j * 2]) * Number(ring[i * 2 + 1]);
+            }
+            var isCCW:Boolean = area > 0;
+            if (isCCW == wantCCW) return ring;
+            var out:Array = new Array(n);
+            for (i = 0; i < points; i++)
+            {
+                out[i * 2] = Number(ring[(points - 1 - i) * 2]);
+                out[i * 2 + 1] = Number(ring[(points - 1 - i) * 2 + 1]);
+            }
+            return out;
+        }
+
+        // ------------------------------------------------------------------ trees
+
+        private function buildTrees(root:Group):void
+        {
+            var trunks:CityGeo = new CityGeo(50000);
+            // Three leaf variants, so a row of street trees is not a row of clones.
+            // Each is one mesh: the palette lives in the generated tile, and a
+            // material colour per tree is not available (no vertex colour).
+            var KINDS:int = 3;
+            var leaves:Vector.<CityGeo> = new Vector.<CityGeo>();
+            var k:int;
+            for (k = 0; k < KINDS; k++) leaves.push(new CityGeo(60000));
+
+            var trees:Array = _data.trees;
+            var i:int;
+            for (i = 0; i + 1 < trees.length; i += 2)
+            {
+                var x:Number = Number(trees[i]);
+                var z:Number = Number(trees[i + 1]);
+                // Deterministic size jitter from the position: same tree, same size.
+                var seed:Number = (x * 12.9898 + z * 78.233) % 6.2831853;
+                var size:Number = 0.85 + 0.3 * ((Math.sin(seed) + 1) * 0.5);
+                var trunkH:Number = 3.2 * size;
+                var radius:Number = 2.1 * size;
+                trunks.addPrism(x, z, City.SIDEWALK_Y, City.SIDEWALK_Y + trunkH + 1.4 * size,
+                                0.22 * size, 5);
+
+                // Canopy = two stacked crowns of three crossed alpha-tested billboards,
+                // plus one horizontal cap. Four flat quads read as a paper cut-out when
+                // the light comes from one side: every leaf texel is lit by the same
+                // normal, so the silhouette has no volume and the underside is as bright
+                // as the top. A second, smaller crown sitting 0.62 of a radius higher
+                // gives the silhouette a shoulder -- the upper mass catches the sun and
+                // the lower one falls into its own shadowed band -- which is the thing
+                // the reference build's street trees have and ours did not. Cost: 14
+                // triangles per tree instead of 8 (17k across the whole city).
+                var kind:int = int(Math.abs((x * 7.3 + z * 3.1)) ) % KINDS;
+                var geo:CityGeo = leaves[kind];
+                var cy:Number = City.SIDEWALK_Y + trunkH + 2.2 * size;
+                var rr:Number = radius * 1.25;
+                var hh:Number = radius * 1.15;
+                var q:int;
+                var layer:int;
+                for (layer = 0; layer < 2; layer++)
+                {
+                    var ly:Number = cy + ((layer == 0) ? 0 : hh * 0.62);
+                    var lr:Number = (layer == 0) ? rr : rr * 0.74;
+                    var lh:Number = (layer == 0) ? hh : hh * 0.80;
+                    // The upper crown is turned 60 degrees so its quads do not sit
+                    // directly above the lower ones -- stacked on the same angles the
+                    // two layers aliased into a single cross when seen from the street.
+                    var spin:Number = (layer == 0) ? 0 : 1.0471976;
+                    for (q = 0; q < 3; q++)
+                    {
+                        var a:Number = seed + spin + q * 2.0943951;   // 120 degrees apart
+                        var ux:Number = Math.cos(a) * lr;
+                        var uz:Number = Math.sin(a) * lr;
+                        staticQuad(geo,
+                                   x - ux, ly - lh, z - uz,
+                                   x + ux, ly - lh, z + uz,
+                                   x + ux, ly + lh, z + uz,
+                                   x - ux, ly + lh, z - uz);
+                    }
+                }
+                // Horizontal cap: without it a canopy seen from above (helicopter,
+                // ESB deck) collapses to a cross of thin lines.
+                staticQuad(geo,
+                           x - rr, cy + hh * 0.55, z - rr,
+                           x + rr, cy + hh * 0.55, z - rr,
+                           x + rr, cy + hh * 0.55, z + rr,
+                           x - rr, cy + hh * 0.55, z + rr);
+            }
+
+            var bark:MeshStandardMaterial = new MeshStandardMaterial();
+            bark.color.setHex(0x54443a);
+            bark.roughness = 0.95;
+            addChunks(root, trunks, bark, "trunks", false, true);
+
+            for (k = 0; k < KINDS; k++)
+            {
+                var foliage:MeshStandardMaterial = new MeshStandardMaterial();
+                foliage.color.setHex(0xffffff);
+                foliage.roughness = 0.9;
+                foliage.map = CityTextures.leaves(k);
+                // Cut-out: keeps the foliage in the OPAQUE pass (no sorting, depth
+                // writes on) while discarding the transparent texels.
+                foliage.alphaTest = 0.45;
+                foliage.side = MeshStandardMaterial.DoubleSide;
+                addChunks(root, leaves[k], foliage, "leaves" + k, false, true);
+            }
+        }
+
+        // A foliage quad. The normal is UP, not the quad's own normal: three
+        // billboards at 120 degrees would otherwise catch the sun on one and fall
+        // into shadow on the next, and the canopy reads as three lit stripes. With
+        // a uniform up-facing normal the whole cluster is lit like a dome, which is
+        // much closer to how a real canopy presents itself. Winding is irrelevant
+        // here because the material is DoubleSide.
+        private function staticQuad(geo:CityGeo, ax:Number, ay:Number, az:Number,
+                                    bx:Number, by:Number, bz:Number,
+                                    cx:Number, cy:Number, cz:Number,
+                                    dx:Number, dy:Number, dz:Number):void
+        {
+            var nx:Number = 0;
+            var ny:Number = 1;
+            var nz:Number = 0;
+            var a:Vector.<Number> = new Vector.<Number>(3);
+            var b:Vector.<Number> = new Vector.<Number>(3);
+            var c:Vector.<Number> = new Vector.<Number>(3);
+            var d:Vector.<Number> = new Vector.<Number>(3);
+            a[0] = ax; a[1] = ay; a[2] = az;
+            b[0] = bx; b[1] = by; b[2] = bz;
+            c[0] = cx; c[1] = cy; c[2] = cz;
+            d[0] = dx; d[1] = dy; d[2] = dz;
+            geo.addQuad(a, b, c, d, nx, ny, nz);
+        }
+
+        // ------------------------------------------------------------------ lamps
+
+        // Street lights on the major avenues + 42nd/34th, every 42 m, alternating
+        // sides. 6 m posts with an emissive head; the head material is the ONE thing
+        // that changes at dusk (City.setNight).
+        private function buildLamps(root:Group):void
+        {
+            var posts:CityGeo = new CityGeo(50000);
+            var heads:CityGeo = new CityGeo(50000);
+
+            var majorAvenues:Array = [0.4, -310.3, -584.8, 155.2, 311, 467.2];
+            var i:int;
+            var j:int;
+            for (i = 0; i < _data.avenues.length; i++)
+            {
+                var avenue:Object = _data.avenues[i];
+                var ax:Number = Number(avenue["x"]);
+                if (!isMajorAvenue(ax)) continue;
+                var segs:Array = avenue["segs"] as Array;
+                for (j = 0; j < segs.length; j++)
+                {
+                    var seg:Array = segs[j] as Array;
+                    var width:Number = Number(seg[2]);
+                    var zA:Number = Math.min(Number(seg[0]), Number(seg[1])) + 12;
+                    var zB:Number = Math.max(Number(seg[0]), Number(seg[1])) - 12;
+                    var side:Number = 1;
+                    var z:Number = zA;
+                    while (z < zB)
+                    {
+                        var px:Number = ax + side * (width * 0.5 + 2.1);
+                        addLamp(posts, heads, px, z, 0, Math.PI * 0.5);
+                        z += 42;
+                        side = -side;
+                    }
+                }
+            }
+            if (posts.isEmpty) return;
+
+            var metal:MeshStandardMaterial = new MeshStandardMaterial();
+            metal.color.setHex(0x2b2f33);
+            metal.roughness = 0.6;
+            metal.metalness = 0.4;
+            addChunks(root, posts, metal, "lamp-posts", false, false);
+
+            var glow:MeshBasicMaterial = new MeshBasicMaterial();
+            glow.color.setHex(0x3a352c);
+            _city.lampHead = glow;
+            addChunks(root, heads, glow, "lamp-heads", false, false);
+        }
+
+        private function isMajorAvenue(x:Number):Boolean
+        {
+            var list:Array = [0.4, -310.3, -584.8, 155.2, 311, 467.2];
+            var i:int;
+            for (i = 0; i < list.length; i++)
+            {
+                if (Math.abs(x - Number(list[i])) < 5) return true;
+            }
+            return false;
+        }
+
+        private function addLamp(posts:CityGeo, heads:CityGeo, x:Number, z:Number,
+                                 yaw:Number, armYaw:Number):void
+        {
+            posts.addBox(x, City.SIDEWALK_Y + 3.0, z, 0.22, 6.0, 0.22, 0);
+            // Head is a flat slab cantilevered toward the roadway.
+            var hx:Number = x + Math.cos(armYaw) * 1.1;
+            var hz:Number = z - Math.sin(armYaw) * 1.1;
+            posts.addBox(x + Math.cos(armYaw) * 0.55, City.SIDEWALK_Y + 5.9, z - Math.sin(armYaw) * 0.55,
+                         1.1, 0.14, 0.14, armYaw);
+            heads.addBox(hx, City.SIDEWALK_Y + 5.78, hz, 0.8, 0.16, 0.42, armYaw);
+        }
+
+
+        // ------------------------------------------------------- street furniture
+        //
+        // Traffic signals, hydrants, bins. The reference frame that this demo is
+        // measured against is full of them, and they are what makes a street read
+        // as regulated rather than as a corridor: the eye expects a signal head at
+        // every corner, and its absence is far more noticeable than its cost.
+        //
+        // One mast per corner, two corners per intersection (diagonal). The arm
+        // points at the intersection centre and the head hangs at its end, so the
+        // signal faces the traffic it controls without any per-street-direction
+        // analysis.
+        private function buildBillboards(root:Group):void
+        {
+            var i:int;
+            var kinds:int = 5;
+            var geos:Vector.<CityGeo> = new Vector.<CityGeo>();
+            for (i = 0; i < kinds; i++) geos.push(new CityGeo(30000));
+
+            // Column: z from 42nd St (0) up to 47th (-330), both walls of the
+            // avenue, alternating heights so the corridor does not read as a grid.
+            var slots:Array = [
+                //  z,   side,  baseY, height, width(z), kind
+                [-40,  1, 11, 12, 17, 0],
+                [-46, -1, 14, 16, 20, 1],
+                [-96,  1, 10, 20, 22, 2],
+                [-104, -1, 18, 12, 16, 3],
+                [-152, 1, 12, 14, 18, 4],
+                [-158, -1, 9, 22, 24, 0],
+                [-214, 1, 15, 13, 17, 1],
+                [-222, -1, 11, 18, 21, 2],
+                [-268, 1, 9, 16, 19, 3],
+                [-276, -1, 13, 15, 18, 4]
+            ];
+            var n:int = 0;
+            for (i = 0; i < slots.length; i++)
+            {
+                var slot:Array = slots[i] as Array;
+                var z:Number = Number(slot[0]);
+                var side:Number = Number(slot[1]);
+                var y0:Number = Number(slot[2]);
+                var hgt:Number = Number(slot[3]);
+                var wid:Number = Number(slot[4]);
+                var kind:int = int(Number(slot[5]));
+                var bestX:Number = 0;
+                // The screen hangs on the ACTUAL wall, found by scanning the
+                // buildings that span this z, not at a guessed distance from the
+                // avenue centreline: a hard-coded 11.4 m left the screens floating
+                // in mid-air over the roadway in the first build, because 7th Ave
+                // is wider than the default.
+                var x:Number = TS_AVE_X + side * 12.0;
+                var bestD:Number = 1e9;
+                var bestBi:int = -1;
+                var bi:int;
+                var bn:int = _data.buildingCount;
+                for (bi = 0; bi < bn; bi++)
+                {
+                    if (_data.minZ[bi] > z + 1 || _data.maxZ[bi] < z - 1) continue;
+                    var face:Number = (side > 0) ? _data.minX[bi] : _data.maxX[bi];
+                    var dist:Number = Math.abs(face - TS_AVE_X);
+                    if (dist < 7 || dist > 34) continue;
+                    if (dist < bestD) { bestD = dist; bestX = face + side * 0.5; bestBi = bi; }
+                }
+                // No wall, no screen. Keeping the 12 m fallback is what put screens
+                // in mid-air over the roadway in the first build: the slot list is
+                // authored by z, and a gap in the massing at that z silently turned
+                // into a floating quad.
+                if (bestBi < 0) continue;
+                x = bestX;
+                // Fit the screen to the wall it is hung on -- width to the facade's
+                // z-extent, height to the building's own roof. A 24 m screen on a
+                // 15 m facade overhangs its corner, which reads as a floating panel
+                // from every viewpoint.
+                var bz0:Number = _data.minZ[bestBi] + 1.0;
+                var bz1:Number = _data.maxZ[bestBi] - 1.0;
+                var bH:Number = Number((_data.buildings[bestBi] as Object)["h"]);
+                var z0:Number = z - wid * 0.5;
+                var z1:Number = z + wid * 0.5;
+                if (z0 < bz0) z0 = bz0;
+                if (z1 > bz1) z1 = bz1;
+                if (z1 - z0 < wid * 0.35) continue;
+                if (y0 + hgt > bH - 1.0) hgt = bH - 1.0 - y0;
+                if (hgt < 5) continue;
+                var nx:Number = -side;
+                var geo:CityGeo = geos[kind] as CityGeo;
+                var a:Vector.<Number> = Vector.<Number>([x, y0, z0]);
+                var b:Vector.<Number> = Vector.<Number>([x, y0, z1]);
+                var c:Vector.<Number> = Vector.<Number>([x, y0 + hgt, z1]);
+                var d:Vector.<Number> = Vector.<Number>([x, y0 + hgt, z0]);
+                geo.addQuad(a, b, c, d, nx, 0, 0);
+                n++;
+            }
+            if (n == 0) return;
+
+            for (i = 0; i < kinds; i++)
+            {
+                var material:MeshBasicMaterial = new MeshBasicMaterial();
+                material.map = new Texture(CityTextures.billboardTile(i));
+                material.fog = true;
+                _city.billboards.push(material);
+                addChunks(root, geos[i] as CityGeo, material, "billboard" + i, false, false);
+            }
+        }
+
+        // Empire State crown: three setbacks and a mast on the tallest roof near
+        // the Empire State's block, tinted by City.setNight. The fixture already
+        // carries the tower itself; what is missing is the lit lantern, and that is
+        // the silhouette New Yorkers actually recognise from a distance.
+        private function buildCrown(root:Group):void
+        {
+            var targetX:Number = 201;
+            var targetZ:Number = -46;
+            var best:int = -1;
+            var bestH:Number = 0;
+            var i:int;
+            var count:int = _data.buildingCount;
+            for (i = 0; i < count; i++)
+            {
+                var h:Number = Number((_data.buildings[i] as Object)["h"]);
+                var cbx:Number = (_data.minX[i] + _data.maxX[i]) * 0.5;
+                var cbz:Number = (_data.minZ[i] + _data.maxZ[i]) * 0.5;
+                if (Math.abs(cbx - targetX) > 260 || Math.abs(cbz - targetZ) > 260) continue;
+                if (h > bestH) { bestH = h; best = i; }
+            }
+            if (best < 0) return;
+
+            var cx:Number = (_data.minX[best] + _data.maxX[best]) * 0.5;
+            var cz:Number = (_data.minZ[best] + _data.maxZ[best]) * 0.5;
+            var roof:Number = Number((_data.buildings[best] as Object)["y"]) + bestH;
+
+            var geo:CityGeo = new CityGeo(8000);
+            // Setbacks: each stage is 60% of the last, 9 m tall.
+            var w:Number = 26;
+            var y:Number = roof;
+            var stage:int;
+            for (stage = 0; stage < 3; stage++)
+            {
+                geo.addBox(cx, y + 4.5, cz, w, 9, w, 0.7853982);
+                y += 9;
+                w *= 0.62;
+            }
+            // Mast.
+            geo.addBox(cx, y + 21, cz, 2.2, 42, 2.2, 0);
+
+            var crown:MeshBasicMaterial = new MeshBasicMaterial();
+            crown.color.setHex(0xb9b2a4);
+            crown.fog = true;
+            _city.crown = crown;
+            addChunks(root, geo, crown, "crown", false, false);
+        }
+
+        private function buildSubway(root:Group):void
+        {
+            var rails:CityGeo = new CityGeo(50000);
+            var holes:CityGeo = new CityGeo(50000);
+            var list:Array = _data.subway;
+            var i:int;
+            for (i = 0; i + 1 < list.length; i += 2)
+            {
+                var x:Number = Number(list[i]);
+                var z:Number = Number(list[i + 1]);
+                rails.addBox(x, City.SIDEWALK_Y + 0.55, z, 2.4, 1.1, 1.6, 0);
+                holes.addBox(x, City.SIDEWALK_Y + 0.1, z, 1.6, 0.1, 1.1, 0);
+            }
+            if (rails.isEmpty) return;
+
+            var green:MeshStandardMaterial = new MeshStandardMaterial();
+            green.color.setHex(0x2f4f3a);
+            green.roughness = 0.7;
+            green.metalness = 0.2;
+            addChunks(root, rails, green, "subway", false, true);
+
+            var dark:MeshBasicMaterial = new MeshBasicMaterial();
+            dark.color.setHex(0x14161a);
+            addChunks(root, holes, dark, "subway-holes", false, false);
+        }
+
+        // ----------------------------------------------------------------- helper
+
+        private function addChunks(root:Group, geo:CityGeo, material:Material, name:String,
+                                   castShadow:Boolean, receiveShadow:Boolean):void
+        {
+            if (geo.isEmpty) return;
+            var chunks:Vector.<BufferGeometry> = geo.takeGeometries();
+            var i:int;
+            for (i = 0; i < chunks.length; i++)
+            {
+                var mesh:Mesh = new Mesh(chunks[i], material);
+                mesh.name = name + "#" + i;
+                mesh.castShadow = castShadow;
+                mesh.receiveShadow = receiveShadow;
+                mesh.frustumCulled = false;
+                root.add(mesh);
+                _city.drawMeshes++;
+            }
+        }
+    }
+}

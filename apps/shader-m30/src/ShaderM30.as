@@ -73,6 +73,10 @@ package
         private var _mesh:Mesh;
         private var _material:ShaderMaterial;
         private var _frames:int = 0;
+        private var _scratch:BitmapData;
+        // The per-frame pixel trace of the warm reads is the evidence that the two
+        // extra frames are necessary and not padding; keep it on.
+        private static const VERBOSE_PIXELS:Boolean = true;
         private var _failed:int = 0;
 
         override protected function createScene():void
@@ -108,7 +112,30 @@ package
         override protected function afterFrame(elapsedMs:Number):void
         {
             _frames++;
-            if (_frames < 2) return;          // frame 1 builds the programs
+            // Two things delay the measurement, and both are properties of the
+            // backend rather than of this demo:
+            //   1. drawToBitmapData describes the target as of the PREVIOUS
+            //      present, so a read at frame N reports frame N-1 (the same rule
+            //      apps/m26-parity measures); frame 1 builds the programs, so a
+            //      read at frame 2 has nothing drawn to describe yet;
+            //   2. the FIRST read is also what flushes the pending batch, so it
+            //      is a discard (m26-parity calls it "warm").
+            // Frames 2..5 are therefore warm reads; the checks run at frame 6 and
+            // read a frame that was drawn and already presented.
+            if (_frames < 6)
+            {
+                if (_frames >= 2)
+                {
+                    if (_scratch == null) _scratch = new BitmapData(stage.stageWidth, stage.stageHeight, false, 0);
+                    _context.drawToBitmapData(_scratch);
+                    if (VERBOSE_PIXELS)
+                    {
+                        var pc:uint = _scratch.getPixel(_scratch.width >> 1, _scratch.height >> 1);
+                        trace("  warm read frame " + _frames + ": centre #" + pc.toString(16));
+                    }
+                }
+                return;
+            }
 
             this.check("the renderer is an AGALRenderer either way (one seam)",
                 _renderer is AGALRenderer);
@@ -162,13 +189,29 @@ package
             // be demanding a cross-compiler WebGL2 neither needs nor has -- and asserting
             // nothing there would be the silent fake this demo exists to prevent.
             var msl:String = native["getTranslatedSource"](program, true);
-            var metal:Boolean = String(_context.driverInfo).indexOf("Metal") >= 0;
+            var info:String = String(_context.driverInfo);
+            var metal:Boolean = info.indexOf("Metal") >= 0;
+            var d3d:Boolean = info.indexOf("Direct3D") >= 0;
             if (metal)
             {
                 this.check("the vertex translation is Metal", msl != null && msl.indexOf("metal") >= 0);
                 this.check("...with a reflected buffer binding", msl != null && msl.indexOf("[[buffer(") >= 0);
                 this.check("...and the renamed entry point the backend compiles",
                     msl != null && msl.indexOf("vs_main") >= 0);
+            }
+            else if (d3d)
+            {
+                // D3D12 consumes HLSL exactly as Metal consumes MSL -- both are
+                // cross-compiled from the author's GLSL ES 3.00 by the same
+                // SPIRV-Cross pass -- so the evidence is the HLSL text, not the
+                // author's source. (The web branch below asserts the opposite for
+                // the opposite reason.)
+                this.check("the vertex translation is HLSL", msl != null && msl.indexOf("vs_main") >= 0);
+                this.check("...with the attribute declared at slot 0",
+                    msl != null && msl.indexOf("aPos : TEXCOORD0") >= 0);
+                this.check("...and the reflected uniforms in the default block",
+                    msl != null && msl.indexOf("modelViewMatrix") >= 0 &&
+                    msl.indexOf("[[buffer(") < 0);
             }
             else
             {

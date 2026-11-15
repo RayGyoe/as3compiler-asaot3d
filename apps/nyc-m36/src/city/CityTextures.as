@@ -1,0 +1,684 @@
+// CityTextures -- every pixel the city wears, drawn into BitmapData at start-up.
+//
+// The reference builds its facades in a TSL fragment shader (fract() of a
+// world-space uv  driving window grids). This port has no TSL and cannot need
+// one: the same information (a window every 3.5 m, a mullion, a lit-window
+// pattern at night) is a small tiling bitmap, and the geometry already carries
+// metre-scaled uv runs (see CityGeo.addWall). Two things come out of that split:
+//
+//   * the facade tile is 4 floors x 2 bays, so ONE texture serves an 8 m
+//     walk-up and a 300 m tower at the same real-world window size;
+//   * the night version is a SEPARATE emissive tile rather than a shader branch,
+//     so "windows light up after dark" is one float (emissiveIntensity) per
+//     material and the fragment program never changes.
+//
+// All textures are generated, never loaded: no PNGs in assets/, so the demo keeps
+// working from a bare checkout and the pixel content stays reviewable here.
+package city
+{
+    import flash.display.BitmapData;
+    import flash.geom.Rectangle;
+
+    import asaot.three.textures.Texture;
+
+    public class CityTextures
+    {
+        // Facade tile geometry, in metres. A tile is TILE_BAYS windows wide and
+        // TILE_FLOORS storeys tall; the wall uv walks it in periods so the window
+        // stays 3.5 m everywhere.
+        public static const FLOOR_HEIGHT:Number = 3.5;
+        public static const BAY_WIDTH:Number = 3.5;
+
+        public static const MASONRY:int = 0;
+        public static const GLASS:int = 1;
+
+        // Deterministic LCG: the lit-window pattern must be identical on every run
+        // (a screenshot diff would otherwise never reproduce).
+        private static function rng(seed:int):Function
+        {
+            var s:uint = seed >>> 0;
+            return function():Number
+            {
+                s = (s * 1664525 + 1013904223) >>> 0;
+                return s / 4294967296;
+            };
+        }
+
+        // Masonry facade: 2 bays x 4 floors per tile, punched windows with sills.
+        // `night` draws the emissive companion: black walls, warm lit windows.
+        //
+        // 256x512 (was 128x256). One tile covers 7 m x 14 m, so 128 px was ~4.5
+        // px/m: on a building 10 m away every window edge landed on a half texel
+        // and the whole facade turned into a checkerboard. 256 doubles the texel
+        // density for 4 extra 512 KB bitmaps -- the cheapest visual fix in the file.
+        public static function facadeTile(kind:int, night:Boolean):BitmapData
+        {
+            var w:int = 256;
+            var h:int = 512;
+            var bmp:BitmapData = new BitmapData(w, h, false, 0x000000);
+            var r:Function = rng(night ? 0x51af93 : 0x2f8c11);
+
+            var bays:int = (kind == GLASS) ? 3 : 2;
+            var floors:int = (kind == GLASS) ? 5 : 4;
+            var cellW:Number = w / bays;
+            var cellH:Number = h / floors;
+
+            // Wall base. Night leaves everything black except the windows, so
+            // emissiveIntensity is the only knob that changes at dusk.
+            if (night) bmp.fillRect(new Rectangle(0, 0, w, h), 0x000000);
+            else if (kind == GLASS) bmp.fillRect(new Rectangle(0, 0, w, h), 0x9aa7b0);
+            else bmp.fillRect(new Rectangle(0, 0, w, h), 0xcfc8bc);
+
+            var i:int;
+            var j:int;
+
+            // Masonry: per-course tone jitter. Without this a 40 m wall is one flat
+            // colour and the only visible detail is the window grid -- which is
+            // exactly what made the first pass read as a checkerboard.
+            if (!night && kind != GLASS)
+            {
+                var cy:int;
+                for (cy = 0; cy < h; cy += 8)
+                {
+                    bmp.fillRect(new Rectangle(0, cy, w, 1), scaleColor(0xcfc8bc, 0.94));
+                    var cx2:int;
+                    for (cx2 = 0; cx2 < w; cx2 += 16)
+                    {
+                        var kb:Number = 0.95 + r() * 0.10;
+                        if (kb < 1.0) bmp.fillRect(new Rectangle(cx2, cy + 1, 16, 7), scaleColor(0xcfc8bc, kb));
+                    }
+                }
+            }
+
+            // Floor slab band. Masonry: a slightly proud band under each floor line
+            // with a shadow beneath it (reads as a string course). Glass: a
+            // continuous spandrel, which is what reads as "curtain wall".
+            if (!night)
+            {
+                for (j = 0; j < floors; j++)
+                {
+                    var bandY:int = int(j * cellH + cellH - 8);
+                    if (kind == GLASS)
+                    {
+                        bmp.fillRect(new Rectangle(0, bandY, w, 5), 0x7f8d97);
+                    }
+                    else
+                    {
+                        bmp.fillRect(new Rectangle(0, bandY, w, 4), 0xdcd5c8);
+                        bmp.fillRect(new Rectangle(0, bandY + 4, w, 2), 0xa79e91);
+                    }
+                }
+            }
+
+            for (j = 0; j < floors; j++)
+            {
+                for (i = 0; i < bays; i++)
+                {
+                    // Window opening inside the cell. Masonry openings are narrow:
+                    // 0.24 of the bay made every window square, and a square window
+                    // on a stone wall reads as a punched hole, not as a sash.
+                    var padX:Number = (kind == GLASS) ? cellW * 0.10 : cellW * 0.30;
+                    var padTop:Number = (kind == GLASS) ? cellH * 0.12 : cellH * 0.16;
+                    var padBottom:Number = (kind == GLASS) ? cellH * 0.24 : cellH * 0.26;
+                    var x0:int = int(i * cellW + padX);
+                    var x1:int = int((i + 1) * cellW - padX);
+                    var y0:int = int(j * cellH + padTop);
+                    var y1:int = int((j + 1) * cellH - padBottom);
+                    var ww:int = x1 - x0;
+                    var wh:int = y1 - y0;
+                    if (ww < 4 || wh < 4) continue;
+
+                    if (night)
+                    {
+                        // 34% of the windows are lit; the palette is warm tungsten
+                        // with a few cool fluorescent offices. Above ~40% an office
+                        // tower stops reading as "night" and starts reading as a
+                        // lightbox -- the reference sits near a third.
+                        var roll:Number = r();
+                        if (roll < 0.34)
+                        {
+                            var lit:uint = (roll < 0.27) ? 0xffd79a : (roll < 0.31 ? 0xffe9c4 : 0xc9ddf5);
+                            // Slight per-window brightness jitter keeps a whole
+                            // facade from reading as one flat rectangle.
+                            var k:Number = 0.72 + r() * 0.28;
+                            bmp.fillRect(new Rectangle(x0, y0, ww, wh), scaleColor(lit, k));
+                            // Blinds: a lit window with a darker strip at the top is
+                            // the single cheapest "somebody lives here" cue.
+                            if (r() < 0.4)
+                            {
+                                var bh:int = int(wh * (0.15 + r() * 0.4));
+                                bmp.fillRect(new Rectangle(x0, y0, ww, bh), scaleColor(lit, k * 0.35));
+                            }
+                        }
+                    }
+                    else if (kind == GLASS)
+                    {
+                        // There is no environment map in this build, so a window
+                        // pane has no reflection to sample: the "reflected sky" is
+                        // baked in as a vertical gradient per pane. Without it every
+                        // window reads as a hole punched through the wall.
+                        // 0x46606f was too dark to survive a shaded facade: a whole
+                        // glass tower read as navy, because the pane occupies ~85% of
+                        // its cell and the mullions disappear under minification. The
+                        // pane now starts at 0x5d7c8e (a shade lighter than the sky it
+                        // reflects) and the gradient tops out near white.
+                        bmp.fillRect(new Rectangle(x0, y0, ww, wh), 0x7695a6);
+                        bmp.fillRect(new Rectangle(x0, y0, ww, int(wh * 0.42)), 0xa3c2d6);
+                        bmp.fillRect(new Rectangle(x0, y0, ww, int(wh * 0.15)), 0xd2e6f2);
+                        // Inter-floor transom: a slim light band splits the pane and
+                        // breaks a 5-storey run of identical glass.
+                        bmp.fillRect(new Rectangle(x0, y0 + int(wh * 0.62), ww, 2), 0x9fb2bd);
+                    }
+                    else
+                    {
+                        // Reveal (the lit edges of the masonry around the opening),
+                        // then the pane, then the sash.
+                        bmp.fillRect(new Rectangle(x0 - 3, y0 - 3, ww + 6, wh + 6), 0xe8e2d5);
+                        bmp.fillRect(new Rectangle(x0, y0, ww, wh), 0x2b3c4a);
+                        bmp.fillRect(new Rectangle(x0, y0, ww, int(wh * 0.3)), 0x5f7f99);
+                        // Double-hung sash: a horizontal meeting rail at 45% and a
+                        // light frame around the pane. Two lines, and the window
+                        // stops being a black rectangle.
+                        var rail:uint = 0xd8d1c4;
+                        bmp.fillRect(new Rectangle(x0, y0 + int(wh * 0.45), ww, 3), rail);
+                        bmp.fillRect(new Rectangle(x0 + (ww >> 1) - 1, y0, 2, wh), rail);
+                        bmp.fillRect(new Rectangle(x0, y0, ww, 2), rail);
+                        bmp.fillRect(new Rectangle(x0, y1 - 2, ww, 2), rail);
+                        // Sill: proud, lit on top, shadowed underneath.
+                        bmp.fillRect(new Rectangle(x0 - 4, y1, ww + 8, 4), 0xd8d1c4);
+                        bmp.fillRect(new Rectangle(x0 - 4, y1 + 4, ww + 8, 2), 0x9d9488);
+                    }
+                }
+            }
+
+            // Glass towers get a continuous mullion grid drawn over the whole tile.
+            if (kind == GLASS && !night)
+            {
+                // 3 px at 256 wide is ~1.3 px at the old resolution: a mullion any
+                // thinner collapses into the pane once the tile is minified on a
+                // 300 m tower (the observed monotone navy facade).
+                for (i = 0; i <= bays; i++)
+                {
+                    bmp.fillRect(new Rectangle(int(i * cellW) - 1, 0, 3, h), 0xa8b6c0);
+                }
+                for (j = 0; j <= floors; j++)
+                {
+                    bmp.fillRect(new Rectangle(0, int(j * cellH) - 1, w, 3), 0xa8b6c0);
+                }
+            }
+            return bmp;
+        }
+
+        private static function scaleColor(hex:uint, k:Number):uint
+        {
+            var r:int = int(((hex >> 16) & 0xff) * k);
+            var g:int = int(((hex >> 8) & 0xff) * k);
+            var b:int = int((hex & 0xff) * k);
+            return (r << 16) | (g << 8) | b;
+        }
+
+        public static function facade(kind:int, night:Boolean):Texture
+        {
+            var tex:Texture = new Texture(facadeTile(kind, night));
+            tex.wrapS = Texture.RepeatWrapping;
+            tex.wrapT = Texture.RepeatWrapping;
+            tex.magFilter = Texture.LinearFilter;
+            tex.minFilter = Texture.LinearMipmapLinearFilter;
+            tex.generateMipmaps = true;
+            tex.colorSpace = Texture.SRGBColorSpace;
+            return tex;
+        }
+
+        // ------------------------------------------------ storefronts (ground floor)
+
+        // One tile = 4 m of frontage x one storey (STORE_HEIGHT). `night` is the
+        // emissive companion: the same graphic with the glass lit and the walls
+        // black, so a shop window glows after dark while its masonry does not.
+        //
+        // WHY A SEPARATE BAND AND NOT A FACADE VARIANT: the facade uv wraps every
+        // 4 floors, so there is no v range that means "ground floor" -- baking a
+        // shopfront into the facade tile would put one on every storey. Hence a
+        // second quad strip per wall, 8 cm proud of the facade, with its own
+        // material. This is the one place the city reads as inhabited at eye
+        // level, so it is worth the extra draw.
+        public static const STORE_HEIGHT:Number = 4.2;
+        public static const STORE_BAY:Number = 8.0;   // two bays per tile
+
+        public static function storefrontTile(night:Boolean):BitmapData
+        {
+            // TWO bays per tile, and they are NOT the same: with 4 m per tile every
+            // shop on the block lit identically and the ground floor read as one
+            // continuous light strip. Bay 0 is a bright shop, bay 1 is a shuttered
+            // or dim one -- that alternation is most of what makes a retail block
+            // look inhabited rather than rendered.
+            var w:int = 256;
+            var h:int = 128;
+            var bayW:int = w / 2;
+            var signH:Number = h * 0.16;
+            var plinthH:Number = h * 0.12;
+            var glassH:Number = h - signH - plinthH;
+
+            var bmp:BitmapData = new BitmapData(w, h, false, 0x000000);
+            var r:Function = rng(night ? 0x5eed01 : 0x5eed02);
+
+            if (night) bmp.fillRect(new Rectangle(0, 0, w, h), 0x000000);
+
+            var fascia:Array = [0x3a6178, 0x6d4744, 0x4a6a4e, 0x5a5278, 0x7a5a34];
+
+            var bay:int;
+            for (bay = 0; bay < 2; bay++)
+            {
+                var bx:int = bay * bayW;
+                var open:Boolean = (bay == 0);
+
+                // Fascia over this bay only: two shops, two signs.
+                var sign:uint = uint(fascia[int(r() * fascia.length)]);
+                bmp.fillRect(new Rectangle(bx, 0, bayW, signH),
+                             night ? sign : scaleColor(sign, 0.85));
+
+                var letters:int = open ? (2 + int(r() * 3)) : 1;
+                var li:int;
+                for (li = 0; li < letters; li++)
+                {
+                    var lw:int = 8 + int(r() * 16);
+                    bmp.fillRect(new Rectangle(bx + int(8 + r() * (bayW - 32)),
+                                               int(3 + r() * (signH - 12)), lw, 5),
+                                 open ? (night ? 0xfdf6e6 : 0xdfd8c8) : 0x8e8b82);
+                }
+
+                var glassTop:int = int(signH);
+                if (night)
+                {
+                    if (open)
+                    {
+                        bmp.fillRect(new Rectangle(bx, glassTop, bayW, glassH), 0x2a1f14);
+                        var gy:int;
+                        for (gy = glassTop + 6; gy < glassTop + glassH - 4; gy += 14)
+                        {
+                            bmp.fillRect(new Rectangle(bx + 4, gy, bayW - 8, 9),
+                                         scaleColor(0xffd9a0, 0.42 + 0.40 * r()));
+                        }
+                    }
+                    else
+                    {
+                        // Shuttered: a roller grille, lit only by the street.
+                        bmp.fillRect(new Rectangle(bx, glassTop, bayW, glassH), 0x1b1a18);
+                        var sy:int;
+                        for (sy = glassTop + 3; sy < glassTop + glassH - 2; sy += 6)
+                        {
+                            bmp.fillRect(new Rectangle(bx + 2, sy, bayW - 4, 2), 0x2a2723);
+                        }
+                    }
+                }
+                else
+                {
+                    if (open)
+                    {
+                        // Daylight shop window: cool glass, warm interior behind it.
+                        bmp.fillRect(new Rectangle(bx, glassTop, bayW, glassH), 0x5b6b78);
+                        bmp.fillRect(new Rectangle(bx + 2, glassTop + 6, bayW - 4, glassH - 14), 0x81919c);
+                        bmp.fillRect(new Rectangle(bx + int(8 + r() * 40), glassTop + 14,
+                                                   int(24 + r() * 30), int(glassH * 0.45)), 0x93836a);
+                    }
+                    else
+                    {
+                        bmp.fillRect(new Rectangle(bx, glassTop, bayW, glassH), 0x3c4147);
+                        var dy:int;
+                        for (dy = glassTop + 3; dy < glassTop + glassH - 2; dy += 6)
+                        {
+                            bmp.fillRect(new Rectangle(bx + 2, dy, bayW - 4, 2), 0x4a5057);
+                        }
+                    }
+                }
+
+                // Mullions and reveal for this bay.
+                var mx:int;
+                for (mx = 0; mx < 2; mx++)
+                {
+                    bmp.fillRect(new Rectangle(bx + int(bayW * (0.34 + 0.33 * mx)) - 1, glassTop, 2, glassH),
+                                 night ? 0x120e0a : 0x22292f);
+                }
+                bmp.fillRect(new Rectangle(bx, glassTop, 3, glassH), night ? 0x120e0a : 0x22292f);
+                bmp.fillRect(new Rectangle(bx + bayW - 3, glassTop, 3, glassH), night ? 0x120e0a : 0x22292f);
+            }
+
+            // Plinth: one continuous granite base course across both bays.
+            var base:uint = night ? 0x0a0a0b : 0x33363a;
+            bmp.fillRect(new Rectangle(0, h - plinthH, w, plinthH), base);
+            if (!night) bmp.fillRect(new Rectangle(0, h - plinthH, w, 2), 0x454a50);
+            return bmp;
+        }
+
+        public static function storefront(night:Boolean):Texture
+        {
+            var tex:Texture = new Texture(storefrontTile(night));
+            tex.wrapS = Texture.RepeatWrapping;
+            // v must NOT wrap: one tile is exactly one storey, and wrapping would
+            // smear the plinth into the sign band on the top row.
+            tex.wrapT = Texture.ClampToEdgeWrapping;
+            tex.magFilter = Texture.LinearFilter;
+            tex.minFilter = Texture.LinearMipmapLinearFilter;
+            tex.generateMipmaps = true;
+            tex.colorSpace = Texture.SRGBColorSpace;
+            return tex;
+        }
+
+        // Contact-shadow feather: black, with alpha falling off along v. Sampled by
+        // the strip that hugs every building base (see CityBuilder). The falloff is
+        // 1-x^2 rather than linear: a linear ramp reads as a painted grey border,
+        // an eased one reads as light being blocked.
+        public static function contactShadow():Texture
+        {
+            var w:int = 4;
+            var h:int = 64;
+            var bmp:BitmapData = new BitmapData(w, h, true, 0x00000000);
+            var y:int;
+            for (y = 0; y < h; y++)
+            {
+                var t:Number = y / (h - 1);
+                var a:Number = 1 - t * t;
+                if (a < 0) a = 0;
+                var alpha:uint = uint(a * 255 * 0.55);
+                // RGB must be non-zero even though the shadow is black: this
+                // BitmapData ends up as a premultiplied Stage3D texture, and a
+                // texel of (0,0,0,alpha) is indistinguishable from an empty one --
+                // the first version of this strip was invisible for exactly that
+                // reason (PROBE: red, opaque -> band visible).
+                bmp.fillRect(new Rectangle(0, y, w, 1), (alpha << 24) | 0x181818);
+            }
+            var tex:Texture = new Texture(bmp);
+            tex.wrapS = Texture.ClampToEdgeWrapping;
+            tex.wrapT = Texture.ClampToEdgeWrapping;
+            tex.magFilter = Texture.LinearFilter;
+            tex.minFilter = Texture.LinearFilter;
+            tex.generateMipmaps = false;
+            return tex;
+        }
+
+        // ---------------------------------------------------------------- foliage
+
+        // A leaf cluster on a TRANSPARENT tile, drawn as an alpha-tested billboard
+        // (three crossed quads per tree). Why not geometry: a cone reads as a party
+        // hat at any distance, and a real canopy made of enough triangles to look
+        // leafy would cost more than the entire building mesh. Why alpha TEST and
+        // not blending: cut-out foliage stays in the opaque pass, so it needs no
+        // sorting and can keep writing depth, which is what lets it overlap itself.
+        //
+        // The silhouette matters more than the individual leaves: blobs are placed
+        // inside a disc with a soft edge, and the rim is deliberately ragged so the
+        // cluster does not read as a circle.
+        public static function leafTile(kind:int):BitmapData
+        {
+            // 256, not 128: a street tree is ~5 m across and sits 3-8 m from the
+            // camera, so its canopy covers a few hundred pixels. At 128 the leaf
+            // clusters turned into visible squares.
+            var w:int = 256;
+            var h:int = 256;
+            // true = 32-bit with alpha; the transparent texels are what alphaTest
+            // throws away.
+            var bmp:BitmapData = new BitmapData(w, h, true, 0x00000000);
+            var r:Function = rng(0x1eaf00 + kind * 7919);
+            var cx:Number = w * 0.5;
+            var cy:Number = h * 0.5;
+            // 0.38, not 0.46: the blobs themselves are ~0.05 wide, and a cluster
+            // that runs into the tile edge gets cut off square by the quad.
+            var radius:Number = w * 0.38;
+
+            // Dark mass first, then mid, then highlights: painting back to front is
+            // what gives a flat cut-out a sense of depth. Greens are muted on
+            // purpose -- saturated foliage under a 2.4x sun clips to mint.
+            var layers:Array = [0x2b3d20, 0x394f28, 0x466132, 0x54713b];
+            var li:int;
+            for (li = 0; li < layers.length; li++)
+            {
+                var count:int = (li == 0) ? 46 : 34;
+                var b:int;
+                for (b = 0; b < count; b++)
+                {
+                    // sqrt keeps the blobs area-uniform instead of piling up in the
+                    // middle, which is what makes a canopy look hollow at the rim.
+                    var ang:Number = r() * 6.2831853;
+                    var dist:Number = Math.sqrt(r()) * radius * (0.72 + 0.28 * (li / layers.length));
+                    var bx:Number = cx + Math.cos(ang) * dist;
+                    var by:Number = cy + Math.sin(ang) * dist * 0.9;
+                    var br:Number = w * (0.022 + 0.020 * r());
+                    _blob(bmp, bx, by, br, uint(layers[li]), 0.88 + 0.12 * r());
+                }
+            }
+            // A few bright tips on the top half only: the sky is the only thing
+            // above a canopy, so the lit face is the up-facing one.
+            var t:int;
+            for (t = 0; t < 26; t++)
+            {
+                var ta:Number = r() * 6.2831853;
+                var td:Number = Math.sqrt(r()) * radius * 0.9;
+                _blob(bmp, cx + Math.cos(ta) * td, cy + Math.sin(ta) * td * 0.9 - radius * 0.18,
+                          w * (0.012 + 0.012 * r()), 0x6d8a4a, 0.75);
+            }
+            return bmp;
+        }
+
+        // One soft-edged ellipse, written row by row (BitmapData here has no
+        // drawEllipse in the AOT kit, and a fillRect per row is cheap enough for a
+        // texture that is generated once).
+        private static function _blob(bmp:BitmapData, cx:Number, cy:Number, r:Number,
+                                      color:uint, alpha:Number):void
+        {
+            var rr:uint = uint((color >> 16) & 0xff);
+            var gg:uint = uint((color >> 8) & 0xff);
+            var bb:uint = uint(color & 0xff);
+            var a:uint = uint(alpha * 255);
+            var argb:uint = (a << 24) | (rr << 16) | (gg << 8) | bb;
+            var y0:int = int(Math.max(0, cy - r));
+            var y1:int = int(Math.min(bmp.height - 1, cy + r));
+            var y:int;
+            for (y = y0; y <= y1; y++)
+            {
+                var dy:Number = (y + 0.5 - cy) / r;
+                var span:Number = 1 - dy * dy;
+                if (span <= 0) continue;
+                var half:Number = Math.sqrt(span) * r;
+                var x0:int = int(Math.max(0, cx - half));
+                var x1:int = int(Math.min(bmp.width - 1, cx + half));
+                if (x1 < x0) continue;
+                bmp.fillRect(new Rectangle(x0, y, x1 - x0 + 1, 1), argb);
+            }
+        }
+
+        public static function leaves(kind:int):Texture
+        {
+            var tex:Texture = new Texture(leafTile(kind));
+            tex.wrapS = Texture.ClampToEdgeWrapping;
+            tex.wrapT = Texture.ClampToEdgeWrapping;
+            tex.magFilter = Texture.LinearFilter;
+            tex.minFilter = Texture.LinearMipmapLinearFilter;
+            tex.generateMipmaps = true;
+            tex.colorSpace = Texture.SRGBColorSpace;
+            return tex;
+        }
+
+        // ------------------------------------------------------------------ ground
+
+        // A Times Square screen. Content is deliberately abstract: a few bright
+        // bands and a block of colour read as "advertising" at any distance, and
+        // an abstract screen never goes stale the way a fake brand name would.
+        // One tile per kind, so five screens are five materials and five draws.
+        public static function billboardTile(kind:int):BitmapData
+        {
+            var w:int = 128;
+            var h:int = 64;
+            var bmp:BitmapData = new BitmapData(w, h, false, 0x07090c);
+            var r:Function = rng(0x9e3779b1 + kind * 7919);
+            var palettes:Array = [
+                [0xff2b2b, 0xffe9e9, 0x8a0000],
+                [0x1f9bff, 0xd8f2ff, 0x003a66],
+                [0xffd21f, 0x2a1e00, 0xfff6cc],
+                [0xff3fbf, 0x2a0020, 0xffd8f4],
+                [0x22e08a, 0x03291a, 0xd8fff0]
+            ];
+            var pal:Array = palettes[kind % palettes.length];
+            var i:int;
+            // Bright field with a darker gradient at the bottom, like a lit panel.
+            for (i = 0; i < h; i++)
+            {
+                var k:Number = 1 - 0.45 * (i / (h - 1));
+                bmp.fillRect(new Rectangle(0, i, w, 1), scaleColor(uint(pal[0]), k));
+            }
+            // Content: bars and pips in the palette's light colour.
+            var bands:int = 4 + int(r() * 4);
+            for (i = 0; i < bands; i++)
+            {
+                var by:int = int(r() * (h - 10));
+                var bh:int = 4 + int(r() * 10);
+                bmp.fillRect(new Rectangle(int(r() * 20), by, w - int(r() * 24), bh),
+                             uint(pal[1]));
+            }
+            var pips:int = 8 + int(r() * 8);
+            for (i = 0; i < pips; i++)
+            {
+                var pw:int = 6 + int(r() * 16);
+                bmp.fillRect(new Rectangle(int(r() * (w - pw)), int(r() * (h - pw)), pw, pw),
+                             uint(pal[2]));
+            }
+            // Returned bare, not through tiled(): a screen's uv is one unit square,
+            // so there is no wrap mode to pick and the caller owns the Texture.
+            return bmp;
+        }
+
+        // Asphalt: mid grey with a fine value noise so a 12 km plane does not read
+        // as one flat fill. The value is deliberately NOT "real asphalt" dark
+        // (0x3b3d40): without an environment map the only light on the road is the
+        // sun plus a small ambient term, and a 4% albedo road came out at 12/255 --
+        // black. 0x5d6063 is a photographically wrong, perceptually right road.
+        public static function asphalt():Texture
+        {
+            var size:int = 128;
+            // 0x4a4e52 after the sun term was restored: 0x5d6063 was chosen while
+            // the shadow map was eating the sun on this backend, i.e. it was tuned
+            // against the wrong exposure. Asphalt must sit clearly BELOW the
+            // sidewalk or the two surfaces merge into one grey plane.
+            var bmp:BitmapData = new BitmapData(size, size, false, 0x4a4e52);
+            var r:Function = rng(0x1c0ffee);
+            var i:int;
+            var j:int;
+            for (j = 0; j < size; j += 2)
+            {
+                for (i = 0; i < size; i += 2)
+                {
+                    var k:Number = 0.88 + r() * 0.24;
+                    bmp.fillRect(new Rectangle(i, j, 2, 2), scaleColor(0x4b4f53, k));
+                }
+            }
+            return tiled(bmp, Texture.RepeatWrapping);
+        }
+
+        // Sidewalk concrete: pale slabs with expansion joints every ~2 m. The uv
+        // supplied by CityGeo.addFlatRing is world metres * uvScale, so one tile
+        // here is `uvScale`-dependent; the builder passes 1/4 (a tile is 4 m).
+        public static function sidewalk():Texture
+        {
+            // 128 px over 4 m (the builder's uvScale is 1/4) = 32 px/m. 64 px was
+            // 16 px/m, and at a walking camera the expansion joint was thinner than
+            // one screen pixel: the pavement read as one blank surface.
+            var size:int = 128;
+            var bmp:BitmapData = new BitmapData(size, size, false, 0xc4c0b6);
+            var r:Function = rng(0x51deb0);
+            var i:int;
+            var j:int;
+
+            // Two slabs per tile (2 m each), each with its own tint: real concrete
+            // slabs are poured separately and never match.
+            var slab:int = size >> 1;
+            var sx:int;
+            var sy:int;
+            for (sy = 0; sy < 2; sy++)
+            {
+                for (sx = 0; sx < 2; sx++)
+                {
+                    var k:Number = 0.96 + r() * 0.08;
+                    bmp.fillRect(new Rectangle(sx * slab, sy * slab, slab, slab), scaleColor(0xc4c0b6, k));
+                }
+            }
+
+            // Grain: 4 px cells, +-7%. Concrete is never flat, and this is the term
+            // that survives minification as an even tone rather than as noise.
+            for (j = 0; j < size; j += 4)
+            {
+                for (i = 0; i < size; i += 4)
+                {
+                    bmp.fillRect(new Rectangle(i, j, 4, 4), scaleColor(0xc4c0b6, 0.93 + r() * 0.14));
+                }
+            }
+
+            // Re-pour the slab tint on the second pass (above it was drowned) by
+            // darkening one slab, then draw the joints on top.
+            bmp.fillRect(new Rectangle(0, 0, slab, slab), scaleColor(0xc4c0b6, 0.97));
+
+            var joint:uint = 0x8d8b84;
+            bmp.fillRect(new Rectangle(0, 0, size, 2), joint);
+            bmp.fillRect(new Rectangle(0, 0, 2, size), joint);
+            bmp.fillRect(new Rectangle(0, slab, size, 2), joint);
+            bmp.fillRect(new Rectangle(slab, 0, 2, size), joint);
+            // Shadow line under each joint: the joint is a groove, not a drawn line.
+            bmp.fillRect(new Rectangle(0, 2, size, 1), 0xa8a69e);
+            bmp.fillRect(new Rectangle(slab, 2, 2, 1), 0xa8a69e);
+            return tiled(bmp, Texture.RepeatWrapping);
+        }
+
+        public static function park():Texture
+        {
+            var size:int = 64;
+            var bmp:BitmapData = new BitmapData(size, size, false, 0x5a7546);
+            var r:Function = rng(0x9a4b1e);
+            var i:int;
+            var j:int;
+            for (j = 0; j < size; j += 4)
+            {
+                for (i = 0; i < size; i += 4)
+                {
+                    bmp.fillRect(new Rectangle(i, j, 4, 4), scaleColor(0x5a7546, 0.86 + r() * 0.3));
+                }
+            }
+            return tiled(bmp, Texture.RepeatWrapping);
+        }
+
+        // ------------------------------------------------------------------- sky
+
+        // An empty dome gradient. The COLOURS are SkyRig's job: it repaints these
+        // 256 rows in place whenever the clock moves, so the file that owns the sun
+        // also owns the sky rather than splitting "does the sky look right?" across
+        // two classes.
+        public static function sky():BitmapData
+        {
+            return new BitmapData(256, 256, false, 0x000000);
+        }
+
+        public static function mixColor(a:uint, b:uint, t:Number):uint
+        {
+            var ar:int = (a >> 16) & 0xff;
+            var ag:int = (a >> 8) & 0xff;
+            var ab:int = a & 0xff;
+            var br:int = (b >> 16) & 0xff;
+            var bg:int = (b >> 8) & 0xff;
+            var bb:int = b & 0xff;
+            var r:int = int(ar + (br - ar) * t);
+            var g:int = int(ag + (bg - ag) * t);
+            var bl:int = int(ab + (bb - ab) * t);
+            return (r << 16) | (g << 8) | bl;
+        }
+
+        private static function tiled(bmp:BitmapData, wrap:int):Texture
+        {
+            var tex:Texture = new Texture(bmp);
+            tex.wrapS = wrap;
+            tex.wrapT = wrap;
+            tex.magFilter = Texture.LinearFilter;
+            // A mip chain is mandatory when the min filter is a mip variant: AIR
+            // drops the whole draw otherwise (R30 in three-api-design.md).
+            tex.minFilter = Texture.LinearMipmapLinearFilter;
+            tex.generateMipmaps = true;
+            tex.colorSpace = Texture.SRGBColorSpace;
+            return tex;
+        }
+    }
+}

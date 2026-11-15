@@ -1,0 +1,294 @@
+// Traffic -- cars driving the avenue lane network, as two merged dynamic meshes.
+//
+// The reference spawns instanced vehicles with a spline-following system and
+// per-vehicle materials; neither is available here. What IS available is one
+// vertex buffer that the CPU rewrites every frame (DynMesh), so the whole fleet
+// costs FOUR draws: three body palettes plus the shared dark glass. That split
+// is not cosmetic -- a merged batch can only carry one material, and
+// MeshStandardMaterial has no vertex colour in this kit, so "different coloured
+// cars" has to mean "different meshes".
+//
+// Lanes come straight from the fixture: every avenue segment is
+// [z0, z1, width, lanes, dir], so a lane is a fixed x with a z range and a sign.
+// Cars wrap at the segment ends, which is the correct illusion for a demo: the
+// block grid is 2.5 km long and nobody watches one car for 200 m.
+package city
+{
+    import asaot.three.materials.MeshStandardMaterial;
+    import asaot.three.math.Vector3;
+    import asaot.three.objects.Group;
+
+    public class Traffic
+    {
+        // Fleet size, and the palette split. Manhattan is mostly yellow cabs and
+        // the two greys every other sedan is.
+        // The count is a DENSITY decision, not an aesthetic one. Avenue lanes in
+        // this window are ~108 km long in total, so 54 cars put one car per 2 km of
+        // lane and a 120 m street shot showed literally none. 900 gave ~1 per 120 m,
+        // which still left a mid-block street view empty; 2100 is ~1 per 51 m, i.e.
+        // the density a Manhattan avenue actually looks like from the curb. A car is
+        // 24 vertices in one merged rewrite buffer, so this costs rewrite time, not
+        // draw calls (31 calls at any count).
+        public static const CAR_COUNT:int = 2100;
+        // The dark body used to be 0x2b3038 and rendered as one black slab: with no
+        // environment map a metallic surface has neither diffuse nor reflection, so
+        // the palette is dielectric and lifted to values that still show a shape
+        // against asphalt.
+        private static const PALETTE:Array = [0xf0b402, 0xe8e9ea, 0x3d4a58];
+        private static const PALETTE_SPLIT:Array = [700, 700, 700];
+
+        private static const LANE_INSET:Number = 0.78;   // keep off the curb
+        private static const CAR_L:Number = 4.55;
+        private static const CAR_W:Number = 1.86;
+
+        public var root:Group;
+
+        // 0..1 of the fleet actually drawn this frame. Cars are never created or
+        // destroyed -- the slot count is fixed so the index buffer never changes --
+        // so "fewer cars" means the tail of the fleet is written as degenerate
+        // boxes, which DynMesh.commit() already does for unused slots.
+        public var density:Number = 1;
+
+        private var _data:CityData;
+
+        // Lane table (parallel arrays; a lane is 5 numbers, not an object).
+        private var _laneX:Vector.<Number> = new Vector.<Number>();
+        private var _laneZ0:Vector.<Number> = new Vector.<Number>();
+        private var _laneZ1:Vector.<Number> = new Vector.<Number>();
+        private var _laneDir:Vector.<Number> = new Vector.<Number>();
+
+        // Fleet state.
+        private var _vehLane:Vector.<int> = new Vector.<int>();
+        private var _vehPos:Vector.<Number> = new Vector.<Number>();
+        private var _vehSpeed:Vector.<Number> = new Vector.<Number>();
+        private var _vehSlot:Vector.<int> = new Vector.<int>();
+        private var _vehPal:Vector.<int> = new Vector.<int>();
+        // Slots used per palette batch, so palette k's car n lands in batch k slot n.
+        private var _palUsed:Array = [0, 0, 0];
+
+        private var _bodies:Vector.<DynMesh> = new Vector.<DynMesh>();
+        private var _glass:DynMesh;
+        private var _under:DynMesh;
+        private var _tail:DynMesh;
+        private var _tailMat:MeshStandardMaterial;
+
+        private var _rnd:uint = 0x9e3779b9;
+
+        public function Traffic(data:CityData)
+        {
+            _data = data;
+            root = new Group();
+            root.name = "traffic";
+            buildLanes();
+            buildMeshes();
+            spawnFleet();
+        }
+
+        // ---------------------------------------------------------------- lanes
+
+        private function buildLanes():void
+        {
+            var i:int;
+            var j:int;
+            var lanes:Array = _data.avenues;
+            for (i = 0; i < lanes.length; i++)
+            {
+                var avenue:Object = _data.avenues[i];
+                var ax:Number = Number(avenue["x"]);
+                // A venue 1.6 km east of the window is still in the fixture (the
+                // clip is per-segment); spawning cars there is pure waste.
+                if (ax < -1100 || ax > 1100) continue;
+                var segs:Array = avenue["segs"] as Array;
+                for (j = 0; j < segs.length; j++)
+                {
+                    var seg:Array = segs[j] as Array;
+                    var z0:Number = Number(seg[0]);
+                    var z1:Number = Number(seg[1]);
+                    var width:Number = Number(seg[2]);
+                    var count:int = int(seg[3]);
+                    if (count < 1) count = 1;
+                    if (count > 4) count = 4;
+                    var dir:int = int(seg[4]);
+                    var k:int;
+                    for (k = 0; k < count; k++)
+                    {
+                        var t:Number = (k + 0.5) / count - 0.5;
+                        _laneX.push(ax + t * width * LANE_INSET);
+                        _laneZ0.push(Math.min(z0, z1));
+                        _laneZ1.push(Math.max(z0, z1));
+                        // dir 0 = two-way: alternate lanes so oncoming traffic is
+                        // actually oncoming.
+                        var sign:Number = (dir == 0) ? ((k % 2 == 0) ? 1 : -1) : (dir > 0 ? 1 : -1);
+                        _laneDir.push(sign);
+                    }
+                }
+            }
+        }
+
+        private function buildMeshes():void
+        {
+            var i:int;
+            for (i = 0; i < PALETTE.length; i++)
+            {
+                var material:MeshStandardMaterial = new MeshStandardMaterial();
+                material.color.setHex(PALETTE[i]);
+                material.roughness = (i == 0) ? 0.35 : 0.5;
+                material.metalness = 0.0;
+                var mesh:DynMesh = new DynMesh(PALETTE_SPLIT[i], material, "cars" + i);
+                _bodies.push(mesh);
+                root.add(mesh.mesh);
+            }
+
+            // Cabin glass: a dielectric with a low roughness. metalness 0.6 here
+            // meant "90% of the light that hits it is thrown away" -- no env map to
+            // mirror, no diffuse to keep -- so every cabin rendered pure black.
+            var glass:MeshStandardMaterial = new MeshStandardMaterial();
+            glass.color.setHex(0x3b5468);
+            glass.roughness = 0.28;
+            glass.metalness = 0.0;
+            _glass = new DynMesh(CAR_COUNT, glass, "car-glass");
+            _glass.mesh.castShadow = false;
+            root.add(_glass.mesh);
+
+            // Wheels/underbody: one dark box per car, from the road up to the body.
+            // Not decoration -- the body box sits 0.25 m off the asphalt and with
+            // the shadow map inert on D3D12 that gap read as "the cars float".
+            // Standing in for four wheels this way costs 12 triangles a car instead
+            // of 48, and at street distance the eye reads it as the shadowed sill.
+            var under:MeshStandardMaterial = new MeshStandardMaterial();
+            under.color.setHex(0x14171c);
+            under.roughness = 0.9;
+            under.metalness = 0.0;
+            _under = new DynMesh(CAR_COUNT, under, "car-under");
+            _under.mesh.castShadow = false;
+            root.add(_under.mesh);
+
+            // Tail lights: one horizontal bar across the back of every car. It is
+            // deliberately ONE box, not two lamps: DynMesh is indexed 16-bit, so a
+            // second slot per car would double the vertex count for a detail that
+            // reads as a single red band at street distance anyway. Emissive is the
+            // only thing that survives a night frame -- a lit tail light is a light
+            // source, not a red surface -- so Traffic.setNight() drives the intensity
+            // the same way City.setNight() drives the signal lenses.
+            _tailMat = new MeshStandardMaterial();
+            _tailMat.color.setHex(0x2a0605);
+            _tailMat.emissive.setHex(0xff2612);
+            _tailMat.emissiveIntensity = 0.25;
+            _tailMat.roughness = 0.45;
+            _tailMat.metalness = 0.0;
+            _tail = new DynMesh(CAR_COUNT, _tailMat, "car-tail");
+            _tail.mesh.castShadow = false;
+            root.add(_tail.mesh);
+        }
+
+        // Same ramp as City's signal lenses: readable by day, unmistakable at night.
+        public function setNight(value:Number):void
+        {
+            if (_tailMat != null) _tailMat.emissiveIntensity = 0.25 + value * 2.35;
+        }
+
+        private function nextRandom():Number
+        {
+            _rnd = (_rnd * 1664525 + 1013904223) >>> 0;
+            return _rnd / 4294967296;
+        }
+
+        private function spawnFleet():void
+        {
+            var laneCount:int = _laneX.length;
+            if (laneCount == 0) return;
+
+            // Even spacing along the CONCATENATED lane list, not a uniform random
+            // draw per lane. A random draw is what produced the empty avenue: with
+            // 54 lanes and 54 cars the odds that any two land inside one 120 m view
+            // are tiny, and a run of empty street is indistinguishable from "the
+            // traffic system is not running". Deterministic spacing also means the
+            // density does not change when CAR_COUNT does -- only the gap does.
+            var totalLen:Number = 0;
+            var k:int;
+            for (k = 0; k < _palUsed.length; k++) _palUsed[k] = 0;
+            for (k = 0; k < laneCount; k++) totalLen += (_laneZ1[k] - _laneZ0[k]);
+            if (totalLen <= 0) return;
+
+            var step:Number = totalLen / CAR_COUNT;
+            var cursor:Number = 0;      // distance travelled along the lane list
+            var target:Number = step * 0.5;
+            var lane:int = 0;
+            var i:int;
+            for (i = 0; i < CAR_COUNT; i++)
+            {
+                while (lane < laneCount)
+                {
+                    var len:Number = _laneZ1[lane] - _laneZ0[lane];
+                    if (cursor + len >= target) break;
+                    cursor += len;
+                    lane++;
+                }
+                if (lane >= laneCount) break;
+
+                var pal:int = i % PALETTE.length;      // exact mix, no sampling
+                _vehPal.push(pal);
+                _vehSlot.push(_palUsed[pal] as int);
+                _palUsed[pal] = (_palUsed[pal] as int) + 1;
+
+                _vehLane.push(lane);
+                var z0:Number = _laneZ0[lane];
+                var z1:Number = _laneZ1[lane];
+                // +-25% of the gap, so the row reads as traffic and not as a train.
+                var jitter:Number = (nextRandom() - 0.5) * step * 0.5;
+                var z:Number = z0 + (target - cursor) + jitter;
+                if (z < z0) z = z0;
+                if (z > z1) z = z1;
+                _vehPos.push(z);
+                // 8..14 m/s: a Manhattan avenue between a green light and the next
+                // red one, not a highway.
+                _vehSpeed.push(8 + nextRandom() * 6);
+
+                target += step;
+            }
+        }
+
+        // ----------------------------------------------------------------- frame
+
+        public function update(dt:Number):void
+        {
+            var i:int;
+            for (i = 0; i < _bodies.length; i++) _bodies[i].reset();
+            _glass.reset();
+            _under.reset();
+            _tail.reset();
+
+            var cap:Number = dt > 0.25 ? 0.25 : dt;   // a stalled frame must not launch cars
+            var n:int = int(_vehPos.length * (density < 0 ? 0 : (density > 1 ? 1 : density)));
+            for (i = 0; i < n; i++)
+            {
+                var lane:int = _vehLane[i];
+                var dir:Number = _laneDir[lane];
+                var z:Number = _vehPos[i] + dir * _vehSpeed[i] * cap;
+                var z0:Number = _laneZ0[lane];
+                var z1:Number = _laneZ1[lane];
+                if (z > z1) z = z0 + (z - z1);
+                else if (z < z0) z = z1 - (z0 - z);
+                _vehPos[i] = z;
+
+                var x:Number = _laneX[lane];
+                var yaw:Number = (dir > 0) ? 0 : Math.PI;
+                // Body and cabin are written into DIFFERENT meshes at the same
+                // slot index, so car k's cabin always lands on car k's body even
+                // though the bodies are grouped by palette.
+                var body:DynMesh = _bodies[_vehPal[i]];
+                body.boxAt(_vehSlot[i], x, 0.62, z, CAR_W, 0.74, CAR_L, yaw);
+                _glass.boxAt(i, x, 1.14, z, CAR_W - 0.24, 0.62, CAR_L * 0.52, yaw);
+                _under.boxAt(i, x, 0.13, z, CAR_W - 0.12, 0.26, CAR_L * 0.92, yaw);
+                // The tail is behind the car in the direction it is NOT travelling;
+                // dir is +1 for the northbound lane and -1 for the southbound one.
+                _tail.boxAt(i, x, 0.74, z - dir * (CAR_L * 0.5), CAR_W * 0.78, 0.13, 0.05, yaw);
+            }
+
+            for (i = 0; i < _bodies.length; i++) _bodies[i].commit();
+            _glass.commit();
+            _under.commit();
+            _tail.commit();
+        }
+    }
+}

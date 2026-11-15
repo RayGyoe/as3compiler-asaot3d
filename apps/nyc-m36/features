@@ -1,0 +1,7 @@
+# Enhancements this demo needs (one per line). Comma-joins into --features.
+# The city's lit materials are mirrored to author-written GLSL ES 3.00 by
+# city/CityNative.as and drawn through NativeShaderRenderer. Without this the
+# demo still builds and runs -- CityNative.install() is never reached because
+# RendererFactory.hasNativeChannel() is false -- and the AGAL standard program
+# draws the city exactly as before. That is the A/B: same sources, one feature.
+native-shader
