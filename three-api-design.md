@@ -3936,6 +3936,24 @@ SPIRV-Cross 给每个 uniform 独立一个 `[[buffer(N)]]`（M1 实测），所�
 `_applyMaterialState` 里会用 `_mvp`，共用一个 scratch 会把两边的残留互相污染，症状是「第一个 draw
 对、后面的模型矩阵错一帧」。
 
+### 37.3b uniform block：`setUniformBlock`（P2）
+
+`layout(std140) uniform Block { ... }` 不是「大号 uniform」，引擎不把它放进 `material.uniforms`
+（那会走 `setUniformFloats`，只写前几个字），而是走一条独立入口：
+
+```as3
+var ba:ByteArray = new ByteArray();
+ba.endian = Endian.LITTLE_ENDIAN;      // 载荷就是 GPU 读的 std140 小端字节
+ba.length = 84;                        // vec4 + mat4 + float
+ba.position = 0; ba.writeFloat(0.25);  // ...
+NativeShaderRenderer(_renderer).setUniformBlock(material, "Globals", ba);
+```
+
+**逐 draw 重放**：`useProgram` 会释放上一个程序的 block（Metal 的 block 与松散 uniform 共用 buffer
+参数表，留着旧 buffer 会被下一个程序的同名槽位读到），所以 `_drawShaderMaterial` 在每次 draw 里把
+material 记住的块重新上传一遍——与松散 uniform 的模型一致。判据：`apps/shader-m33` 第 F 组
+（84 字节 block、读三处不同偏移）Metal 与 WebGL2 均读回 r=32 / g=64。
+
 ### 37.4 §8 红线的落地形态：**抛错**，不是近似图
 
 设计文档 §8 只说了「AOT-only，AIR 侧必须如实报明」。引擎侧的选择是（**D183** / **R66**）：
@@ -4004,8 +4022,8 @@ demo 侧不手写清单：`apps/<demo>/features` 与 `apps/<demo>/extra-roots` �
 - **M5 D3D12**：`stage3d_d3d.cc` 的浮点 `DXGI_FORMAT` + 原生 HLSL（SPIRV-Cross 那半边库已链好）。
 - **M7 Ultra-Water 对齐**：FFT（MRT 写两张浮点图）→ `textureLod` 顶点位移 → caustics → 大气/水下。
   这一轮只证明了通路，**没有证明海洋**。
-- `RawShaderMaterial`（不注入任何前导）、UBO（`layout(std140) uniform`）：未做，`ShaderMaterial`
-  足够覆盖 three.js 的 `ShaderMaterial` 用法。
+- `RawShaderMaterial`（不注入任何前导）：未做，`ShaderMaterial` 足够覆盖 three.js 的 `ShaderMaterial` 用法。
+  **UBO（`layout(std140) uniform`）已落地**（P2，见 §37.3b）。
 
 ---
 
