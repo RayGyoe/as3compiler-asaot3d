@@ -33,6 +33,8 @@ package
     import flash.desktop.NativeApplication;
     import flash.display.BitmapData;
     import flash.display3D.Context3DTextureFormat;
+    import flash.utils.ByteArray;
+    import flash.utils.Endian;
 
     import asaot.three.NativeShaderRenderer;
     import asaot.three.RendererFactory;
@@ -140,12 +142,31 @@ package
             "  else fragColor = vec4(texelFetch(uSrc, uTexel, 0).rgb, 1.0);\n" +
             "}\n";
 
+        // ---- F: a std140 uniform block ----
+        // The block's members are read from three different offsets (0, 16, 80), so a
+        // partial upload -- the failure mode this check exists for -- shows up as a
+        // wrong colour instead of a black frame.
+        private static const FS_BLOCK:String =
+            "#version 300 es\n" +
+            "precision highp float;\n" +
+            "in vec2 vUV;\n" +
+            "layout(std140) uniform Globals {\n" +
+            "  vec4 uTint;\n" +
+            "  mat4 uViewProj;\n" +
+            "  float uExposure;\n" +
+            "};\n" +
+            "out vec4 fragColor;\n" +
+            "void main() {\n" +
+            "  fragColor = vec4(uTint.rgb * uExposure * uViewProj[0][0], 1.0);\n" +
+            "}\n";
+
         private var _quad:Mesh;
         private var _mHelpers:ShaderMaterial;
         private var _mDeriv:ShaderMaterial;
         private var _mHalf:ShaderMaterial;
         private var _mRamp:ShaderMaterial;
         private var _mRead:ShaderMaterial;
+        private var _mBlock:ShaderMaterial;
 
         private var _failed:int = 0;
         private var _frames:int = 0;
@@ -162,6 +183,7 @@ package
             _mHalf = makeMaterial(VS, FS_HALF);
             _mRamp = makeMaterial(VS, FS_RAMP);
             _mRead = makeMaterial(VS, FS_READ);
+            _mBlock = makeMaterial(VS, FS_BLOCK);
 
             _quad = new Mesh(new PlaneGeometry(2, 2), _mHelpers);
             _quad.frustumCulled = false;
@@ -307,7 +329,30 @@ package
             this.check("sampling the atlas centre matches texelFetch (r=" + sr + " g=" + sg + ")",
                 Math.abs(sr - rr) <= 2 && Math.abs(sg - rg) <= 2);
 
-            if (_failed == 0) logLine("shader-m33 OK: helpers, derivatives, blending, offscreen walk, atlas");
+            // ------------------------------------------------------------
+            // F. uniform block
+            // ------------------------------------------------------------
+            // The payload is the AUTHOR's std140 bytes: little-endian, exactly as the
+            // GPU reads them. A block is not a loose uniform, so it is uploaded through
+            // setUniformBlock and never through setUniformFloats (which would write four
+            // words into an 84-byte block and leave the rest of the camera untouched).
+            var ba:ByteArray = new ByteArray();
+            ba.endian = Endian.LITTLE_ENDIAN;
+            ba.length = 84;                       // vec4 + mat4 + float
+            ba.position = 0;
+            ba.writeFloat(0.25); ba.writeFloat(0.5); ba.writeFloat(0.75); ba.writeFloat(1.0);  // uTint
+            for (var k:int = 0; k < 16; k++) ba.writeFloat((k % 5) == 0 ? 1.0 : 0.0);         // uViewProj = I
+            ba.writeFloat(0.5);                   // uExposure
+            NativeShaderRenderer(_renderer).setUniformBlock(_mBlock, "Globals", ba);
+            var btarget:Object = native["createTexture"](W, H, Context3DTextureFormat.RGBA_HALF_FLOAT, true);
+            drawTo(native, [btarget], null, _mBlock, true);
+            var pbx:uint = readTarget(native, btarget);
+            var br:int = (pbx >> 16) & 0xFF, bg:int = (pbx >> 8) & 0xFF;
+            // 0.25 * 0.5 * 1.0 = 0.125 -> 32 ; 0.5 * 0.5 * 1.0 = 0.25 -> 64
+            this.check("a std140 uniform block is uploaded whole (r=" + br + " g=" + bg + ")",
+                Math.abs(br - 32) <= 3 && Math.abs(bg - 64) <= 3);
+
+            if (_failed == 0) logLine("shader-m33 OK: helpers, derivatives, blending, offscreen walk, atlas, block");
             this.finish();
         }
 

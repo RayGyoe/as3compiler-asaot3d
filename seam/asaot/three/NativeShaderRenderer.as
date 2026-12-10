@@ -45,6 +45,7 @@ package asaot.three
     import flash.display3D.IndexBuffer3D;
     import flash.display3D.VertexBuffer3D;
     import flash.display3D.textures.TextureBase;
+    import flash.utils.ByteArray;
     import flash.utils.Dictionary;
     import flash.utils.getDefinitionByName;
 
@@ -124,6 +125,7 @@ package asaot.three
         private var _fnUInts:Function = null;
         private var _fnUFloats:Function = null;
         private var _fnUMatrix4:Function = null;
+        private var _fnSetBlock:Function = null;
         // Scratch matrix for modelViewMatrix. NOT the base class's `_mvp`: that one
         // is reused later in the frame by the AGAL path, and a native draw that
         // scribbled on it would corrupt the next standard draw.
@@ -159,6 +161,7 @@ package asaot.three
             _fnUInts = _native["setUniformInts"];
             _fnUFloats = _native["setUniformFloats"];
             _fnUMatrix4 = _native["setUniformMatrix4"];
+            _fnSetBlock = _native["setUniformBlock"];
         }
 
         // Answers the question a demo asks when it wants to print its backend.
@@ -201,6 +204,7 @@ package asaot.three
 
             this._uploadAutoUniforms(entry, mesh, program);
             this._uploadAuthorUniforms(entry, material, program);
+            this._uploadBlocks(entry, program);
 
             var buffers:Object = this._ensureBuffers(mesh);
             if (buffers == null) return;                     // geometry without position
@@ -310,6 +314,7 @@ package asaot.three
                 program: program,
                 version: material.version,
                 uniforms: {},
+                blocks: {},
                 attributes: []
             };
             _programs[material] = entry;
@@ -424,6 +429,32 @@ package asaot.three
 
             var e:Vector.<Number> = camera.matrixWorld.elements;
             this._setUniformIfDeclared(entry, program, "cameraPosition", [e[12], e[13], e[14]]);
+        }
+
+        // Uniform BLOCKS (`layout(std140) uniform Block { ... }`) are material state that
+        // has to be re-sent on EVERY draw: useProgram() is what switches the program, and
+        // switching it releases the previous program's block buffers (a stale buffer at
+        // binding point N would be read by the next program whose block N is something
+        // else). So the payload is remembered per material and replayed here, exactly the
+        // way the loose uniforms are.
+        public function setUniformBlock(material:ShaderMaterial, name:String, data:ByteArray):void
+        {
+            var entry:Object = this._ensureProgram(material);
+            if (entry == null || entry["dead"] == true) return;
+            if (entry["blocks"] == null) entry["blocks"] = {};
+            entry["blocks"][name] = data;
+        }
+
+        private function _uploadBlocks(entry:Object, program:Object):void
+        {
+            var table:Object = entry["blocks"];
+            if (table == null || _fnSetBlock == null) return;
+            for (var name:String in table)
+            {
+                var data:ByteArray = table[name];
+                if (data == null) continue;
+                _fnSetBlock(program, name, data);
+            }
         }
 
         private function _uploadAuthorUniforms(entry:Object, material:ShaderMaterial, program:Object):void
