@@ -3952,7 +3952,8 @@ NativeShaderRenderer(_renderer).setUniformBlock(material, "Globals", ba);
 **逐 draw 重放**：`useProgram` 会释放上一个程序的 block（Metal 的 block 与松散 uniform 共用 buffer
 参数表，留着旧 buffer 会被下一个程序的同名槽位读到），所以 `_drawShaderMaterial` 在每次 draw 里把
 material 记住的块重新上传一遍——与松散 uniform 的模型一致。判据：`apps/shader-m33` 第 F 组
-（84 字节 block、读三处不同偏移）Metal 与 WebGL2 均读回 r=32 / g=64。
+（84 字节 block、读三处不同偏移）Metal、WebGL2 与 D3D12 均读回 r=32 / g=64（D3D12 臂 2026-12-11 补齐，
+此前如实拒绝；实现口径见 `as3compiler/docs/zh-cn/native-shader.md` §6.13）。
 
 ### 37.4 §8 红线的落地形态：**抛错**，不是近似图
 
@@ -4527,11 +4528,17 @@ OceanPanelView ──► OceanParams ──► applyView()/applyParams() ──�
   `y >= seabedH(x, z) + 0.8`，可以下潜，但不能穿地。
 
 
-## 40. NYC 中城复刻（`apps/nyc-m36`）：在 AGAL 单通道里装一整座城市（D222–D229、R96–R112，2026-11-14）
+## 40. NYC 中城复刻（`apps/nyc-m36`）：从 AGAL 单通道到原生通道（D222–D235、R96–R118，2026-11-14；原生切换见 §40.6）
 
 参照是 `mrdoob/slop-newyork`——一台用 **WebGPU + TSL + 实例化 + compute** 写成的纽约中城街道
 模拟。把这类 demo 搬进 asaot3d，价值不在「画出一座城」，而在**把参照赖以成立的四项后端能力
 逐条换成不需要它们的形式**，并把换不动的地方（阴影图）**如实报明**而不是悄悄退化成错的画面。
+
+> **口径更新（阶段 407–415）**：本 demo 已整体切到原生着色器通道（`features = native-shader`
+> 成为必需，无通道直接抛错，AGAL 回退与 AIR 臂退役）；当年「换不动」的阴影图后来由原生
+> `CityShadow` R32F pass 结案，另补了 `CityReflection` 湿路平面反射。§40.1–40.5 的 AGAL 时代
+> 读数与 AIR 对拍保留作历史；引擎侧新决策见 **§40.6**，shader 细节的权威口径在
+> `as3compiler/docs/zh-cn/native-shader.md` §7.10–7.14。
 
 ### 40.1 数据集是 fixture，不是运行时下载
 
@@ -4687,7 +4694,7 @@ OceanPanelView ──► OceanParams ──► applyView()/applyParams() ──�
 
 ### 40.5 验收口径
 
-- **读数**：50 draw calls / 365,933 triangles，39 个静态 mesh，1280×720 下 56–60 fps（3384 栋 +
+- **读数（AGAL 时代历史值，原生切换后不再可复现，见 §40.6）**：50 draw calls / 365,933 triangles，39 个静态 mesh，1280×720 下 56–60 fps（3384 栋 +
   2100 车 + 1260 行人 + 1213 树 + 500 水塔 + 全城底商 + 路缘石 + 接触阴影 + 信号灯/消防栓/垃圾桶
   + 136 地铁口）。**不把它当性能基线**，只是这台机器这一次的实测值。
   车/人涨了 2.3–3.3× 那一轮 draw calls 一个没变、帧率只掉 2–3 帧（`DynMesh` 的代价在
@@ -4697,7 +4704,107 @@ OceanPanelView ──► OceanParams ──► applyView()/applyParams() ──�
 - **画面**：六个观景点 × 三个时段（白昼 / 黄金时刻 / 夜景）截图，重点核对——人行道与公园
   草地**可见且与沥青有别**（§40.3.1 的回归判据）、广告牌贴在楼面上而不是浮在空中、夜间
   窗户自发光与路灯色温、HUD 五行分行（`TextField.multiline = true`，缺了它会全挤成一行）。
-- **AIR 对等**：`./build.sh air --run` 走同一个 `AGALRenderer`，不需要第二套着色器；
+- **AIR 对等（已退役）**：历史上 `./build.sh air --run` 走同一个 `AGALRenderer`，不需要第二套着色器；
   asaotui 面板（`class-paths` 就地链接 `../asaotui/kit`）在 `adl` 下同款渲染、无异常。
+  原生切换后 `build_air` 不读 `features` ⇒ AIR 构建拿不到通道，`NycM36` 按设计抛错（D230），
+  这条验收不再适用；当时抓出的两条 mxmlc/AIR 写法教训（R102/R103）仍然有效。
 - **交互**：`F` 步行（1.7 m 视高、4.2 m/s、`CityData.blocked()` 碰撞 + 轴分离贴墙滑），
   面板十个旋钮逐个拖过一遍；键盘与面板的读数必须始终一致（R105）。
+
+### 40.6 原生通道切换（阶段 407–415，2026-11-20–24）
+
+> shader 源码、逐轮 A/B 与取证的权威口径在 `as3compiler/docs/zh-cn/native-shader.md`
+> §7.10–7.14；本节只记引擎侧决策与规则增量。
+
+- **D230 无 AGAL 回退，无通道即抛错。** `NycM36` 在 `onCityData` 里测
+  `RendererFactory.hasNativeChannel()`，为假直接 `throw`——同一份画面不允许有第二套渲染器
+  冒充。AIR 臂因此退役（`build_air` 不读 `features`）。HUD 的 `calls 0 tris 0`（AGAL 计数）
+  就是「一条都没回退」的读数；旧的「删 features 做 AGAL A/B」配方随之失效。
+- **D231 lit 镜像 + unlit 第二批，单写者不变。** `CityNativeSet` 握住每个原件材质，
+  `mirror()` 建同名字段的 `ShaderMaterial`，`sync()` 每帧把原件抄进 uniform；场景的唯一写者
+  仍是帧循环的 `applyPanel()`。unlit 通路**不做 tone mapping、不声明 `uExposure`**
+  （被剪掉的 uniform 再设名字会抛 `ArgumentError 2008`）；天穹/LED/底商 fascia 已是显示参考的
+  sRGB 像素，再过 ACES 会把蓝天洗白（实测 `(166,195,217) → (199,219,233)`）。
+- **D232 原生阴影替代坏掉的 AGAL 阴影图。** `CityShadow` 每帧把遮挡体渲进 **R32F 2048** RT
+  （solid/cutout 两个深度材质，cutout 采树叶 alpha），`CityNative.FS` 按名采样 + 3×3 PCF；
+  深度图绑定为 `clamp/nearest/none`（双线性会插值出两个不相关的深度）。`sun.castShadow`
+  **永久 false**：AGAL 阴影 pass 在 D3D12 上整张读成全遮挡（§29.6 Metal 缺陷的 D3D12 兄弟），
+  缺陷保留在 AGAL 臂可复现，原生 pass 绕过它。阴影**默认开**（`NycPanelState.shadows = true`），
+  `G` / 面板开关驱动的是原生 pass。
+- **D233 湿路平面反射用真右手镜像相机。** `CityReflection` 用 lookAt 构造镜像相机把场景渲进
+  **半分辨率 RGBA8** RT，不用反射矩阵（det −1 会翻绕序）；反射混合在**显示空间**
+  （ACES + sRGB 之后）做，屏幕 uv 直取、无 texture matrix。`R` 开关，默认开。
+- **D234 探针与平面反射互斥，防天空双计。** 环境探针只取镜面半边（`metalness` 归 0 不变），
+  且 `uHasReflection != 0` 时 `envW = 0`——路面同时吃探针和平面反射等于把同一份天空算两遍。
+- **D235 程序池上限 16 → 96。** 本 demo 一帧活着 35 个程序，`S3D_MAX_PROGRAMS = 16` 时 LRU
+  每帧驱逐整池：每帧 35 次 `D3DCompile` + 重建 PSO（1.5 fps），且槽位一帧内被回收再用时
+  正在绘制的程序 blob/PSO 被释放（近景楼消失、屋顶黑楔形）。判据是 `S3DDRAW` 的 `comp=`
+  每帧增量归零；提到 96 后 `comp` 停在 35，59 fps。
+
+规则增量：
+
+- **R113：新开关同样只写模型。** `G`（阴影）/`R`（反射）/数字键与面板控件都只写
+  `NycPanelState` 或宿主开关字段，`applyPanel()` 仍是唯一写场景的地方（R105 的延伸）。
+- **R114：深度图与 alpha 掩码的采样口径不同，别混。** 阴影深度图必须点采样（软化只归 PCF）；
+  cutout 的树叶 alpha 掩码可以 linear（先滤波再 alphaTest）。注释要写清说的是哪张图。
+- **R115：镜像相机用右手 lookAt，绝不用反射矩阵；反射混合在显示空间。** 两者都是
+  「看着能跑、画面错」的陷阱：前者翻绕序，后者把线性值混进已编码值。
+- **R116：新增原生 pass 后必验两条读数。** `comp=` 不再每帧增长（程序池，D235）；
+  HUD AGAL 计数仍为 0（无回退，D230）。
+- **R117：`PRESET_EXTENT` 同时驱动雾距与原生阴影视锥。** `SkyRig.setFocus` 一处写两者
+  （`cam.left = -extent` 等），改观景点范围时两个都要复核，不存在「只决定雾」的旧口径。
+- **R118：引用 AGAL 时代读数必须带时期限定。** `calls=50/19/9`、`tris=365933`、39 静态 mesh、
+  AIR 逐位对拍都是历史值；现行口径是原生通道 + `calls 0 tris 0`，文档与代码注释不得
+  把历史读数当现状陈述（本轮审计抓到的主要漂移形状）。
+
+## 40.7 时间的尽头（`apps/endtime-m37`）：点图元 / 实例化 / normalMatrix 的替代 + 三个 D3D12 缺陷（D236–D241、R119–R123，2026-11-25）
+
+> 参考是单文件 three.js `temp/index.html`（WebGL2 + `GL_POINTS` + 实例化 + 生成式 WebAudio）。
+> 移植走原生通道（`features = native-shader` 必需，无通道即抛错，同 D230）。本节记移植的形状
+> 决策与首跑崩在 `makeTargets()` 后逐层挖出的三个 D3D12 真缺陷（均按 AGENTS §0 在根部修）。
+> shader 细节的权威口径在 `as3compiler/docs/zh-cn/native-shader.md` §7.15。
+
+- **D236 没有点图元 / `gl_PointSize` ⇒ 视空间展开四边形。** 参考的 `GL_POINTS` + `gl_PointSize`
+  在原生通道无对应物（只有三角形）。每个粒子做成一块 billboard：顶点里 `mv.xy += corner * halfWorld`，
+  `halfWorld = pixelSize * (-mv.z) * uPointScale * 0.5`，`uPointScale = 2/(proj[5]*viewportH)`
+  把像素尺寸换算成该深度下的世界尺寸。种子打包进 `position.xyz`（seed.xyz）+ `uv.x`（seed.w），
+  角点序号 `uv.y ∈ 0..3`——因为原生通道只有 `position/normal/uv/color` 四个属性能绑（R119）。
+- **D237 没有实例化、没有 `normalMatrix` ⇒ CPU 合并 swarm + 旋转烘进法线。** 60 刻度与 130 碎片
+  各焊成一个合并网格，CPU 每帧重写顶点（nyc `DynMesh` 模式，16 位索引分块）。原生通道无
+  `normalMatrix`（也无 mat3 uniform 上传），故把每实例的旋转**烘进法线**，只留 uniform scale 在
+  `modelMatrix`（法线无需逆转置）。
+- **D238 HDR bloom 链路 + additive 预乘口径。** 场景渲进 RGBA16F `_sceneRT` → bright pass（半分辨率，
+  阈值 0.6）→ 4 级可分离高斯金字塔 → composite（色差 + 4 级 bloom + flash + 暗角 + 颗粒 + ACES +
+  gamma + 淡入）。bloom 在 tone map **之前**算（同 R90）。additive pass 输出**预乘 rgb、alpha=1**，
+  使 three.js `AdditiveBlending`（sourceAlpha, one）与手工 `setBlendFactors("one","one")` 等价（R120）。
+- **D239 深度纹理不是彩色 RT（D3D12 缺陷一）。** `Context3DNative.createDepthTexture` 传
+  `renderable=1`，D3D12 的 `s3d_create_texture_fmt` 据此 `isRT=1` → 对 D32_FLOAT 资源调
+  `CreateRenderTargetView`。深度格式不能做 RTV，该调用 INVALID_CALL，异步表现为
+  `DXGI_ERROR_DEVICE_REMOVED`（`Error #3684`）。修：`isRT = renderable && !isDepth`——深度资源
+  只建 SRV（采样）+ DSV（绑定），与 back-buffer 深度同口径。Metal 早已按 `!isDepth` 守卫，故只 D3D12 触发。
+- **D240 PSO 的 DSVFormat 必须随绑定的深度格式（D3D12 缺陷二）。** `s3d_select_pso` 把
+  `pd.DSVFormat` 硬编码 `D24_UNORM_S8_UINT`，而离屏 pass 绑的是 `createDepthTexture` 的 D32/D16 ⇒
+  DSV 视图格式与 PSO 不符，`CreateGraphicsPipelineState` E_INVALIDARG。修：DSVFormat 取
+  `renderOverride ? rtDepth : depth` 的格式，并纳入 PSO key（与 RTVFormats[0] 的 rtfFmt 同理，
+  二者都烘进管线对象）。`test/unit/stage3d.ts` 的 key 钉同步加 `|%d` 字段并新增 DSVFormat 钉。
+- **D241 HLSL VS↔PS varying 寄存器必须对齐（D3D12 缺陷三）。** SPIRV-Cross 把 FS 输入结构从
+  reg0 紧凑排列：VS 输出 `vN:TEXCOORD0(reg0), vUV:TEXCOORD1(reg1), vWp:TEXCOORD2(reg2)`，而只读
+  `vWp` 的 FS 把它排成 reg0 却仍带 TEXCOORD2 ⇒ D3D12 要求同一语义在两阶段**寄存器相同**，linkage
+  失败（debug layer：`mismatched hardware registers`）。修：`shader_compiler.cc` 新增
+  `align_hlsl_fs_inputs`，在 `make_matrices_row_major` 之后把 FS 输入结构补齐到 VS 输出的全部
+  varying、按 VS 寄存器序与类型（声明未读的 varying 合法）。Metal 按 `[[user(locn)]]` 链接不受影响；
+  nyc/ocean 的 FS 读全部 varying（序一致）故此前未触发。
+
+### 本轮新增规则（R119–R123）
+
+- **R119：粒子/实例的种子与角点只能塞 `position/normal/uv/color` 四槽。** 自定义属性（`aSeed` 等）
+  在原生通道读零（`ALIASES` + 按位置回退只认这四个）。打包方案要写进注释。
+- **R120：additive pass 输出预乘 rgb、alpha=1。** 这样 three.js `AdditiveBlending`（sourceAlpha, one）
+  与手工 `one, one` 等价；若输出非预乘 rgb 配 alpha<1，两条混合路径会给出不同亮度。
+- **R121：深度附件不是彩色 RT；PSO key 含 RTV + DSV 双格式。** 深度格式不建 RTV（D239）；
+  D3D12 把颜色与深度附件格式都烘进 PSO，key 必须同时携带（D240），否则换深度格式即复用错管线。
+- **R122：HLSL FS 输入结构必须补齐到 VS 输出的 varying 寄存器序。** FS 只读子集时不能从 reg0
+  重排（D241）；这是 D3D12 按语义+寄存器链接的硬要求，Metal/GL 按 location 链接无此问题。
+- **R123：自检须在淡入完成后读回；billboard 纹理垂直翻转。** composite 被 `uFade` 乘暗，淡入期
+  读回会假红（自检推迟到 `uFade=1`）。`BitmapData` row0=顶 vs GL v=0=底，数字 billboard 的 FS 要采
+  `vec2(vUV.x, 1.0-vUV.y)`，否则 V 字形看起来像 Λ（I/X 上下对称故无恙，别误判成水平镜像）。

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<application xmlns="http://ns.adobe.com/air/application/51.1">
+
+    <id>com.asaot.three.example.EndTimeM37</id>
+    <filename>EndTimeM37</filename>
+    <name>EndTimeM37</name>
+    <versionNumber>0.0.1</versionNumber>
+
+    <!-- Stage3D needs the extended-desktop profile, direct rendering and a
+         depth/stencil buffer (the black hole occludes the disk and particles). -->
+    <supportedProfiles>extendedDesktop</supportedProfiles>
+
+    <initialWindow>
+        <content>build/EndTimeM37.swf</content>
+        <renderMode>direct</renderMode>
+        <depthAndStencil>true</depthAndStencil>
+        <width>1280</width>
+        <height>800</height>
+        <visible>true</visible>
+        <requestedDisplayResolution>high</requestedDisplayResolution>
+    </initialWindow>
+
+</application>

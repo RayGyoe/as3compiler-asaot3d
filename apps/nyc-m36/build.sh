@@ -9,13 +9,14 @@
 #   ./build.sh aot --run    # build, then launch the native executable
 #   ./build.sh air --run    # build, then launch under adl (blocks)
 #
-# This demo DOES ship a `features` file (`native-shader`): the city's lit
-# materials are mirrored to author-written GLSL ES 3.00 (src/city/CityNative.as)
-# and drawn through NativeShaderRenderer on the native channel; traffic, crowd,
-# sky and billboards stay on AGAL. Deleting the file is the A/B -- the demo still
-# builds and runs, CityNative.install() is simply never reached because
-# RendererFactory.hasNativeChannel() is false, and the AGAL standard program
-# draws everything (see README "原生通道" / native channel).
+# This demo REQUIRES a `features` file (`native-shader`): every material --
+# lit AND unlit -- is drawn through author-written GLSL ES 3.00 on the native
+# channel (src/city/CityNative.as, CityShadow.as, CityReflection.as). There is
+# NO AGAL fallback: without the feature, RendererFactory.hasNativeChannel() is
+# false and NycM36 THROWS at startup ("the city has no AGAL fallback"). The
+# AIR arm therefore no longer runs this demo -- build_air never reads
+# `features`, so adl gets a channel-less build by design. The historical
+# "delete the file for an AGAL A/B" recipe is retired (see README).
 #
 # Works from any cwd: both backends run with the repo root as their working
 # directory, because the demos load assets by app:/ path.

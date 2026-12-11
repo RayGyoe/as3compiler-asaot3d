@@ -133,10 +133,12 @@ package city
                 uMap:       { value: null },
                 uAlphaTest: { value: 0.5 }
             };
-            // The depth comparison must NOT bilinear-filter the depth values across
-            // a silhouette edge (that interpolates two unrelated depths), so the
-            // map is point-sampled and the softening is done by the 3x3 PCF in
-            // CityNative.FS instead.
+            // uMap is the leaf ALPHA mask, not the depth map: linear filtering
+            // of the mask before alphaTest is fine. The depth map itself must
+            // NOT be bilinear-filtered across a silhouette edge (that would
+            // interpolate two unrelated depths); it is point-sampled where it
+            // is bound (CityNativeSet: uShadowMap = "clamp/nearest/none") and
+            // the softening is done by the 3x3 PCF in CityNative.FS instead.
             _cutout.samplers = { uMap: "clamp/linear/none" };
         }
 

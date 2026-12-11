@@ -1,0 +1,6 @@
+# Enhancements this demo needs (one per line). Comma-joins into --features.
+# REQUIRED, not optional: every material and the HDR bloom chain are
+# author-written GLSL ES 3.00 on the native channel. Without this feature
+# RendererFactory.hasNativeChannel() is false and EndTimeM37 THROWS at
+# startup -- there is no AGAL fallback.
+native-shader

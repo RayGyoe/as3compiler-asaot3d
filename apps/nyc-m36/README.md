@@ -6,14 +6,18 @@
 AGAL 回退**已删除**：拿不到原生通道时 `NycM36` 直接抛错——同一份画面不允许有第二套渲染器冒充。
 
 ```bash
-./build.sh            # AOT：生成 NycM36.c → NycM36.exe 并运行
-./build.sh aot        # 只编不跑
-./build.sh air --run  # AIR 对拍（adl）
+./build.sh            # AOT（默认）：.as → C → NycM36.exe，只编不跑
+./build.sh aot --run  # 构建后直接运行
 ```
 
-50 draw calls / 365,933 triangles，3384 栋真实建筑、2100 辆车、1260 个行人、1213 棵行道树、
-约 500 座屋顶水塔 + 全城底商，加路缘石 / 接触阴影 / 红绿灯 / 消防栓 / 垃圾桶。1280×720 下
-56–60 fps（Windows / D3D12 后端）。右侧是
+**AIR 臂已退役**：`build-demo.sh` 只在 AOT 侧读 `features`，AIR 构建拿不到原生通道，
+`NycM36` 会按设计直接抛错（见下「双后端对拍（历史）」）。旧的 `calls=50 tris=365933`
+对拍读数属于 AGAL 时代，不再可复现。
+
+3384 栋真实建筑、2100 辆车、1260 个行人、1213 棵行道树、约 500 座屋顶水塔 + 全城底商，
+加路缘石 / 接触阴影 / 红绿灯 / 消防栓 / 垃圾桶，原生 R32F 阴影 + 湿路平面反射。
+全部材质走原生通道，HUD 的 `calls 0 tris 0`（AGAL 计数）就是「一条都没回退」的读数。
+1280×720 下约 60 fps（Windows / D3D12 后端）。右侧是
 asaotui 控制面板（就地链接的 `../asaotui`，不是复制进来的副本）。
 
 ## 数据
@@ -37,8 +41,8 @@ asaotui 控制面板（就地链接的 `../asaotui`，不是复制进来的副�
 
 | 约束 | 复刻做法 |
 |---|---|
-| 没有 `InstancedMesh` | **焊死**：一个世代桶一个 `CityGeo`，整城 21 个静态 mesh |
-| 索引缓冲是 16 位（<65535 顶点） | `CityGeo` 自己在 65,000 顶点处分块，`addChunks` 一桶多 mesh |
+| 没有 `InstancedMesh` | **焊死**：一个世代桶一个 `CityGeo`，静态 mesh 按顶点上限分块（一桶多 chunk） |
+| 索引缓冲是 16 位（<65535 顶点） | `CityGeo` 默认 `vertexCap = 60000` 顶点处分块，`addChunks` 一桶多 mesh |
 | `MeshStandardMaterial` 没有顶点色 | 按「建造年代 × 高度」分 **4 个材质桶**，同桶共用一张立面图 |
 | `MeshStandardMaterial` 没有顶点色（续） | 底商条带同理：**一瓦两店**（亮店 / 卷帘门）让 8 m 一瓦的贴图自身就有交替，而不是靠材质数量 | 
 | 没有 IBL 烘焙 | **拿天穹贴图当环境探针**：`CityNative.FS` 做等距柱状采样，只取镜面半边（`native-shader.md` §7.12） |
@@ -137,37 +141,41 @@ asaotui 控制面板（就地链接的 `../asaotui`，不是复制进来的副�
 
 **还没对齐的（按影响排序）**，写在这里而不是藏着：
 
-1. **阴影**——D3D12 后端的阴影图整张读成全遮挡（见上节缺陷 1）。参考图的日照投影是画面
-   的一半，我们只能用接触阴影 + 车底暗带凑合。
+1. **光照平衡**——原生阴影已通车，但同一组掩码上路面均值我们 ~36 对参考 ~59、人行道
+   ~90 对参考 ~21–54：路面偏暗、人行道偏亮，太阳高度 / 色温 / 环境光比例还没对着
+   `ref-default.png` 调平（夜景预设不得回归）。
 2. **车还是方的**：车身 + 车厢两个盒子，四个轮子用一条暗带代替（R109）。近景仍读得出方块。
    参考图的车有圆角、玻璃反光和尾灯。
 3. **行人没有走路动画**，只有摆臂的刚性人形；参考图有步态。
 4. **没有雨棚/招牌立体几何**：底商只有贴图里的 fascia，参考图有一层伸出来的遮阳篷。
-5. **没有车灯 / 尾灯的自发光**，夜间路口缺那一片红白点。
+5. **车头灯没有光点/路面光斑**：车尾已有自发光灯条（夜里 `0.25 + v×2.35`），
+   但参考图车头的白色光点与夜间路口那一片红白点还没齐。
 6. **没有 Drive 模式、迷你地图、音效**——参考版有（键盘 `D` 进驾驶视角、HUD 小地图）。
 
 ## 键位
 
 | 键 | 作用 |
 |---|---|
-| `1`–`6` | 观景点：时代广场 / 街面 / 帝国大厦观景台 / 中央公园南 / 航拍 / 天桥 |
+| `1`–`6` | 观景点：第五大道街面 / 时代广场 / 帝国大厦观景台 / Bryant Park / 航拍 / 中央公园南 |
 | `[` `]` | 时刻 −/+ 0.5 h（0–24） |
 | `N` | 21.5 时（夜景） |
-| `G` | 切阴影（**默认关**，见下） |
+| `G` | 切原生阴影（**默认开**，`NycPanelState.shadows = true`） |
+| `R` | 切湿路平面反射（默认开） |
 | `L` | 发光强度 |
 | `H` | HUD |
 | `F` | 步行模式（1.7 m 视高、4.2 m/s、按建筑轮廓做碰撞与贴墙滑） |
 | 鼠标拖拽 / 滚轮 | 轨道 / 推拉 |
 | `WASD` `Q` `E` `Shift` | 自由飞行 / 升降 / 加速 |
 
-## 三个实测缺陷（都留在代码注释里）
+## 四个实测缺陷（都已结案，记录留在代码注释里）
 
-1. **阴影图在 D3D12 后端整张读成全遮挡。** 同一份构建、同样的像素，`castShadow=true`
-   时沥青读 `(19,29,42)`，`false` 时读 `(96,98,102)`——5 倍差，其他什么都没改。把阴影图
-   的清屏色从 0 改成 1（`AGALRenderer` 的 `clear(1,1,1,1,...)`）画面**逐字节不变**，说明
-   既不是清屏也不是阴影 pass 的绘制落到了主 pass 采样的那张纹理里。这是 asaot3d TODO 里
-   那条 Metal「空投影体视锥压黑」的 D3D12 兄弟。默认 `castShadow = false`，`G` 仍可开
-   （会打一条警告），缺陷保持**可复现可见**，不静默糊过去。
+1. **AGAL 阴影图在 D3D12 后端整张读成全遮挡（已绕过，缺陷仍在 AGAL 臂）。** 同一份构建、
+   同样的像素，`castShadow=true` 时沥青读 `(19,29,42)`，`false` 时读 `(96,98,102)`——5 倍差，
+   其他什么都没改。把阴影图的清屏色从 0 改成 1（`AGALRenderer` 的 `clear(1,1,1,1,...)`）画面
+   **逐字节不变**，说明既不是清屏也不是阴影 pass 的绘制落到了主 pass 采样的那张纹理里。
+   这是 asaot3d TODO 里那条 Metal「空投影体视锥压黑」的 D3D12 兄弟。**结案方式**：
+   `sun.castShadow` 永久 `false`（关掉 AGAL 那条坏 pass），阴影改由原生 `CityShadow`
+   R32F pass 承担（§7.13），**默认开**，`G` / 面板开关驱动的是原生 pass。
 2. **GeoJSON 外环的绕向是负的。** `addRoofCap` / `addFlatRing` 原先固定发
    `(base, base+i+1, base+i)`：fixture 的街区/公园环来自 GeoJSON 外环，在 +x 东 / +z 南 的
    坐标系里**有向面积为负**，整个面被背面剔除 ⇒ 所有人行道和公园草地都看不见，街面读成
@@ -196,12 +204,18 @@ asaotui 控制面板（就地链接的 `../asaotui`，不是复制进来的副�
 - 世代桶色调降到 ~0.72×（`0xa8876a` / `0xbdb6a8` / `0xb0a897` / `0xa8b6c2`），保留
   「战前暖砖 / 幕墙冷蓝」的色相，但给高光留出余量；
 - `sun.intensity` 3.40 → 2.35，`fill` 0.67 → 0.55（日光项；夜间项不动）；
-- 观景台的 `PRESET_EXTENT` 700 → 1500。它现在**只**决定雾（阴影已默认关）：700 意味着
+- 观景台的 `PRESET_EXTENT` 700 → 1500。它决定雾距，**也决定原生阴影视锥**
+  （`SkyRig.setFocus` 同时写阴影相机 `cam.left = -extent` 等）：700 意味着
   fog 从 385 m 起雾、5950 m 到底，而站在 330 m 高能看 4 km ⇒ 半座城糊进天空色。
 
-## 双后端一致（`./build.sh air --run`）
+## 双后端对拍（历史：AGAL 时代，现已不可复现）
 
-同一个 `AGALRenderer`、同一份源码，AIR 与 AOT 的读数**逐位相同**（口径：不给 `native-shader` 特性，
+> **现状**：`NycM36` 在拿不到原生通道时直接抛错（`NycM36.as` 的 `onCityData`），而
+> `build-demo.sh` 只在 AOT 侧读 `features` ⇒ **AIR 臂现在必然抛错，这是设计不是缺陷**。
+> 下面的对拍读数属于「AGAL 单通道 + 可回退」时代，保留作记录；当时抓出的两条
+> mxmlc/AIR 写法教训（R102/R103）仍然有效。
+
+当时同一个 `AGALRenderer`、同一份源码，AIR 与 AOT 的读数**逐位相同**（口径：不给 `native-shader` 特性，
 AIR 侧永远走这条 AGAL 路径）：
 
 ```
@@ -226,11 +240,14 @@ AOT : Stage3DApp ready: 1386x823 frameRate=60   NycM36 frame 120: calls=50 tris=
 
 ## 原生着色器通道（M5，`features` = `native-shader`）
 
-这个 demo 是原生通道的**第一个真实客户端**。默认构建就带 `features`：
+这个 demo 是原生通道的**第一个真实客户端**。默认构建就带 `features`，且现在
+**没有它就直接抛错**（不再有 AGAL 回退）。下面两组读数是**第一批接入时的历史读数**
+（当时交通/人群/天穹等仍走 AGAL）；第二批把 unlit 也接入后 `calls=0`（见上节），
+「删掉 features 回到 AGAL」的 A/B 已随回退删除而失效：
 
 ```
-calls=19  tris=142720     # 原生：城市 31 个网格走 D3D12/HLSL，交通/人群/天穹/广告牌仍走 AGAL
-calls=50  tris=365933     # A/B：删掉 features 后整个世界回到 AGAL，数字与 AIR 完全一致
+calls=19  tris=142720     # 历史·第一批：城市 31 个网格走 D3D12/HLSL，其余仍走 AGAL
+calls=50  tris=365933     # 历史·A/B：当时删掉 features 整个世界回到 AGAL，与 AIR 一致
 ```
 
 做法是**镜像而非重写**：`CityNativeSet` 握住每个 `MeshStandardMaterial` 原件，`mirror()` 建一个同名字段的
@@ -256,8 +273,9 @@ calls=50  tris=365933     # A/B：删掉 features 后整个世界回到 AGAL，�
 `S3DDRAW` 里的 `comp=`（编译计数）**每帧增长正好 35**；上限提到 96 后 `comp` 停在 35，**59 fps**，
 近景楼与屋顶楔形同时消失。
 
-AGAL 剩下的 9 条绘制是 `MeshBasicMaterial`（天穹、广告牌、灯头、地铁口、冠顶）—— unlit，本来就不该走
-PBR。`calls=` 只统计 AGAL 绘制，所以 50 → 19 → 9 是**下降**。
+（历史）第一批之后 AGAL 剩下的 9 条绘制是 `MeshBasicMaterial`（天穹、广告牌、灯头、地铁口、冠顶）——
+unlit，本来就不该走 PBR。`calls=` 只统计 AGAL 绘制，所以 50 → 19 → 9 → **0** 是**下降**；
+最后一步（unlit 第二批）见上文「连非 PBR 一起」。
 
 顺带修掉两处（接交通/人群时暴露）：`CityNative.install()` 原来只遍历 `_city.root`，`Traffic`/`Crowd`
 的 mesh 同帧稍后才建 ⇒ 它们的 `MeshStandardMaterial` 一直留在 AGAL（19 条里的大头），现在由
@@ -274,6 +292,8 @@ src/city/CityTextures.as  立面（4 种 x 昼夜，256×512）/ 底商（昼夜
 src/city/CityBuilder.as   地面 / 街区 / 路缘石 / 接触阴影 / 公园 / 标线 / 建筑挤出 / 底商条带 / 屋顶水塔 / 树 / 路灯 / 信号灯+消防栓+垃圾桶 / 地铁口 / 广告牌 / 冠顶
 src/city/CityNative.as   原生通道的 GLSL ES 3.00（VS/FS）+ 材质镜像工厂（install/mirror）
 src/city/CityNativeSet.as  原件 ↔ 镜像的逐帧同步（字段 → uniform，原地 put3 不分配）
+src/city/CityShadow.as   原生阴影 pass：R32F 2048 深度 RT，solid/cutout 两个深度材质
+src/city/CityReflection.as  湿路平面反射：右手镜像相机 → 半分辨率 RGBA8 RT
 src/city/City.as       材质与夜景状态机 / blocked() 碰撞查询
 src/city/SkyRig.as     真实太阳位置 → 光/雾/夜色；天穹球
 src/city/Traffic.as    2100 辆 × 8–14 m/s，按车道总长等距撒点 + 车底暗带

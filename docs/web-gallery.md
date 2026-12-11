@@ -22,11 +22,11 @@
 export EMSDK_HOME=../build-tools/emsdk      # 相对写法可以，脚本会自己 resolve 成绝对路径
 node tools/build-web.cjs                 # 全部 -> site/（--jobs 4 默认；--only a,b 只编几个）
 node tools/serve-web.cjs                 # http://127.0.0.1:8990/
-node tools/verify-web.cjs --shots         # 29 页逐个上屏 + 截图到 temp/web-shots/
+node tools/verify-web.cjs --shots         # 逐页上屏 + 截图到 temp/web-shots/（目录表现 30 条）
 tools/publish-web.sh --no-build          # 推 gh-pages（--dry-run 只准备提交）
 ```
 
-`site/` 是**构建产物**（约 260 MB wasm），已被 `.gitignore` 排除；发布走 `gh-pages` 分支，
+`site/` 是**构建产物**（29 demo 时实测约 210 MB wasm，随 demo 数增长，见 §7），已被 `.gitignore` 排除；发布走 `gh-pages` 分支，
 不进 main 的历史。
 
 ### iframe 永远铺满 stage，只等比缩放 demo 自己的 canvas
@@ -74,7 +74,7 @@ wasm 沙箱里没有系统字体，`TextField`（每个 demo 的 stats HUD、M24
 不注入字节就是**空白文字**，而空白文字不会让任何构建失败。`build-web.cjs` 因此改写生成页里的
 `var FONT_URLS = [...];`（断言这个模式存在，避免发射器改名后静默失效），字体在站点根目录只放一份。
 
-## 4. 29/29：`native-shader` 的 WebGL2 直通臂
+## 4. WebGL2 直通臂：最近一次全量验收 29/29（目录表现 30 条）
 
 本文件早先在这里写着「M30/M31/M32/M33/M34 五个 demo 不能在浏览器上跑，因为 WebGL2 侧的通道尚未实现」。
 **那条判定是错的，已于 2026-11-03 撤回。** 作者写的是 GLSL ES 3.00 源语言，而 GLSL ES 3.00 正是 WebGL2
@@ -86,7 +86,8 @@ wasm 沙箱里没有系统字体，`TextField`（每个 demo 的 stats HUD、M24
 | 链接工具库 | `vendor/glslang` + `vendor/SPIRV-Cross` | **不链接**（wasm 里没有它们） |
 | 反射 | SPIRV-Cross 资源列表 | 驱动：链接后 program 上的 `glGetActiveUniform` |
 
-`nativeOnly` 字段因此**一个都不剩**，目录表里 29 条全部可玩。规矩没变：哪天真有跑不了的 demo，仍然
+`nativeOnly` 字段因此**一个都不剩**；最近一次全量验收时目录表 29 条全部可玩。
+目录表现已 **31 条**（`nyc-m36`、`endtime-m37` 为后加条目，web 臂尚未跑过同口径全量验收，不得宣称 31/31）。规矩没变：哪天真有跑不了的 demo，仍然
 写进 `nativeOnly` 并写明原因（AGENTS.md §1.5：宁可列出来说「为什么不行」，也不许静默少几行）。细节
 （槽位按 (kind, stage) 编号、unit 在两 stage 之间不重叠、`glFrontFace` 必须翻转）见编译器文档
 `as3compiler/docs/zh-cn/native-shader.md` §6.11。
@@ -159,7 +160,7 @@ ERROR: 0:51: 'dFdx' : no matching overloaded function found
 
 ## 7. 体积与发布
 
-- 每个 demo 一份 wasm，**约 8 MB**（Skia + 运行时静态链进来），整站约 210 MB。
+- 每个 demo 一份 wasm，**约 8 MB**（Skia + 运行时静态链进来），29 demo 时整站约 210 MB（随 demo 数增长）。
   GitHub Pages 单站上限 1 GB、单文件 100 MB，现在都在线内；首屏只加载被选中的那一个 demo。
 - 页面之间共享的只有 `fonts/Arial.ttf` 与 `index.html`，没有公共 wasm 可切——每个 demo 编译
   不同的代码，链接期没法合并（`static` 化 + dead-strip 已经把不可达的剪掉了）。

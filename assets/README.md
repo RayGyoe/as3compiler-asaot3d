@@ -53,5 +53,9 @@ node tools/make-suzanne-scene.js
 
 ## 运行时路径约定
 
-demo/探针从仓库根（`asaot3d/`）运行，加载器用相对路径（`assets/models/...`），
-依赖进程 CWD = 仓库根。构建清单里的路径相对清单文件自身目录解析，与此无关。
+**demo（`apps/`）一律写 `app:/assets/...`**（2026-11-01 起，见主 README §2.1）：
+裸相对路径在 AOT 按 cwd、AIR 按 SWF 目录解析，双击即挂；`app:/` 是两端唯一拼写一致的锚点，
+`tools/build-demo.sh` 会在产物旁建 `assets` 符号链接。
+
+**探针（`probes/`）仍用相对路径**（`assets/models/...`），依赖进程 CWD = 仓库根（`asaot3d/`）。
+构建清单里的路径相对清单文件自身目录解析，与此无关。

@@ -1,7 +1,8 @@
 # Enhancements this demo needs (one per line). Comma-joins into --features.
-# The city's lit materials are mirrored to author-written GLSL ES 3.00 by
-# city/CityNative.as and drawn through NativeShaderRenderer. Without this the
-# demo still builds and runs -- CityNative.install() is never reached because
-# RendererFactory.hasNativeChannel() is false -- and the AGAL standard program
-# draws the city exactly as before. That is the A/B: same sources, one feature.
+# REQUIRED, not optional: every material (lit + unlit) plus the shadow and
+# reflection passes are author-written GLSL ES 3.00 on the native channel.
+# Without this feature RendererFactory.hasNativeChannel() is false and NycM36
+# THROWS at startup -- there is no AGAL fallback, so the old "delete this file
+# for an AGAL A/B" recipe no longer works (the AIR arm is retired for the same
+# reason: build_air never reads this file).
 native-shader
