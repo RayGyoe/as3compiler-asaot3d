@@ -4087,8 +4087,10 @@ M31/M32 现在都这么做了。
 
 ### 38.4 通道约束（引擎侧必须遵守，对应编译器文档 §6.9）
 
-- **顶点属性给 `layout(location = N)`**：不给时 SPIRV-Cross 生成的 `vs_main_in` 没有 `[[attribute]]`，
-  MSL 编译直接失败。
+- **顶点属性建议给 `layout(location = N)`**：未装饰的输入现在会被 shim 按声明顺序**自动钉** location（最多
+  32 个），所以不给也能编过——但自动钉位只是**兜底**（`pin_stage_input_locations`）：隐式编号一旦改声明
+  顺序就会整体错位，而这类错位只在画面里显形。仍然写 `layout(location = 0) in vec3 aPos;` 并按 0..n 连续
+  编号（对应编译器文档 §6.9 #1）。
 - **别写读 uniform 的 GLSL 辅助函数**：SPIRV-Cross 会把 `constant` 地址空间的引用绑到 `thread` 参数上，
   Metal 拒译。内联，或先抄进局部变量。
 - **不要给空渲染目标集提交绘制**：`setRenderTargets([], null)` 会让 Metal 绘制中止；读后台缓冲用
@@ -4096,6 +4098,11 @@ M31/M32 现在都这么做了。
 - **字段别遮蔽 `Stage3DApp._renderer`**：demo 里用 `_nr:NativeShaderRenderer` + `_native = _nr.context3DNative`，
   否则拿 `AGALRenderer` 类型去访问 `context3DNative` 是编译期就错的。
 - **读回放在 `afterFrame`**：`drawToBitmapData` 会 flush 当前 command buffer，别再插到一帧中间。
+- **原生通道有四项能力在 2026-12-11 之后变了**（编译器阶段四百七十七~四百八十，详见
+  `as3compiler/docs/zh-cn/native-shader.md` §6.15–§6.18）：`setRenderTargets` 上限 4→8；顶点与片元各有一张
+  采样槽表（per-stage，「两阶段共享一个索引空间」的旧口径作废）；`setSamplerStateAtStage` 的 `mipfilter`
+  不再被静默降级成 MIPNONE（此前任何 mip 过滤都无效且**无诊断**）；直接画后台缓冲的原生程序不再整帧丢
+  draw（Metal / WebGL2 的 `nativeNColor` 初值已修为 1，`shader-m30` 两个后端都恢复）。
 
 ### 38.5 规则（R71–R73）
 
