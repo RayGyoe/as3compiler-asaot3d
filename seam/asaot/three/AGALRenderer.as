@@ -4065,6 +4065,106 @@ package asaot.three
                 'add ' + out + '.xyz, ' + out + '.xyz, fc6.wwww\n';
         }
 
+        // D248: r187's energy conservation for the INDIRECT diffuse lobes
+        // (lights_physical_pars_fragment.glsl.js, RE_IndirectDiffuse_Physical and
+        // RE_IndirectSpecular_Physical):
+        //
+        //   computeMultiscattering( dfg, vec3(0.04), 1.0, single, multi )
+        //   diffuse = irradiance * BRDF_Lambert( diffuseContribution )
+        //           * ( 1.0 - single - multi )
+        //
+        // `single` / `multi` are the DIELECTRIC pair (Fr = 0.04, F90 = 1):
+        //
+        //   FssEss = 0.04*AB.x + AB.y          Ess = AB.x + AB.y
+        //   Ems    = 1 - Ess                   Favg = 0.04 + (1-0.04)/21
+        //   Fms    = FssEss*Favg / (1 - Ems*Favg)
+        //   total  = FssEss + Fms*Ems          factor = 1 - total
+        //
+        // Every indirect diffuse term is scaled by `factor` in r187 -- the
+        // environment lobe AND the AmbientLight / probe irradiance (both go through
+        // RE_IndirectDiffuse). Our stage 5 used to add them unscaled, so a rough
+        // surface kept energy the specular lobe had already taken (the floor at
+        // roughness 0.85 loses ~4.3%, the walk-m26 body ~1.2%).
+        //
+        // Reads ab.y/ab.z (AB) and the constants fc6.x (0.04), fc6.w (1), fc10.y
+        // (1/21). Writes out.x = factor; tmp.x/.y/.z are scratch. `out` and `ab`
+        // may be the same register as long as only .x is written (the call passes
+        // ft9 twice; ab.x = a004 is dead once stage 5.5 has produced ft10).
+        public static function indirectDiffuseEnergyBlock(out:String, ab:String,
+                                                          tmp:String):String
+        {
+            return 'add ' + tmp + '.x, ' + ab + '.y, ' + ab + '.z\n' +       // Ess
+                'sub ' + tmp + '.y, fc6.wwww, ' + tmp + '.x\n' +             // Ems
+                'mul ' + out + '.x, fc6.xxxx, ' + ab + '.yyyy\n' +           // 0.04*AB.x
+                'add ' + out + '.x, ' + out + '.x, ' + ab + '.zzzz\n' +      // FssEss
+                'sub ' + tmp + '.x, fc6.wwww, fc6.xxxx\n' +                  // 1 - 0.04
+                'mul ' + tmp + '.x, ' + tmp + '.x, fc10.yyyy\n' +            // /21
+                'add ' + tmp + '.x, ' + tmp + '.x, fc6.xxxx\n' +             // Favg
+                'mul ' + tmp + '.z, ' + tmp + '.x, ' + tmp + '.y\n' +        // Favg*Ems
+                'sub ' + tmp + '.z, fc6.wwww, ' + tmp + '.z\n' +             // 1 - Ems*Favg
+                'mul ' + tmp + '.x, ' + out + '.x, ' + tmp + '.x\n' +        // FssEss*Favg
+                'div ' + tmp + '.x, ' + tmp + '.x, ' + tmp + '.z\n' +        // Fms
+                'mul ' + tmp + '.x, ' + tmp + '.x, ' + tmp + '.y\n' +        // Fms*Ems
+                'add ' + tmp + '.x, ' + tmp + '.x, ' + out + '.x\n' +        // total scattering
+                'sub ' + out + '.x, fc6.wwww, ' + tmp + '.x\n';              // 1 - total
+        }
+
+        // D249: r187's RE_IndirectSpecular_Physical multi-scattering lobe, which
+        // runs computeMultiscattering TWICE and mixes by metalness:
+        //
+        //   computeMultiscattering( dfg, specularColor, 1.0, singleD, multiD )   // Fr = 0.04
+        //   computeMultiscattering( dfg, diffuseColor,  1.0, singleM, multiM )   // Fr = baseColor
+        //   multiScattering = mix( multiD, multiM, metalness )
+        //   indirectSpecular += radiance * singleScattering
+        //                     + multiScattering * irradiance/PI
+        //
+        // The single-scattering half is linear in Fr (FssEss = Fr*AB.x + AB.y), so
+        // the blended specularColorBlended already gives it exactly; Fms is NOT
+        // linear in Fr, and at 0.2 metalness the blended value sits near the
+        // dielectric one, under-tinting the metallic lobe. This block is everything
+        // AFTER the single-scattering add.
+        //
+        // Inputs: ab.y/ab.z = AB (ab.x is overwritten with Ems), blended = the
+        // specularColorBlended register (ft6), color = diffuseColor (ft2),
+        // metal = the register whose .y is metalness (ft5), cosineIrr = irradiance
+        // / PI (ft13). s0 / s1 / s2 and radiance are clobbered; out.xyz is added to.
+        public static function indirectMultiScatterBlock(out:String, radiance:String, cosineIrr:String,
+                                                         color:String, blended:String, ab:String,
+                                                         s0:String, s1:String, s2:String,
+                                                         metal:String):String
+        {
+            return 'add ' + ab + '.x, ' + ab + '.y, ' + ab + '.z\n' +           // Ess
+                'sub ' + ab + '.x, fc6.wwww, ' + ab + '.x\n' +                  // Ems
+                // --- dielectric path: Fr = 0.04 (scalar) ---
+                'mul ' + s0 + '.x, fc6.xxxx, ' + ab + '.yyyy\n' +               // 0.04*AB.x
+                'add ' + s0 + '.x, ' + s0 + '.x, ' + ab + '.zzzz\n' +           // FssEss_d
+                'sub ' + s0 + '.y, fc6.wwww, fc6.xxxx\n' +                      // 1 - 0.04
+                'mul ' + s0 + '.y, ' + s0 + '.y, fc10.yyyy\n' +                 // /21
+                'add ' + s0 + '.y, ' + s0 + '.y, fc6.xxxx\n' +                  // Favg_d
+                'mul ' + s0 + '.z, ' + s0 + '.y, ' + ab + '.xxxx\n' +           // Favg_d*Ems
+                'sub ' + s0 + '.z, fc6.wwww, ' + s0 + '.z\n' +                  // 1 - Ems*Favg_d
+                'mul ' + s0 + '.y, ' + s0 + '.x, ' + s0 + '.y\n' +              // FssEss_d*Favg_d
+                'div ' + s0 + '.y, ' + s0 + '.y, ' + s0 + '.z\n' +              // Fms_d
+                'mul ' + s0 + '.w, ' + s0 + '.y, ' + ab + '.xxxx\n' +           // multi_d
+                // --- metallic path: Fr = diffuseColor (vec3) ---
+                'mul ' + s1 + '.xyz, ' + color + '.xyz, ' + ab + '.yyyy\n' +    // baseColor*AB.x
+                'add ' + s1 + '.xyz, ' + s1 + '.xyz, ' + ab + '.zzzz\n' +       // FssEss_m
+                'sub ' + s2 + '.xyz, fc6.www, ' + color + '.xyz\n' +            // 1 - Fr
+                'mul ' + s2 + '.xyz, ' + s2 + '.xyz, fc10.yyyy\n' +             // /21
+                'add ' + s2 + '.xyz, ' + s2 + '.xyz, ' + color + '.xyz\n' +     // Favg_m
+                'mul ' + radiance + '.xyz, ' + s2 + '.xyz, ' + ab + '.xxxx\n' + // Favg_m*Ems
+                'sub ' + radiance + '.xyz, fc6.www, ' + radiance + '.xyz\n' +   // 1 - Ems*Favg_m
+                'mul ' + s2 + '.xyz, ' + s1 + '.xyz, ' + s2 + '.xyz\n' +        // FssEss_m*Favg_m
+                'div ' + s2 + '.xyz, ' + s2 + '.xyz, ' + radiance + '.xyz\n' +  // Fms_m
+                'mul ' + s2 + '.xyz, ' + s2 + '.xyz, ' + ab + '.xxxx\n' +       // multi_m
+                // --- mix by metalness: multi_d + (multi_m - multi_d)*metal ---
+                'sub ' + s2 + '.xyz, ' + s2 + '.xyz, ' + s0 + '.www\n' +
+                'mul ' + s2 + '.xyz, ' + s2 + '.xyz, ' + metal + '.yyy\n' +
+                'add ' + s2 + '.xyz, ' + s2 + '.xyz, ' + s0 + '.www\n' +
+                'mul ' + s2 + '.xyz, ' + s2 + '.xyz, ' + cosineIrr + '.xyz\n' +
+                'add ' + out + '.xyz, ' + out + '.xyz, ' + s2 + '.xyz\n';
+        }
+
         // Whether a texture's texels need decoding. Only SRGBColorSpace does:
         // three.js defaults Texture.colorSpace to NoColorSpace, and a roughness
         // or normal map is linear data even when it happens to be an image.
@@ -5390,6 +5490,15 @@ package asaot.three
                                                           'ft9', 'ft10', 'ft13', 'ft11', 'ft12', 4);
             }
             fragSrc +=
+                // D173's DFG pair was stage 5.5; D248 moved it HERE (top of stage 5)
+                // because r187's indirect diffuse energy conservation needs the same
+                // AB before the environment sample. three.js computes material.dfg
+                // once at the top of lights_fragment_begin for exactly this reason.
+                AGALRenderer.envBRDFApproxBlock('ft9', 'ft8') +
+                AGALRenderer.multiScatterCompBlock('ft10', 'ft9', 'ft8') +
+                // D248: factor = 1 - (single + multi) for the dielectric path, parked
+                // in ft9.x (ab.x = a004 is dead now; ft9.w, the shadow factor, stays).
+                AGALRenderer.indirectDiffuseEnergyBlock('ft9', 'ft9', 'ft8') +
                 'mul ft7.xyz, ft4.xyz, fc5.wwww\n' + // diffCont/PI
                 // M9: image-based diffuse irradiance, sampled at the shading
                 // normal (getIBLIrradiance, envmap_physical_pars_fragment.glsl.js:12).
@@ -5428,10 +5537,16 @@ package asaot.three
                 // AmbientLight term added below.
                 'mul ft11.xyz, ft11.xyz, fc13.yyyy\n' + // * PI
                 'mul ft4.xyz, ft11.xyz, ft7.xyz\n' +    // env irradiance * diffCont/PI
+                // D248: r187 scales the indirect diffuse by (1 - single - multi)
+                'mul ft4.xyz, ft4.xyz, ft9.xxxx\n' +
                 // M27: a LightProbe reaches this same fetch (its baked irradiance
                 // cube is what fs7 holds when the scene has no environment), so no
                 // SH evaluation appears here -- see _resolveLightProbes.
                 'mul ft12.xyz, fc3.xyz, ft7.xyz\n' +    // ambient * diffCont/PI
+                // D248: the AmbientLight / probe irradiance goes through the same
+                // RE_IndirectDiffuse as the environment in r187, so it gets the same
+                // energy-conservation factor.
+                'mul ft12.xyz, ft12.xyz, ft9.xxxx\n' +
                 'add ft4.xyz, ft4.xyz, ft12.xyz\n' +
                 // AO (M8 follow-up). ft11 is dead here (the normal-map texel it
                 // held in stage 1.5 was consumed into ft0). glTF packs occlusion
@@ -5465,15 +5580,11 @@ package asaot.three
             }
             fragSrc += 'add ft4.xyz, ft4.xyz, ft8.xyz\n';   // ft4 += directDiffuse
 
-            // --- Stage 5.5 (D173): the DFG pair for the direct-light energy
-            // compensation. three.js evaluates material.dfg once at the top of
-            // lights_fragment_begin (before any RE_Direct), so the same AB feeds
-            // both the direct compensation below and the indirect split-sum in
-            // stage 6.5; computing it once here is both cheaper and the correct
-            // order.
-            fragSrc +=
-                AGALRenderer.envBRDFApproxBlock('ft9', 'ft8') +
-                AGALRenderer.multiScatterCompBlock('ft10', 'ft9', 'ft8');
+            // (Stage 5.5 -- the D173 DFG pair plus the D173 compensation -- now
+            // runs at the top of stage 5: D248's energy-conservation factor needs
+            // the same AB before the indirect diffuse, and three.js computes
+            // material.dfg once, before any RE_Direct. It parks AB in ft9.y/.z and
+            // the compensation in ft10.xyz, which stage 6 reads.)
 
             // --- Stage 6: specular (direct only), accumulated into ft4. ---
             fragSrc +=
@@ -5588,18 +5699,16 @@ package asaot.three
                 'add ft10.xyz, ft10.xyz, ft9.zzzz\n' +  // ft10 = FssEss
                 'mul ft12.xyz, ft10.xyz, ft7.xyz\n' +
                 'add ft4.xyz, ft4.xyz, ft12.xyz\n' +    // single scattering
-                'add ft9.x, ft9.y, ft9.z\n' +           // Ess
-                'sub ft9.x, fc6.w, ft9.x\n' +           // Ems
-                'sub ft8.xyz, fc6.www, ft6.xyz\n' +     // 1 - Fr
-                'mul ft8.xyz, ft8.xyz, fc10.yyyy\n' +   // /21
-                'add ft8.xyz, ft8.xyz, ft6.xyz\n' +     // Favg
-                'mul ft7.xyz, ft8.xyz, ft9.xxxx\n' +    // Favg*Ems
-                'sub ft7.xyz, fc6.www, ft7.xyz\n' +     // 1 - Ems*Favg
-                'mul ft12.xyz, ft10.xyz, ft8.xyz\n' +   // FssEss*Favg
-                'div ft12.xyz, ft12.xyz, ft7.xyz\n' +   // Fms
-                'mul ft12.xyz, ft12.xyz, ft9.xxxx\n' +  // * Ems
-                'mul ft12.xyz, ft12.xyz, ft13.xyz\n' +  // * cosineWeightedIrradiance
-                'add ft4.xyz, ft4.xyz, ft12.xyz\n';     // multiple scattering
+                // D249: r187 RE_IndirectSpecular_Physical runs computeMultiscattering
+                // twice -- dielectric (Fr 0.04) and metallic (Fr = diffuseColor) -- and
+                // mixes by metalness. The single-scattering half above is linear in Fr
+                // and so already exact from the blended F0; the multi-scattering lobe
+                // is not, so it is computed per path inside the block and mixed there.
+                // Registers: out ft4, radiance ft7 (dead after the single add),
+                // cosineWeightedIrradiance ft13, diffuseColor ft2, secColorBlended ft6,
+                // AB ft9.y/.z (ft9.x <- Ems), scratch ft8/ft11/ft12, metalness ft5.y.
+                AGALRenderer.indirectMultiScatterBlock('ft4', 'ft7', 'ft13', 'ft2',
+                                                       'ft6', 'ft9', 'ft8', 'ft11', 'ft12', 'ft5');
 
 
             // --- Stage 7: add emissive, tone map, encode to sRGB, output. ---

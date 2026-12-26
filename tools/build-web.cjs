@@ -81,7 +81,7 @@ function readApp(dir) {
   const classPaths = [];
   const cpFile = path.join(abs, 'class-paths');
   if (fs.existsSync(cpFile)) {
-    for (const raw of fs.readFileSync(cpFile, 'utf8').split('\n')) {
+    for (const raw of fs.readFileSync(cpFile, 'utf8').split(/\r?\n/)) {
       const line = raw.replace(/#.*$/, '').trim();
       if (line) classPaths.push(line);
     }
@@ -105,7 +105,7 @@ function onePerLine(abs) {
     if (!fs.existsSync(file)) return [];
     return fs
       .readFileSync(file, 'utf8')
-      .split('\n')
+      .split(/\r?\n/)
       .map((l) => l.replace(/#.*$/, '').trim())
       .filter(Boolean);
   };
@@ -163,7 +163,14 @@ function stripComments(text) {
 const DIR_FORMATS = new Set(['.gltf', '.obj', '.mtl', '.fbx']);
 function copyAsset(ref, srcRoot, dstRoot) {
   const rel = ref.replace(/^assets\//, '');
-  const src = path.join(srcRoot, 'assets', rel);
+  // The repo-level assets/ tree is what every demo's runtime `app:/assets/...`
+  // resolves to (build-demo.sh links apps/<demo>/assets at it). Resolve there
+  // FIRST: the per-demo link only exists after a native build, so relying on it
+  // silently staged zero assets on a fresh checkout / a Windows box and every
+  // page that reads a file failed with ioError. Fall back to the per-demo dir
+  // for anything a demo keeps beside its own sources.
+  let src = path.join(ROOT, 'assets', rel);
+  if (!fs.existsSync(src)) src = path.join(srcRoot, 'assets', rel);
   if (!fs.existsSync(src)) return { ref, copied: false };
   const stat = fs.statSync(src);
   const ext = path.extname(rel).toLowerCase();
@@ -481,7 +488,16 @@ function linkStagedAssets() {
     if (!st.isSymbolicLink()) return;   // a real dir: somebody staged it on purpose
     fs.unlinkSync(link);
   }
-  fs.symlinkSync(target, link, 'dir');
+  try {
+    fs.symlinkSync(target, link, 'dir');
+  } catch (e) {
+    // Windows: a plain symlink needs SeCreateSymbolicLinkPrivilege (developer mode
+    // or an elevated shell), while a directory JUNCTION needs no privilege and
+    // resolves identically for the staged `../../../assets` embeds. Fall back to
+    // it instead of failing the whole build at the first line of prepareSiteRoot.
+    if (process.platform !== 'win32') throw e;
+    fs.symlinkSync(target, link, 'junction');
+  }
 }
 
 function prepareSiteRoot() {

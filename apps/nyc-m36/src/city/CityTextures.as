@@ -553,11 +553,15 @@ package city
         public static function asphalt():Texture
         {
             var size:int = 128;
-            // 0x4a4e52 after the sun term was restored: 0x5d6063 was chosen while
-            // the shadow map was eating the sun on this backend, i.e. it was tuned
-            // against the wrong exposure. Asphalt must sit clearly BELOW the
-            // sidewalk or the two surfaces merge into one grey plane.
-            var bmp:BitmapData = new BitmapData(size, size, false, 0x4a4e52);
+            // Light balance, take three (README "光照平衡"): 0x4a4e52 measured a road
+            // mean of ~36 against the reference's ~59 while the pavement sat at ~90
+            // against ~21-54 -- the road was too dark AND the pavement too pale, so
+            // the two surfaces met in the middle. Two passes: 0x4a4e52 -> 0x5d6164
+            // -> 0x6c7074 (road rendered ~36 -> ~46) with the pavement going the
+            // other way (see sidewalk() below); the ratio is what the reference
+            // shows, not the absolute level (this demo's exposure is deliberately
+            // brighter than the reference's).
+            var bmp:BitmapData = new BitmapData(size, size, false, 0x6c7074);
             var r:Function = rng(0x1c0ffee);
             var i:int;
             var j:int;
@@ -566,7 +570,7 @@ package city
                 for (i = 0; i < size; i += 2)
                 {
                     var k:Number = 0.88 + r() * 0.24;
-                    bmp.fillRect(new Rectangle(i, j, 2, 2), scaleColor(0x4b4f53, k));
+                    bmp.fillRect(new Rectangle(i, j, 2, 2), scaleColor(0x6d7175, k));
                 }
             }
             return tiled(bmp, Texture.RepeatWrapping);
@@ -581,7 +585,12 @@ package city
             // 16 px/m, and at a walking camera the expansion joint was thinner than
             // one screen pixel: the pavement read as one blank surface.
             var size:int = 128;
-            var bmp:BitmapData = new BitmapData(size, size, false, 0xc4c0b6);
+            // CONCRETE, not chalk (README "光照平衡"): 0xc4c0b6 rendered the pavement
+            // brighter than the road it borders. 0x8a8882 is still a pale warm
+            // grey -- the joints and slab tints below are derived from it -- but it
+            // now sits at the reference's pavement/road relationship instead of
+            // above it.
+            var bmp:BitmapData = new BitmapData(size, size, false, 0x7e7c76);
             var r:Function = rng(0x51deb0);
             var i:int;
             var j:int;
@@ -596,7 +605,7 @@ package city
                 for (sx = 0; sx < 2; sx++)
                 {
                     var k:Number = 0.96 + r() * 0.08;
-                    bmp.fillRect(new Rectangle(sx * slab, sy * slab, slab, slab), scaleColor(0xc4c0b6, k));
+                    bmp.fillRect(new Rectangle(sx * slab, sy * slab, slab, slab), scaleColor(0x7e7c76, k));
                 }
             }
 
@@ -606,22 +615,24 @@ package city
             {
                 for (i = 0; i < size; i += 4)
                 {
-                    bmp.fillRect(new Rectangle(i, j, 4, 4), scaleColor(0xc4c0b6, 0.93 + r() * 0.14));
+                    bmp.fillRect(new Rectangle(i, j, 4, 4), scaleColor(0x7e7c76, 0.93 + r() * 0.14));
                 }
             }
 
             // Re-pour the slab tint on the second pass (above it was drowned) by
             // darkening one slab, then draw the joints on top.
-            bmp.fillRect(new Rectangle(0, 0, slab, slab), scaleColor(0xc4c0b6, 0.97));
+            bmp.fillRect(new Rectangle(0, 0, slab, slab), scaleColor(0x7e7c76, 0.97));
 
-            var joint:uint = 0x8d8b84;
+            // Joint tones scaled with the base: an unscaled 0x8d8b84 joint on a
+            // darker slab would read as a pale line drawn on top of the pavement.
+            var joint:uint = 0x5c5a56;
             bmp.fillRect(new Rectangle(0, 0, size, 2), joint);
             bmp.fillRect(new Rectangle(0, 0, 2, size), joint);
             bmp.fillRect(new Rectangle(0, slab, size, 2), joint);
             bmp.fillRect(new Rectangle(slab, 0, 2, size), joint);
             // Shadow line under each joint: the joint is a groove, not a drawn line.
-            bmp.fillRect(new Rectangle(0, 2, size, 1), 0xa8a69e);
-            bmp.fillRect(new Rectangle(slab, 2, 2, 1), 0xa8a69e);
+            bmp.fillRect(new Rectangle(0, 2, size, 1), 0x6e6c68);
+            bmp.fillRect(new Rectangle(slab, 2, 2, 1), 0x6e6c68);
             return tiled(bmp, Texture.RepeatWrapping);
         }
 

@@ -67,6 +67,11 @@ package panel
         public var foamScale:Number = 1.3;
         public var glint:Number = 0.6;
 
+        // 0.45 is the fixed-exposure default the accepted frames were rendered with
+        // (FIXED_EXPOSURE below). In AUTO mode the metered factor is already absolute,
+        // so drawPost reads this value as a COMPENSATION around that default: 0.45 is
+        // neutral and the meter lands the frame at the same brightness as the fixed
+        // path (see OceanM34.drawPost and three-api-design.md §42).
         public var exposure:Number = 0.45;
 
         // ---- post (PostFX.js) --------------------------------------------
@@ -111,6 +116,11 @@ package panel
         public var msaa:int = 1;
 
         public var reflections:Boolean = true;
+
+        // M38: the travel-time shore swell (OceanM34.buildShoreMap + water.frag's shore
+        // band). On by default -- the reference always draws it -- and this box is the
+        // port's only switch, so an A/B does not need a rebuild.
+        public var shoreWaves:Boolean = true;
 
         // Which named camera the frame loop should use. 0 is the demo's own 26 s
         // loop (the one that crosses the waterline, so the self-checks see both
@@ -188,6 +198,11 @@ package panel
             ["shaftRange", "Shaft range", 5, 120, 0],
             ["underwaterExposure", "Underwater exp", 0.2, 2, 2]
         ];
+
+        // The fixed-exposure default (== exposure's initial value). Auto mode divides
+        // the panel exposure by this so the slider stays live in both modes while its
+        // default is meter-neutral (B2, §42).
+        public static const FIXED_EXPOSURE:Number = 0.45;
 
         // MSAA is a SELECT for the same reason render scale is: three honest levels,
         // each one a real sample count on the scene targets. 8x is accepted by the
@@ -464,6 +479,7 @@ package panel
             this.renderScale = d.renderScale;
             this.msaa = d.msaa;
             this.reflections = d.reflections;
+            this.shoreWaves = d.shoreWaves;
             this.view = d.view;
             // NOT a copy of the default, an INCREMENT. A Reset is the user's way of
             // saying "put the camera back", and it has to work in the one case where
@@ -502,7 +518,7 @@ package panel
                 " vignette=" + r2(this.vignette) +
                 " | turbidity=" + r3(this.scattering) + " shafts=" + r2(this.shafts) +
                 " scale=" + r2(this.renderScale) + " msaa=" + this.msaa +
-                " reflections=" + this.reflections +
+                " reflections=" + this.reflections + " shore=" + this.shoreWaves +
                 " view=" + VIEWS[this.view];
         }
 

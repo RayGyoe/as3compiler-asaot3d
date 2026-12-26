@@ -65,6 +65,9 @@ check("A8 foam defaults", p.foamBias == 0.05 && p.foamScale == 1.3);
 check("A9 post + switches",
     p.exposure == 0.45 && p.autoExposure == false && p.reflections == true && p.view == 0);
 check("A10 preset 0 is the port's own colour", p.preset == 0);
+check("A9b FIXED_EXPOSURE is the default exposure (auto-mode neutral, B2)",
+    p.exposure == OceanParams.FIXED_EXPOSURE && OceanParams.FIXED_EXPOSURE == 0.45);
+check("A9c shore waves default on (M38)", p.shoreWaves == true);
 check("A10b the post chain's own defaults are PostFX.js's",
     p.keyValue == 0.18 && p.minExposure == 0.05 && p.maxExposure == 20.0 &&
     p.bloomStrength == 0.05 && p.bloomThreshold == 1.5 && p.bloomClamp == 64.0 &&
@@ -277,6 +280,8 @@ check("H16 reset() restores the 1x render scale", p.renderScale == 1.0);
 p = new OceanParams();
 var d:String = p.describe();
 check("F1 describe() names the default view", d.indexOf("view=auto loop (26 s)") >= 0);
+check("F1b describe() carries the shore switch and the auto flag",
+    d.indexOf("shore=true") >= 0 && d.indexOf("auto=false") >= 0);
 check("F2 describe() names the water preset", d.indexOf("water=port default") >= 0);
 check("F3 describe() carries the sea state",
     d.indexOf("wind=9m/s@34.4deg") >= 0 && d.indexOf("fetch=120km") >= 0);

@@ -1,13 +1,15 @@
 // Crowd -- pedestrians walking the sidewalk lines, as five merged dynamic meshes.
 //
 // Same constraint as Traffic (no instancing, one material per batch), with one
-// extra wrinkle: a pedestrian is not one box. It is a torso, a head and two
-// legs, and the legs have to swing or the crowd reads as a field of statues.
-// So each figure writes FOUR boxes into three slots of its palette mesh plus
-// one slot of the shared head mesh, and the swing is a horizontal offset along
-// the walk direction rather than a rotation -- at 20 m the difference between
-// that and a real hip joint is not visible, and it costs two multiplies instead
-// of a matrix.
+// extra wrinkle: a pedestrian is not one box. It is a torso, a head, two legs
+// and two arms, and the limbs have to swing or the crowd reads as a field of
+// statues. So each figure writes SIX boxes into five slots of its palette mesh
+// plus one slot of the shared head mesh, and the swing is a horizontal offset
+// along the walk direction rather than a rotation -- at 20 m the difference
+// between that and a real hip joint is not visible, and it costs two multiplies
+// instead of a matrix. The arms were the missing half of the gait (README item
+// 3): legs alone read as a hopping figure, and the counter-swing is what makes
+// the stride legible at street distance.
 //
 // Walking lines come from the fixture's street/avenue runs, pushed out to
 // sidewalk distance from the centreline: the crowd therefore stays on the
@@ -134,8 +136,9 @@ package city
                 material.color.setHex(PALETTE[i]);
                 material.roughness = 0.85;
                 material.metalness = 0;
-                // 3 boxes per figure: torso, left leg, right leg.
-                var mesh:DynMesh = new DynMesh(GROUP_SIZE * 3, material, "ped" + i);
+                // 5 boxes per figure: torso, left leg, right leg, left arm, right arm.
+                // 315 * 5 = 1575 slots = 37.8 k vertices, inside the 16-bit index.
+                var mesh:DynMesh = new DynMesh(GROUP_SIZE * 5, material, "ped" + i);
                 _bodies.push(mesh);
                 root.add(mesh.mesh);
             }
@@ -226,7 +229,7 @@ package city
                 var y0:Number = City.SIDEWALK_Y;
                 var swing:Number = Math.sin(phase) * 0.19;
                 var body:DynMesh = _bodies[_pal[i]];
-                var slot:int = _slot[i] * 3;
+                var slot:int = _slot[i] * 5;
                 var cx:Number = Math.cos(yaw);
                 var sx:Number = Math.sin(yaw);
 
@@ -238,6 +241,14 @@ package city
                            0.15, LEG_H, 0.17, yaw);
                 body.boxAt(slot + 2, x - 0.11 * cx - swing * sx, y0 + LEG_H * 0.5, z + 0.11 * sx - swing * cx,
                            0.15, LEG_H, 0.17, yaw);
+                // arms: shoulders at the torso top, hip-swing counter-phase at 0.7x.
+                // Lateral 0.265 = torso half-width 0.21 + arm half-width 0.055.
+                var armSwing:Number = -swing * 0.7;
+                var armY:Number = y0 + LEG_H + 0.62 - 0.29;
+                body.boxAt(slot + 3, x + 0.265 * cx + armSwing * sx, armY, z - 0.265 * sx + armSwing * cx,
+                           0.11, 0.56, 0.13, yaw);
+                body.boxAt(slot + 4, x - 0.265 * cx - armSwing * sx, armY, z + 0.265 * sx - armSwing * cx,
+                           0.11, 0.56, 0.13, yaw);
                 _heads.boxAt(i, x, y0 + LEG_H + 0.62 + 0.13, z, 0.24, 0.26, 0.24, yaw);
             }
 

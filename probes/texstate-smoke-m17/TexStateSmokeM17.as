@@ -410,4 +410,144 @@ check("F4 the source is not modified in place",
 check("F5 alpha survives the flip",
       ((flipped.getPixel32(0, 0) >> 24) & 0xff) == 0xff);
 
+// ---------------------------------------------------------------------------
+// I. D248/D249: r187's indirect-energy conservation + dual-path multi-scattering.
+//
+// r187 (RE_IndirectDiffuse_Physical / RE_IndirectSpecular_Physical) scales the
+// INDIRECT diffuse by (1 - single - multi) of the DIELECTRIC (Fr = 0.04) chain,
+// and runs computeMultiscattering TWICE for the specular lobe (Fr = 0.04 and
+// Fr = diffuseColor) mixing by metalness. The two static blocks below build the
+// AGAL for those chains; this section pins (a) their exact emitted text and
+// (b) the numbers they compute, against the formulas evaluated here in AS3.
+// The wiring into _buildStandardProgram is observable in a render log: the
+// shadow + fog standard program grew 310 -> 342 of 400 instructions
+// (m26-parity, Direct3D 12).
+// ---------------------------------------------------------------------------
+var i1:String = AGALRenderer.indirectDiffuseEnergyBlock("ft9", "ft9", "ft8");
+var i1Expect:String = "add ft8.x, ft9.y, ft9.z\n"
+    + "sub ft8.y, fc6.wwww, ft8.x\n"
+    + "mul ft9.x, fc6.xxxx, ft9.yyyy\n"
+    + "add ft9.x, ft9.x, ft9.zzzz\n"
+    + "sub ft8.x, fc6.wwww, fc6.xxxx\n"
+    + "mul ft8.x, ft8.x, fc10.yyyy\n"
+    + "add ft8.x, ft8.x, fc6.xxxx\n"
+    + "mul ft8.z, ft8.x, ft8.y\n"
+    + "sub ft8.z, fc6.wwww, ft8.z\n"
+    + "mul ft8.x, ft9.x, ft8.x\n"
+    + "div ft8.x, ft8.x, ft8.z\n"
+    + "mul ft8.x, ft8.x, ft8.y\n"
+    + "add ft8.x, ft8.x, ft9.x\n"
+    + "sub ft9.x, fc6.wwww, ft8.x\n";
+check("I1 indirectDiffuseEnergyBlock is r187's dielectric chain, verbatim",
+      i1 == i1Expect);
+check("I2 the energy factor never writes ab.w (ft9.w is the shadow factor)",
+      i1.indexOf("ft9.w") < 0 && i1.indexOf("ft8.w") < 0);
+check("I3 the energy factor reads Fr = 0.04 (fc6.x), one (fc6.w), 1/21 (fc10.y)",
+      i1.indexOf("fc6.xxxx") >= 0 && i1.indexOf("fc6.wwww") >= 0 && i1.indexOf("fc10.yyyy") >= 0);
+
+// The numbers, evaluated with the same Karis AB the shader uses
+// (envBRDFApproxBlock): AB.x = -1.04*a004 + rz, AB.y = 1.04*a004 + rw, and
+// a004 = min(rc*rc, 2^(-9.28*NoV))*rc + ry.
+function karisABx(r:Number, nov:Number):Number
+{
+    var rc:Number = -r + 1.0;
+    var ry:Number = -0.0275 * r + 0.0425;
+    var rz:Number = -0.572 * r + 1.04;
+    var a004:Number = Math.min(rc * rc, Math.pow(2, -9.28 * nov)) * rc + ry;
+    return -1.04 * a004 + rz;
+}
+function karisABy(r:Number, nov:Number):Number
+{
+    var rc:Number = -r + 1.0;
+    var ry:Number = -0.0275 * r + 0.0425;
+    var rw:Number = 0.022 * r - 0.04;
+    var a004:Number = Math.min(rc * rc, Math.pow(2, -9.28 * nov)) * rc + ry;
+    return 1.04 * a004 + rw;
+}
+function energyFactor(r:Number, nov:Number):Number
+{
+    var abx:Number = karisABx(r, nov);
+    var aby:Number = karisABy(r, nov);
+    var ess:Number = abx + aby;
+    var ems:Number = 1 - ess;
+    var fssEss:Number = 0.04 * abx + aby;
+    var favg:Number = 0.04 + 0.96 / 21;
+    var fms:Number = fssEss * favg / (1 - ems * favg);
+    return 1 - (fssEss + fms * ems);
+}
+// walk-m26: the checkerboard floor (roughness 0.85) and the metal body
+// (roughness 0.2, roughness 0.43 is the reference dielectric body).
+var fFloor:Number = energyFactor(0.85, 0.5);
+var fMid:Number = energyFactor(0.43, 0.5);
+var fShiny:Number = energyFactor(0.2, 0.5);
+check("I4 the floor (roughness 0.85, NoV 0.5) loses 2.4% indirect diffuse",
+      near(fFloor, 0.97571, 1e-4));
+check("I5 a mid-rough surface (0.43) loses 5.6%", near(fMid, 0.94420, 1e-4));
+check("I6 a glossy dielectric (0.2) loses 7.1%", near(fShiny, 0.92893, 1e-4));
+check("I7 the factor is between 0 and 1 and shrinks as roughness falls",
+      fFloor < 1 && fShiny < fMid && fMid < fFloor && fFloor > 0.9);
+
+var i8:String = AGALRenderer.indirectMultiScatterBlock("ft4", "ft7", "ft13", "ft2",
+                                                        "ft6", "ft9", "ft8", "ft11", "ft12", "ft5");
+var i8Expect:String = "add ft9.x, ft9.y, ft9.z\n"
+    + "sub ft9.x, fc6.wwww, ft9.x\n"
+    + "mul ft8.x, fc6.xxxx, ft9.yyyy\n"
+    + "add ft8.x, ft8.x, ft9.zzzz\n"
+    + "sub ft8.y, fc6.wwww, fc6.xxxx\n"
+    + "mul ft8.y, ft8.y, fc10.yyyy\n"
+    + "add ft8.y, ft8.y, fc6.xxxx\n"
+    + "mul ft8.z, ft8.y, ft9.xxxx\n"
+    + "sub ft8.z, fc6.wwww, ft8.z\n"
+    + "mul ft8.y, ft8.x, ft8.y\n"
+    + "div ft8.y, ft8.y, ft8.z\n"
+    + "mul ft8.w, ft8.y, ft9.xxxx\n"
+    + "mul ft11.xyz, ft2.xyz, ft9.yyyy\n"
+    + "add ft11.xyz, ft11.xyz, ft9.zzzz\n"
+    + "sub ft12.xyz, fc6.www, ft2.xyz\n"
+    + "mul ft12.xyz, ft12.xyz, fc10.yyyy\n"
+    + "add ft12.xyz, ft12.xyz, ft2.xyz\n"
+    + "mul ft7.xyz, ft12.xyz, ft9.xxxx\n"
+    + "sub ft7.xyz, fc6.www, ft7.xyz\n"
+    + "mul ft12.xyz, ft11.xyz, ft12.xyz\n"
+    + "div ft12.xyz, ft12.xyz, ft7.xyz\n"
+    + "mul ft12.xyz, ft12.xyz, ft9.xxxx\n"
+    + "sub ft12.xyz, ft12.xyz, ft8.www\n"
+    + "mul ft12.xyz, ft12.xyz, ft5.yyy\n"
+    + "add ft12.xyz, ft12.xyz, ft8.www\n"
+    + "mul ft12.xyz, ft12.xyz, ft13.xyz\n"
+    + "add ft4.xyz, ft4.xyz, ft12.xyz\n";
+check("I8 indirectMultiScatterBlock is r187's dual-path block, verbatim",
+      i8 == i8Expect);
+check("I9 the block mixes by metalness (ft5.y) and adds irradiance/PI (ft13.xyz)",
+      i8.indexOf("ft5.yyy") >= 0 && i8.indexOf("ft13.xyz") >= 0
+      && i8.indexOf("ft4.xyz, ft4.xyz") >= 0);
+check("I10 the metallic path takes Fr from diffuseColor (ft2), not the blended F0",
+      i8.indexOf("sub ft12.xyz, fc6.www, ft2.xyz") >= 0
+      && i8.indexOf("ft6.") < 0);
+
+// The multi-scattering lobe is not linear in Fr, so the mix must be taken AFTER
+// the two divisions. At metalness 0 and 1 the mix collapses onto the single
+// path with Fr = 0.04 and Fr = baseColor respectively -- that is the identity
+// the two-path split relies on. Here: AB(0.43, NoV 0.5), baseColor 0.5.
+var abx2:Number = karisABx(0.43, 0.5);
+var aby2:Number = karisABy(0.43, 0.5);
+var ems2:Number = 1 - (abx2 + aby2);
+function multiLobe(fr:Number, abx:Number, aby:Number, ems:Number):Number
+{
+    var fss:Number = fr * abx + aby;
+    var favg:Number = fr + (1 - fr) / 21;
+    var fms:Number = fss * favg / (1 - ems * favg);
+    return fms * ems;
+}
+var md:Number = multiLobe(0.04, abx2, aby2, ems2);
+var mm:Number = multiLobe(0.5, abx2, aby2, ems2);
+var mBlend:Number = multiLobe(0.132, abx2, aby2, ems2); // mix(0.04, 0.5, 0.2)
+var mLin0:Number = md + (mm - md) * 0.0;
+var mLin1:Number = md + (mm - md) * 1.0;
+var mLin:Number = md + (mm - md) * 0.2;
+check("I11 metalness 0 reproduces the dielectric multi lobe", near(mLin0, md, 1e-15));
+check("I12 the blended-F0 shortcut under-tints the metallic contribution", mBlend < mLin - 1e-4);
+check("I13 metalness 1 reproduces the metallic multi lobe and 0.2 is the mix",
+      near(mLin1, mm, 1e-15) && near(mLin, md + (mm - md) * 0.2, 1e-15));
+
 trace(failed == 0 ? "ALL PASS" : (failed + " FAILED"));

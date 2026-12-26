@@ -59,8 +59,27 @@ package city
         // 7th Ave & 47th-ish: the avenue the Times Square billboards hang on.
         private static const TS_AVE_X:Number = -584.8;
 
+        // Awning strip (README item 4). Height above the pavement, how far it
+        // projects, how much it slopes down toward the street, the hanging
+        // valance, and the bay selection: segments shorter than the minimum get
+        // none, and a canopy is capped at AWNING_LEN so a 60 m block wall gets a
+        // shop-size awning instead of a sail.
+        private static const AWNING_MIN_LEN:Number = 5.5;
+        private static const AWNING_LEN:Number = 5.0;
+        // One canopy per ~AWNING_CELL metres of wall, at most AWNING_MAX per segment:
+        // the first pass put ONE in the middle of each wall segment, which left a
+        // 40 m block front bare either side of it.
+        private static const AWNING_CELL:Number = 11.0;
+        private static const AWNING_MAX:int = 3;
+        private static const AWNING_PROJ:Number = 1.25;
+        private static const AWNING_TOP:Number = 3.45;
+        private static const AWNING_DROP:Number = 0.32;
+        private static const AWNING_VALANCE:Number = 0.26;
+
         private var _data:CityData;
         private var _city:City;
+        // Deterministic awning selector (LCG state, one draw per qualifying bay).
+        private var _awnRnd:uint = 0x2f6e2b1;
 
         public function build(data:CityData):City
         {
@@ -580,6 +599,10 @@ package city
             // Ground-floor shop strip. One bucket, not four: the tile carries its
             // own fascia colour, so era tinting would only wash it out.
             var storeGeo:CityGeo = new CityGeo(58000);
+            // Awnings (README item 4): the one piece of street furniture the facade
+            // tile cannot fake, because it has to stick OUT of the wall. Same wall
+            // walk as the storefront strip, a deterministic subset of the bays.
+            var awningGeo:CityGeo = new CityGeo(58000);
             // Rooftop water towers: the one silhouette that says "New York" from
             // the air, and the cheapest one to fake (a tank + a conical lid + a
             // dark leg band, six sides).
@@ -605,7 +628,7 @@ package city
                     var outer:Array = ccw(rings[0] as Array, true);
                     if (outer.length < 6) continue;
                     extrudeShell(geo, outer, City.SIDEWALK_Y, City.SIDEWALK_Y + height, periodU, periodV);
-                    storeShell(storeGeo, outer, City.SIDEWALK_Y, height);
+                    storeShell(storeGeo, awningGeo, outer, City.SIDEWALK_Y, height);
                     roofGeo.addRoofCap(outer, City.SIDEWALK_Y + height);
                     maybeWaterTower(towerGeo, outer, height, i);
 
@@ -653,6 +676,15 @@ package city
             storeMaterial.emissiveIntensity = 0;
             _city.storefronts.push(storeMaterial);
             addChunks(root, storeGeo, storeMaterial, "storefronts", true, true);
+
+            // Awnings: matte canvas, one colour. Casting a shadow is the point --
+            // an awning's shadow line across the shopfront is most of why it reads
+            // as projecting instead of painted on.
+            var awningMaterial:MeshStandardMaterial = new MeshStandardMaterial();
+            awningMaterial.color.setHex(0xa6402e);
+            awningMaterial.roughness = 0.9;
+            awningMaterial.metalness = 0.0;
+            addChunks(root, awningGeo, awningMaterial, "awnings", true, true);
 
             var towerMaterial:MeshStandardMaterial = new MeshStandardMaterial();
             // Cedar tanks weather to a grey-brown; a bright tank would read as a
@@ -727,7 +759,7 @@ package city
         // 8 cm proud, uv run accumulating in metres so a 40 m block gets ten 4 m
         // bays. Skipped entirely on buildings too short to have a shopfront --
         // a 6 m garage rendered with a plinth + sign band looks like a kiosk.
-        private function storeShell(geo:CityGeo, ring:Array, baseY:Number, height:Number):void
+        private function storeShell(geo:CityGeo, awn:CityGeo, ring:Array, baseY:Number, height:Number):void
         {
             if (height < 7) return;
             var band:Number = CityTextures.STORE_HEIGHT;
@@ -749,9 +781,90 @@ package city
                     geo.addWall(ax, az, bx, bz, baseY, baseY + band,
                                 run / CityTextures.STORE_BAY, len / CityTextures.STORE_BAY,
                                 band, 0.08);
+                    if (len >= AWNING_MIN_LEN) addAwnings(awn, ax, az, bx, bz, len, baseY);
                 }
                 run += len;
             }
+        }
+
+        // A projecting canopy over part of one shopfront wall segment.
+        //
+        // Every awning is THREE quads: a sloped top (wall high -> street low, so
+        // rain runs off and the sun catches it), a soffit 0.12 m under it facing
+        // DOWN (without it the street view sees the sun-lit top face through the
+        // wall, which reads as a glowing shelf), and a front valance that hangs
+        // 0.26 m below the street edge -- that strip is what you actually see from
+        // under the awning, and it is where the shop's colour band would be.
+        // No end caps: they are edge-on from the pavement and cost two more quads.
+        //
+        // Selection is deterministic (an LCG seeded once per build) at 45% of the
+        // qualifying segments, so the street has awnings in runs and gaps rather
+        // than on every bay like a shed.
+        private function addAwnings(awn:CityGeo, ax:Number, az:Number, bx:Number, bz:Number,
+                                     len:Number, baseY:Number):void
+        {
+            var bays:int = int(len / AWNING_CELL);
+            if (bays < 1) bays = 1;
+            if (bays > AWNING_MAX) bays = AWNING_MAX;
+            var cell:Number = len / bays;
+            var span:Number = cell - 2.4;
+            if (span > AWNING_LEN) span = AWNING_LEN;
+            if (span < 2.2) return;
+
+            var ux:Number = (bx - ax) / len;
+            var uz:Number = (bz - az) / len;
+            // Outward normal: same rule as CityGeo.addWall.
+            var nx:Number = uz;
+            var nz:Number = -ux;
+
+            // wall face, 10 cm proud of the facade (the storefront strip is 8 cm)
+            var sx:Number = ax + nx * 0.10;
+            var sz:Number = az + nz * 0.10;
+            var yTop:Number = baseY + AWNING_TOP;
+            var yOut:Number = yTop - AWNING_DROP;
+            var ox:Number = nx * AWNING_PROJ;
+            var oz:Number = nz * AWNING_PROJ;
+            var slopeN:Number = Math.sqrt(0.9 * 0.9 + 0.45 * 0.45);
+
+            var k:int;
+            for (k = 0; k < bays; k++)
+            {
+                _awnRnd = (_awnRnd * 1664525 + 1013904223) >>> 0;
+                if (((_awnRnd >>> 8) & 255) >= 115) continue;
+
+                var t0:Number = k * cell + (cell - span) * 0.5;
+                var t1:Number = t0 + span;
+                var w0x:Number = sx + ux * t0;
+                var w0z:Number = sz + uz * t0;
+                var w1x:Number = sx + ux * t1;
+                var w1z:Number = sz + uz * t1;
+
+                // sloped top, normal tilted 26 deg out of vertical
+                awn.addQuad(
+                    _q(w0x, yTop, w0z), _q(w1x, yTop, w1z),
+                    _q(w1x + ox, yOut, w1z + oz), _q(w0x + ox, yOut, w0z + oz),
+                    nx * 0.45 / slopeN, 0.9 / slopeN, nz * 0.45 / slopeN);
+                // soffit, facing down
+                awn.addQuad(
+                    _q(w0x, yTop - 0.12, w0z), _q(w0x + ox, yOut - 0.12, w0z + oz),
+                    _q(w1x + ox, yOut - 0.12, w1z + oz), _q(w1x, yTop - 0.12, w1z),
+                    0, -1, 0);
+                // front valance
+                awn.addQuad(
+                    _q(w0x + ox, yOut, w0z + oz), _q(w1x + ox, yOut, w1z + oz),
+                    _q(w1x + ox, yOut - AWNING_VALANCE, w1z + oz),
+                    _q(w0x + ox, yOut - AWNING_VALANCE, w0z + oz),
+                    nx, 0, nz);
+            }
+        }
+
+        private function _q(x:Number, y:Number, z:Number):Vector.<Number>
+        {
+            var v:Vector.<Number> = new Vector.<Number>(3, true);
+            v[0] = x;
+            v[1] = y;
+            v[2] = z;
+            return v;
         }
 
         // Walls for one closed ring, with the uv run accumulating along the

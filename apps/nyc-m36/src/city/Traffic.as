@@ -71,6 +71,12 @@ package city
         private var _under:DynMesh;
         private var _tail:DynMesh;
         private var _tailMat:MeshStandardMaterial;
+        // Front light bar. Added with the look pass (README item 5): the reference
+        // has white head-lamp points on the oncoming lanes and, on the wet road,
+        // their reflection -- the mirror pass picks an emissive bar up for free,
+        // which is why this needs no blending or road decal.
+        private var _head:DynMesh;
+        private var _headMat:MeshStandardMaterial;
 
         private var _rnd:uint = 0x9e3779b9;
 
@@ -134,7 +140,10 @@ package city
                 material.color.setHex(PALETTE[i]);
                 material.roughness = (i == 0) ? 0.35 : 0.5;
                 material.metalness = 0.0;
-                var mesh:DynMesh = new DynMesh(PALETTE_SPLIT[i], material, "cars" + i);
+                // TWO slots per car in the palette batch: the body AND the roof
+                // slab that caps the glass band. A slot count of PALETTE_SPLIT[i]*2
+                // is 1400 slots = 33.6 k vertices, still inside the 16-bit index.
+                var mesh:DynMesh = new DynMesh(PALETTE_SPLIT[i] * 2, material, "cars" + i);
                 _bodies.push(mesh);
                 root.add(mesh.mesh);
             }
@@ -143,8 +152,11 @@ package city
             // meant "90% of the light that hits it is thrown away" -- no env map to
             // mirror, no diffuse to keep -- so every cabin rendered pure black.
             var glass:MeshStandardMaterial = new MeshStandardMaterial();
-            glass.color.setHex(0x3b5468);
-            glass.roughness = 0.28;
+            // 0x3b5468 at 0.28 read as a flat dark band on a grey box. Lifted and
+            // smoother (README item 2, "玻璃反光"): the sky probe is a single sample,
+            // so the sheen has to come from a lower roughness + a lighter base.
+            glass.color.setHex(0x46627a);
+            glass.roughness = 0.20;
             glass.metalness = 0.0;
             _glass = new DynMesh(CAR_COUNT, glass, "car-glass");
             _glass.mesh.castShadow = false;
@@ -179,12 +191,25 @@ package city
             _tail = new DynMesh(CAR_COUNT, _tailMat, "car-tail");
             _tail.mesh.castShadow = false;
             root.add(_tail.mesh);
+
+            // Headlights: the front mirror of the tail bar, warm white. By day it is
+            // a pale strip (0.15); at night it is the brightest thing on the car.
+            _headMat = new MeshStandardMaterial();
+            _headMat.color.setHex(0x3a3a30);
+            _headMat.emissive.setHex(0xfff0d0);
+            _headMat.emissiveIntensity = 0.15;
+            _headMat.roughness = 0.4;
+            _headMat.metalness = 0.0;
+            _head = new DynMesh(CAR_COUNT, _headMat, "car-head");
+            _head.mesh.castShadow = false;
+            root.add(_head.mesh);
         }
 
         // Same ramp as City's signal lenses: readable by day, unmistakable at night.
         public function setNight(value:Number):void
         {
             if (_tailMat != null) _tailMat.emissiveIntensity = 0.25 + value * 2.35;
+            if (_headMat != null) _headMat.emissiveIntensity = 0.15 + value * 3.0;
         }
 
         private function nextRandom():Number
@@ -257,6 +282,7 @@ package city
             _glass.reset();
             _under.reset();
             _tail.reset();
+            _head.reset();
 
             var cap:Number = dt > 0.25 ? 0.25 : dt;   // a stalled frame must not launch cars
             var n:int = int(_vehPos.length * (density < 0 ? 0 : (density > 1 ? 1 : density)));
@@ -277,18 +303,25 @@ package city
                 // slot index, so car k's cabin always lands on car k's body even
                 // though the bodies are grouped by palette.
                 var body:DynMesh = _bodies[_vehPal[i]];
-                body.boxAt(_vehSlot[i], x, 0.62, z, CAR_W, 0.74, CAR_L, yaw);
+                var bslot:int = (_vehSlot[i] as int) * 2;
+                body.boxAt(bslot, x, 0.62, z, CAR_W, 0.74, CAR_L, yaw);
+                // Roof slab: narrower and shorter than the glass box under it, so the
+                // cabin reads body -> window band -> roof instead of a two-slab box
+                // (README item 2). Same material and same draw as the body.
+                body.boxAt(bslot + 1, x, 1.42, z, CAR_W - 0.36, 0.10, CAR_L * 0.40, yaw);
                 _glass.boxAt(i, x, 1.14, z, CAR_W - 0.24, 0.62, CAR_L * 0.52, yaw);
                 _under.boxAt(i, x, 0.13, z, CAR_W - 0.12, 0.26, CAR_L * 0.92, yaw);
                 // The tail is behind the car in the direction it is NOT travelling;
                 // dir is +1 for the northbound lane and -1 for the southbound one.
                 _tail.boxAt(i, x, 0.74, z - dir * (CAR_L * 0.5), CAR_W * 0.78, 0.13, 0.05, yaw);
+                _head.boxAt(i, x, 0.70, z + dir * (CAR_L * 0.5), CAR_W * 0.72, 0.12, 0.05, yaw);
             }
 
             for (i = 0; i < _bodies.length; i++) _bodies[i].commit();
             _glass.commit();
             _under.commit();
             _tail.commit();
+            _head.commit();
         }
     }
 }

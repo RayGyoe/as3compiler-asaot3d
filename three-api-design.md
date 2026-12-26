@@ -3593,8 +3593,10 @@ comp = 1 + specularColorBlended * (1.0 / Ess - 1.0)
   但本体的 F0 更高，差得更多）；
 - 剩下的就是 R1a 的贴图路径（§32.6）：贴图采样/`uv` 与参考的差异在地面框上就摆着。
 
-这三条都还没做，**登记为下一次收口的入口**；不要再回头怀疑 `D_GGX` / `V_GGX_SmithCorrelated`
-的归一化（§34.3 已经把叶瓣排除了）。
+这三条当时都没做。**后续：第二条已由 §43 的 D248/D249 落地；第一条经核对 r187 源码不是缺口
+（MeshStandardMaterial 的 `material.specularColor` 恒为 `0.04`，直接漫反射本来就是 `1 − F_004`，
+`1 − F_blended` 那句读的是 `specularColorBlended` 字段）**；第三条仍未做。不要再回头怀疑
+`D_GGX` / `V_GGX_SmithCorrelated` 的归一化（§34.3 已经把叶瓣排除了）。
 
 ### 34.6 排除掉的四个嫌疑（都做了 A/B，别再回头查）
 
@@ -3624,8 +3626,9 @@ comp = 1 + specularColorBlended * (1.0 / Ess - 1.0)
   `apps/light-m6` 在 `adl` 下也正常。`apps/m26-parity` 的 AIR 构建能通过，但 `adl` 侧会被
   早已登记的间歇 `#1502`（`OrbitControls.update`）挡在首帧，所以它**不能**当作 AGAL 校验证据，
   真正的证据是 walk-m26 那 180 帧。
-- 后续（**未做**，按 §34.5 的顺序）：漫反射能量分配（`1 − F_blended` + IBL 守恒项）→
-  R1a 的贴图路径 → `backgroundBlurriness` 的 LOD 语义（D156 仍是分档锥）。
+- 后续：漫反射能量分配 ~~（`1 − F_blended` + IBL 守恒项）~~ —— **§43 已处理**：第一条不是缺口，
+  IBL 守恒项由 D248/D249 落地 → R1a 的贴图路径（**未做**）→ `backgroundBlurriness` 的 LOD 语义
+  （D156 仍是分档锥，**未做**）。
 
 ## 35. M25-R1 环境粗糙度预滤波 + M27 LightProbe（D174–D179，2026-11-01）
 
@@ -4087,10 +4090,8 @@ M31/M32 现在都这么做了。
 
 ### 38.4 通道约束（引擎侧必须遵守，对应编译器文档 §6.9）
 
-- **顶点属性建议给 `layout(location = N)`**：未装饰的输入现在会被 shim 按声明顺序**自动钉** location（最多
-  32 个），所以不给也能编过——但自动钉位只是**兜底**（`pin_stage_input_locations`）：隐式编号一旦改声明
-  顺序就会整体错位，而这类错位只在画面里显形。仍然写 `layout(location = 0) in vec3 aPos;` 并按 0..n 连续
-  编号（对应编译器文档 §6.9 #1）。
+- **顶点属性给 `layout(location = N)`**：不给时 SPIRV-Cross 生成的 `vs_main_in` 没有 `[[attribute]]`，
+  MSL 编译直接失败。
 - **别写读 uniform 的 GLSL 辅助函数**：SPIRV-Cross 会把 `constant` 地址空间的引用绑到 `thread` 参数上，
   Metal 拒译。内联，或先抄进局部变量。
 - **不要给空渲染目标集提交绘制**：`setRenderTargets([], null)` 会让 Metal 绘制中止；读后台缓冲用
@@ -4098,11 +4099,6 @@ M31/M32 现在都这么做了。
 - **字段别遮蔽 `Stage3DApp._renderer`**：demo 里用 `_nr:NativeShaderRenderer` + `_native = _nr.context3DNative`，
   否则拿 `AGALRenderer` 类型去访问 `context3DNative` 是编译期就错的。
 - **读回放在 `afterFrame`**：`drawToBitmapData` 会 flush 当前 command buffer，别再插到一帧中间。
-- **原生通道有四项能力在 2026-12-11 之后变了**（编译器阶段四百七十七~四百八十，详见
-  `as3compiler/docs/zh-cn/native-shader.md` §6.15–§6.18）：`setRenderTargets` 上限 4→8；顶点与片元各有一张
-  采样槽表（per-stage，「两阶段共享一个索引空间」的旧口径作废）；`setSamplerStateAtStage` 的 `mipfilter`
-  不再被静默降级成 MIPNONE（此前任何 mip 过滤都无效且**无诊断**）；直接画后台缓冲的原生程序不再整帧丢
-  draw（Metal / WebGL2 的 `nativeNColor` 初值已修为 1，`shader-m30` 两个后端都恢复）。
 
 ### 38.5 规则（R71–R73）
 
@@ -4475,8 +4471,14 @@ OceanPanelView ──► OceanParams ──► applyView()/applyParams() ──�
   key 0.30 → 水下 in-scatter 发白。参照页面靠 AgX 的 toe/shoulder 消化这段动态范围，我们要么
   换 tone map，要么给水下单独一条测光通道（按 `underwater` 切换 key/tau）。**两个方案都要重做
   一遍与参照的对照**，不是本轮的收尾项。
+  **已在 M39 收口（见 §42）**：实测下来两个候选都不需要 —— 根因是 auto 路径把固定曝光的
+  标定 0.45（再乘水下 look 0.55）叠在一个已经绝对的测光因子上（0.45× / 水下 0.2475×）；
+  改成「auto 时面板 `exposure` 是相对固定默认的补偿（0.45 = 中性）」后，单键值水上下都成立
+  （水面 108.1 / 水下 66.5，修前 67.4 / 36.1），两条新自检入 `checkAbove`/`checkBelow`。
 - **岸线波浪**（参照 `water/shoreMap.js`：岸距 SDF、行进时间图、浅水增陡 shoaling、岸边泡沫）。
   这是本轮唯一还缺的功能段，需要一张烘焙的岸距图和一个新的水面分支，规模与 D215 同级。
+  **已在 M38 补上（阶段四百八十九–四百九十二，见 §41）**：CPU 烘 512² 行程时间图 + 水面 `shore` 分支
+  + 面板 `shoreWaves` 开关 + 同帧 A/B 自检；同轮还修掉了它暴露的 D3D12 采样器表上限（§41 D245）。
 
 ### 39.18 本轮新增规则（R90–R93）
 
@@ -4815,3 +4817,196 @@ OceanPanelView ──► OceanParams ──► applyView()/applyParams() ──�
 - **R123：自检须在淡入完成后读回；billboard 纹理垂直翻转。** composite 被 `uFade` 乘暗，淡入期
   读回会假红（自检推迟到 `uFade=1`）。`BitmapData` row0=顶 vs GL v=0=底，数字 billboard 的 FS 要采
   `vec2(vUV.x, 1.0-vUV.y)`，否则 V 字形看起来像 Λ（I/X 上下对称故无恙，别误判成水平镜像）。
+
+
+## 41. 海洋岸线波浪（`apps/ocean-m34`，M38 shore map + swell，阶段四百八十九–四百九十二，2026-12-27）
+
+> §39.17 末尾「本轮明确未做」的岸线波浪一条的收口。参照 `water/shoreMap.js`：岸距 → 行进时间图 →
+> 浅水增陡（shoaling）→ 岸边泡沫 / 破波，要的是把涌浪的相位与振幅**按岸距改写**的水面分支：
+> 深海里的涌浪相位不变，只有靠岸那一段才变浅、变陡、碎成白水。编译器侧同轮修掉的 D3D12 采样器表上限见
+> `as3compiler/docs/zh-cn/native-shader.md` §6.19。
+
+- **D242 岸线图是 CPU 烘的 8-bit 纹理，不是浮点纹理。** 原计划照参照页用浮点纹理装行程时间，
+  但 `NativeShaderRenderer` 的纹理上传只有 `uploadFromBitmapData` 一条路（`uploadFromVector` 只服务
+  VBO/IBO，`Context3DNative` 没有浮点纹理上传）——所以走 `BitmapData.setPixels(rect, ByteArray)`
+  按大端 ARGB 打包 8-bit RGBA：**r/g = 16-bit 行程时间、b = 深度**。为什么行程时间要用 16 位：
+  8 位在 30 s 的 τ 上把相位量化到 0.7 rad，岸线会出现肉眼可见的阶梯；深度只用于 shoaling 增益，
+  8 位（0..32 m）够。纹理必须 `flipY = false` + `generateMipmaps = false` + `LinearFilter`——
+  岸线是 τ 梯度最陡的地方，mip 会把海岸线糊成一条带。
+- **D243 行进时间场用 Godunov 上风 fast sweeping，不用优先队列。** 方程为 `|∇τ| = 1/√(g·h)`
+  （浅水波速 `c = √(g h)`），`h` 取自 `seabedH`。网格 512²、跨度 1500 m（2.93 m/texel），
+  水深 ≤ 0 的格子是水陆邻接种子（228 个），4 个方向（↘↗……按象限符号）原地松弛、最多 16 轮、
+  Δτ < 0.01 s 停；实测 **3 轮**收敛（末轮 max Δ 0.0000 s），跑出 `261073` 个水格、最远 τ 30.0 s。
+  为什么不用 Dijkstra：规则网格 + 常系数不需要优先队列，sweeping 每个象限一趟扫描即传播一个方向，
+  实现只有几十行、且只在 `createScene` 跑一次。
+- **D244 水面着色器的 `shore` 块是「叠加」而不是「替换」。** 新增 `uShore`（岸线图）、`uShoreA`
+  `(span, tauMax, depthMax, seaTime)`、`uShoreB` `(amp, period, foamBand, strength)`。`shoreHeightAt` 走
+  三列正弦涌浪，振幅按 Green 定律 `pow(10 / max(h, 0.35), 0.25)` 增陡、远端按
+  `1 - smoothstep(0.35·tauMax, 0.6·tauMax, tau)` 淡出（τ > 18 s 的深海段完全交还给 FFT 级联），
+  高度上限 `0.62·h`——水比浪浅时切到破波、不穿出水底。法线扰动用有限差分（`slope += Δh·0.5`），
+  岸带（τ 对应的 `foamBand` 5 m 内）再叠一条泡沫带，破波处加一项**白水光照**
+  `(uSunColor·max(NoL,0)·0.35 + uSkyAmbient·0.9) · shoreFoam`，并入 Jacobian 泡沫的同一处。
+  参数默认：`SHORE_AMP 0.9`、`SHORE_PERIOD 8.5`、`SHORE_FOAM_BAND 5.0`、`SHORE_TAU_MAX 30`、
+  `SHORE_DEPTH_MAX 32`。面板新增 `shoreWaves` 复选框（`OceanParams` 字段 + `reset()` + `describe()`
+  的 `shore=` 段），`_shoreForce`（-1/0/1）只给自检覆盖用，不露在面板上。
+- **D245 D3D12 采样器表 8 → 16（同轮挖出的真缺陷，修在编译器侧）。** 加完 `uShore` 后水面程序有
+  **10 个片元采样器**，Windows 日志立刻出现 `native sampler stage 1 unit 8 is outside this seam's range
+  (stage 0..1, unit 0..7); not applied` + `CreateGraphicsPipelineState failed: 0x80070057`——水面 pass
+  整笔丢。根因是 D3D12 臂的 `S3D_MAX_TEX` 仍是 AGAL 的 8，而 Metal 臂一直是 16：**M34 的反射（t8）
+  在 Windows 上一直没绑上**，只是当时没人把日志读全。修法与预算核算见
+  `as3compiler/docs/zh-cn/native-shader.md` §6.19（`S3D_MAX_TEX 16`、`S3D_MAX_SMPLCFG 128 → 64`、
+  `static_assert` 钉住 2048 描述符的采样器堆上限、`test/unit/stage3d.ts` 新钉）。
+- **D246 自检放在 `checkAbove` 里做同进程 A/B，不改面板默认。** 切到 Breakers 视图（view=2）、
+  `_shoreForce = 0` 读一次 `readStats(_water, 0, 0.08, 0.0)`、`_shoreForce = 1` 再读一次，判据是
+  `dMean > 0.0015` 或 `dRange > 0.25`（增益 0.08 让 `water.r` 的 0..12.5 都进量程，x0.25 时上限会
+  被夹在 4.0）。跑完恢复 view / sun / viewReq，不污染后续检查。实测（Windows x64 / D3D12）
+  `off mean 0.2981 [0.000..10.784]`、`on mean 0.3708 [0.000..11.569]`；WebGL2 臂
+  `off 0.3064 / on 0.3555`（同样 PASS）。确定性合成 A/B（固定 1/60 dt、帧 90）：
+  `diff/px 15.867 max 311 changed 209838 big(>18) 89372`，差异集中在岸带与破波白水。
+  截图对比物（`temp/shore-v2-sbs.png` 等）是临时工具产物，不入库。
+
+### 本轮新增规则（R124–R126）
+
+- **R124：没有浮点纹理上传就走 8-bit 多通道打包，并把位宽需求写进注释。** 高动态范围/高精度
+  标量（行程时间、深度）在只有 RGBA8 纹理可上传的通道上要拆成 16-bit（rg）+ 8-bit（b），
+  并说明每一位为什么够；`flipY`/mipfilter 要按数据的「最陡处」显式关掉而不是吃默认值。
+- **R125：A/B 自检用覆盖字段做，不改面板默认；判据用均值差 + 量程差两条。** 覆盖字段（`_shoreForce`）
+  用完即恢复，默认画面不允许因为自检而变；`readStats` 的增益要让被测量的动态范围落在量程内
+  （上限被夹时 `dRange` 恒 0，只剩均值一条判据）。
+- **R126：新增采样器/纹理槽时先把三个后端的表容量对一遍。** 「Metal 跑得通」不等于「D3D12 跑得通」：
+  这次是第 9 个槽在缝合层被拒、PSO 建失败、整笔 draw 消失，而 AS3 层只会看到 `drawCalls` 少了一笔。
+  发现这类「日志头部有 refused/failed 行」的症状时，先 grep 全部 `not applied` / `failed` 行再谈调参。
+
+
+## 42. 水下段自动曝光调校（M39，asaot3d 侧，2026-12-27）
+
+> §39.17 结尾「本轮明确未做」的最后一条。那一轮把现象记成「单键值测光两头不讨好：key 0.18 →
+> 水下近黑，key 0.30 → 水下 in-scatter 发白」，并给了两个候选（换 tone map / 给水下单独一条
+> 测光通道）。本轮先用固定 dt、冻结帧的回读把三个候选取舍量了一遍：**两个候选都不需要**，
+> 根因在**补偿**，不在测光，也不在 tone map。
+>
+> 量具是临时的（`temp/uw-capture.cjs` 切面板默认 + 固定 1/60 dt + 帧 150 冻结、`temp/uw-run.cjs`
+> 一轮一编一跑、`temp/ppm-stats.cjs` 显示域亮度统计；截图 `temp/uw-*.png`），**不入库**，验完即撤。
+
+**读数**（Windows x64 / D3D12，946×563 显示域 luma 均值；`bright` = 纯白像素占比，全程 0.00%）：
+
+| 场景 / 面板 | 固定 0.45（默认） | auto key 0.18（修前：0.45×uw 0.55） | auto key 0.30（修前） | auto key 0.18（中性补偿，修后默认） | auto key 0.30（中性补偿） |
+|---|---|---|---|---|---|
+| Golden hour 上方（view 2） | 133.5 | 60.8 | — | 103.0 | — |
+| Underwater（view 6） | 19.7 | 35.5 | — | **64.0**（uw 0.55）/ 92.4（uw 1.0） | 88.0（uw 0.55）/ 120.3（uw 1.0） |
+
+- **D247 自动曝光的补偿被叠了两次。** grade 的 auto 分支里测光因子 `key · 2^-state` **本身
+  已经是绝对曝光**（它把整帧几何平均亮度钉到 `key` 线性的位置），而 `drawPost` 又照固定路径把
+  `uExposure = p.exposure · _uwComp` 乘了上去：默认 0.45 → 水面帧只有中性的 0.45×、水下再乘
+  look 0.55 → **0.2475×**。所以「key 0.18 水下近黑」的真身是这 0.2475×，不是 key；把 key 抬到
+  0.30 也只是整体 ×1.67（中性补偿下 key 0.30 的水下帧 88.0、`bright` 0.00%，**并不发白**）。
+  水面上同理：auto 默认比固定默认暗一半（60.8 对 133.5）。
+- **改法**：`OceanM34.drawPost` 里
+  `expoScale = p.autoExposure ? p.exposure / OceanParams.FIXED_EXPOSURE : p.exposure`，
+  `uExposure = expoScale · _uwComp`；`OceanParams` 新增 `public static const FIXED_EXPOSURE = 0.45`
+  （= `exposure` 的初值）。于是 **auto 模式下 `exposure` 滑杆是「围绕固定默认的补偿」，0.45 即中性**，
+  两种模式下都是活的（R88 不破）；固定模式路径逐字未动，默认帧不变。
+- **水下 look 补偿（`underwaterExposure` 0.55、`_uwComp` 缓动 3/s）留在 auto 路径里**：实测 uw = 1.0
+  时水下中性帧 92.4（偏白、发灰），0.55 时 64.0（蓝调与固定默认帧同族）——它正是「不让水下测光到
+  发白」的那一条，不是造成近黑的那一条。
+- **自检两条**（`OceanM34.checkAutoExposure(surface|submerged)`，分别挂在 `checkAbove` / `checkBelow`
+  末尾，总数 8 → **10**）：按用户勾选的样子把 `autoExposure` 打开、`keyValue` 0.18、`exposure`
+  回到默认；把 `_uwComp` 直接放到该模式的稳态值（缓动要 ~1 s，检查不等）；置 `_adaptSnap = true`
+  后调一次 `drawPost(0)`（meter→adapt 一步到位→grade 落 drawable），再用
+  `drawToBitmapData` + `getPixel` 按 8 px 网格读**已经过 grade 的后缓冲**算显示域 luma；跑完恢复参数
+  并重画一帧。带子：水面 80..150（实测 108.1）、水下 48..100（实测 66.5），另要求 `bright < 2%`、
+  `dark < 25%`。**验牙齿**：把 `expoScale` 那一行临时换回 `p.exposure` 重编重跑，两条都红
+  （水面 67.4、水下 36.1）——修前修后的差落在带外，这条自检不是假绿。
+- **如实登记没做的**：① 参照页（Ultra-Water checkout）已不在盘上，这次是**对着本移植自己的固定
+  曝光默认帧（0.45）**定标，不是与参照页并排比；② 26 s 巡航穿水面的逐帧过渡没抓（检查读的是
+  稳态；过渡只依赖未改的适应速率 0.4 s/1 s 与 `_uwComp` 缓动 3/s）；③ 没有换 tone map
+  （AgX 会改写已验收的默认画面，且没有参照可对）；④ 没加「水下专用 key/tau」——实测不需要。
+
+### 本轮新增规则（R127）
+
+- **R127：测光得到的曝光因子已经是绝对值时，叠在它上面的任何「look 补偿」必须是相对中性的倍率。**
+  把固定通道的标定（0.45）和场景补偿（0.55）再乘一遍，得到的是 0.2475×，看起来像「测光不灵」。
+  把中性点写成与固定默认相等的常量（`FIXED_EXPOSURE`）并用**读回已 grade 的帧**的带子钉住
+  （而不是重算公式，那种自检是恒真的）；验牙齿时把那一行改回旧写法，看带子是否红。
+
+## 43. PBR 收口：IBL 间接项的能量守恒 + 双路多散射（D248–D249，2026-12-27）
+
+§34.5 给「本体是参考的 0.84×」登记了三条入口。本轮按顺序做了第二条，并**证伪了第一条**，
+第三条仍未做：
+
+- **第一条（直接漫反射的 `1 − F` 用 `F_004` 还是 `F_blended`）不是缺口**。§34.5 当时写
+  「r187 用的是实际 F（`1 − F_blended`）」——对照 r187 源码，`lights_physical_fragment.glsl.js`
+  里 `material.specularColor = vec3(0.04)`（`#else` 分支；MeshStandardMaterial 不定义 `IOR`），
+  含 `mix(·, diffuseColor, metalness)` 的是 `specularColorBlended`；而 `RE_Direct_Physical`
+  的 `F_Schlick( material.specularColor, … )` 取的是**未混合**的那个。所以 r187 的直接漫反射
+  同样是 `1 − F_Schlick(0.04, 1, dotVH)` = 我们已有的 `1 − F_004`（阶段一带 H 钉的就是它）。
+  **不改**。
+- **第二条（IBL 的能量守恒项）落地**：D248 + D249（本节）。
+- 还剩第三条：R1a 的贴图路径（§32.6），以及 `backgroundBlurriness` 的 LOD 语义（D156 仍是分档锥）。
+
+### 43.1 D248：间接漫反射乘 `1 − single − multi`（介质 Fr 0.04）
+
+r187 `lights_physical_pars_fragment.glsl.js` 的两处：
+
+- `RE_IndirectDiffuse_Physical`（环境光 / probe / hemi 的辐照度）：
+  `computeMultiscattering( material.dfg, material.specularColor, specularF90, … )` →
+  `diffuse = irradiance * BRDF_Lambert( material.diffuseContribution ) * ( 1.0 − singleScattering − multiScattering )`；
+- `RE_IndirectSpecular_Physical` 里环境辐照度那一份漫反射也一样：
+  `diffuse = material.diffuseContribution * ( 1.0 − totalScatteringDielectric )`，
+  `indirectDiffuse = diffuse * cosineWeightedIrradiance`。
+
+因为 MeshStandardMaterial 的 `material.specularColor` 恒为 `vec3(0.04)`，两条链**共用同一个标量因子**
+（`Fr = 0.04`、`F90 = 1`、`Favg = 0.04 + 0.96/21`）：
+
+```
+Ess = AB.x + AB.y          Ems = 1 − Ess
+FssEss = 0.04·AB.x + AB.y  Fms = FssEss·Favg / (1 − Ems·Favg)
+factor = 1 − FssEss − Fms·Ems
+```
+
+落地：新 `AGALRenderer.indirectDiffuseEnergyBlock(out, ab, tmp)`（14 句；只写 `out.x`，**不碰 `ab.w`**——
+`ft9.w` 是阴影因子）。D173 的 DFG 对（`envBRDFApproxBlock` + `multiScatterCompBlock`）从 stage 5.5
+**上移到 stage 5 顶部**：r187 在 `lights_fragment_begin` 开头算一次 `material.dfg`，本来就在所有
+`RE_Direct` 之前，现在守恒因子和 D173 补偿共用这一对 AB；因子停在 `ft9.x`（`ab.x = a004` 已死），
+环境项与 AmbientLight/probe 项各乘一次 `ft9.x`。
+
+数值（`dotNV = 0.5`）：地面 roughness 0.85 → **0.9757**（−2.4%）；中粗糙 0.43 → 0.9442（−5.6%）；
+光滑介质 0.2 → 0.9289（−7.1%）。金属度 1 的本体 `diffuseContribution` 本就是 0，不受影响。
+
+### 43.2 D249：多散射按 metalness 混两条路
+
+`RE_IndirectSpecular_Physical` 在 r187 把 `computeMultiscattering` 调**两遍**（`specularColor` = 0.04 与
+`diffuseColor` = 反照率），再 `mix( singleDielectric, singleMetallic, metalness )` /
+`mix( multiDielectric, multiMetallic, metalness )`。单散射那半对 `Fr` 是线性的
+（`FssEss = Fr·AB.x + F90·AB.y`）⇒ 已有的 `specularColorBlended` 一版就等价；**`Fms` 对 `Fr` 不是线性的**
+（Fr = 0.04 时 0.0018，Fr = 0.5 时 0.056），拿混合后的 F0 代进去会低估金属那一半（metalness 0.2、
+反照率 0.5、roughness 0.43：混后 F0 给 `multi` 0.0052，正确的混值是 0.0121）。新
+`AGALRenderer.indirectMultiScatterBlock(out, radiance, cosineIrr, color, blended, ab, s0, s1, s2, metal)`
+（27 句）：两条路各算 `Fms·Ems`、按 `metalness`（`ft5.y`）混、乘 `cosineWeightedIrradiance`（`ft13`）、
+加到 `ft4`。金属路的 `Fr` 取 `ft2`（反照率；`material.diffuseColor`，**不是** `diffuseContribution`）。
+
+### 43.3 证据
+
+- **预算**：阴影 + tone + fog 变体（dirs=1, shadows=1, tone=2, fog=1）**310 → 342 / 400**；
+  无阴影无雾 **196 → 228**（`m26-parity` / `temp/probe-ibl` 运行日志的 `standard fragment N/400`）。
+- **探针** `probes/texstate-smoke-m17/` 新增 **I1–I13**（**72 条 ALL PASS**）：两块 AGAL 的逐字文本、
+  `ab.w` 不可写、系数来源（`fc6.x = 0.04`、`fc6.w = 1`、`fc10.y = 1/21`）、0.85/0.43/0.2 三个因子、
+  金属路的 Fr 取反照率而非混合 F0、混合端点恒等式（metalness 0/1 退化成单路）与「blended-F0 捷径低估」。
+- **像素 A/B（D248）**：`m26-parity` 的确定性回读对这两条**不可见**——该场景 `ambient=0 envI=0`，
+  间接项本来就是 0，改前改后 `35.65/25.21/76.15`、floor `22.17` 一字不差（R129）。于是另写临时探针
+  `temp/probe-ibl`（不入库）：白色介质平面、roughness 0.85、metalness 0、**只有 AmbientLight**、无 tone map、
+  读 `drawToBitmapData` 的中心（9×9 均值）：改前 **153**、改后 **151**；按 `factor = 0.978969` 预测
+  `srgb(linear·factor)·255 = 151.0` ✓。
+- **渲染回归**：`apps/walk-m26`（环境贴图 + 阴影 + 雾）在 D3D12 上重编实跑，dump 509 KB 正常，
+  程序 342 / 345；`apps/m26-parity` 正常退出。
+- **没做**：D249 的像素 A/B（同一探针需要一张 cube 环境）；R1a 的贴图路径；`backgroundBlurriness` 的 LOD。
+
+### 本轮新增规则（R128–R129）
+
+- **R128：间接项也要做能量守恒，且用的是 r187 那一支的 F0。** MeshStandardMaterial 没有 `IOR` 分支，
+  `material.specularColor` 恒为 `0.04` ⇒ 间接漫反射的 `(1 − single − multi)` 是标量，直接漫反射的
+  `1 − F` 也是标量；**别把 `specularColorBlended` 代进这两处**（§34.5 第一条就是这样读错的）。
+  守恒因子要和 DFG 的 AB 同一处、一次算完。
+- **R129：「回读数量没变」先证明那支探针看得见。** `m26-parity` 在 `ambient=0/envI=0` 的场景里对 IBL
+  项的变化天生失明——它报「没变」不是「改对了」。改 IBL 路径前先确认探针场景真的有 IBL；没有就另写一个
+  （哪怕只在 `temp/`）。

@@ -156,6 +156,9 @@ package panel
                     self.setOpen(false, "preset");
                     cb(Dirty.ALL);
                 } }));
+            body.push(checkbox({ key: "shoreWaves", label: "Shore waves",
+                checked: p.shoreWaves,
+                onChange: function (v:Boolean):void { p.shoreWaves = v; cb(Dirty.ALL); } }));
             this.addRows(body, OceanParams.WATER, cb);
             this.addDivider(body);
 

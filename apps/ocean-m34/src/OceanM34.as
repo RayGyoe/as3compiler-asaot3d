@@ -84,6 +84,7 @@ package
     import asaot.three.math.Vector3;
     import asaot.three.objects.Mesh;
     import asaot.three.scenes.Scene;
+    import asaot.three.textures.Texture;
 
     import asaot.ui.Dirty;
     import asaot.ui.Theme;
@@ -140,6 +141,22 @@ package
         private static const ADAPT_DOWN:Number = 1.0;
 
         private static const SPRAY_COUNT:int = 2600;
+
+        // ---- shore waves (M38) --------------------------------------------
+        // A travel-time field from the beach: the coastline is where seabedH crosses 0,
+        // the phase speed is sqrt(g h), and buildShoreMap integrates dh / c so the
+        // swell's crests bend onto the beach. 512 texels over the 1500 m terrain is a
+        // 2.93 m texel: the shore band (tau < 18 s, where the swell is still alive) is
+        // ~100-140 m wide, so the map is smooth where the wave lives. Travel time is
+        // stored 16-bit in rg -- 8 bits over 30 s would
+        // quantise the phase by 0.7 rad, which is a visible stair-step pattern.
+        private static const SHORE_N:int = 512;
+        private static const SHORE_SPAN:Number = 1500.0;
+        private static const SHORE_TAU_MAX:Number = 30.0;    // s, travel time encoded in rg
+        private static const SHORE_DEPTH_MAX:Number = 32.0;  // m, depth encoded in b
+        private static const SHORE_AMP:Number = 0.9;         // m at 10 m depth, before shoaling
+        private static const SHORE_PERIOD:Number = 8.5;      // s
+        private static const SHORE_FOAM_BAND:Number = 5.0;   // s of travel time -> foam band
         private static const CHECK_ENABLED:Boolean = true;
 
         // Application clock ceiling, in Hz. The host otherwise runs the clock at the
@@ -260,6 +277,9 @@ package
         private var _refl:Object;
         private var _reflDepth:Object;
         private var _reflOff:Object;
+        private var _shoreMap:Texture;           // rg travel time / b depth (buildShoreMap)
+        private var _seaTime:Number = 0;         // the sea state's own clock (simDt), s
+        private var _shoreForce:int = -1;        // self-check override: -1 params, 0 off, 1 on
         // The internal render size. RW/RH are render scale 1.0's base (1152x720, i.e.
         // 1.2x the 960x600 window); the panel's QUALITY row multiplies them and
         // applyRenderScale() rebuilds the size-dependent targets when it changes.
@@ -449,6 +469,7 @@ package
 
             this.bakeAtmosphere();
             this.bakeSpectra();
+            this.buildShoreMap();
             _fnBackBuffer();
 
             // The reflection stand-in: one clear into a 1x1 target, once.
@@ -823,6 +844,195 @@ package
         }
 
         // ------------------------------------------------------------------
+        // Shore map (M38): the travel time of a swell from the beach to every water cell,
+        // plus the water depth. The fragment reads the phase as omega * (t + tau), so the
+        // crests line up with the shoreline and crowd together as the phase speed
+        // sqrt(g h) falls in the shallows -- the reference's "shore waves", which the M34
+        // port left out (water.frag's header said so).
+        //
+        // The bake solves |grad tau| = 1 / sqrt(g h) over this demo's own seabedH,
+        // seeded at tau = 0 on every water cell that touches land. Fast sweeping
+        // (Godunov upwind, four raster directions, in place) converges in a handful of
+        // rounds on a field this smooth and needs no priority queue; the loop stops
+        // when a round moves no cell by more than 0.01 s.
+        // ------------------------------------------------------------------
+        private function buildShoreMap():void
+        {
+            var n:int = SHORE_N;
+            var total:int = n * n;
+            var span:Number = SHORE_SPAN;
+            var cellM:Number = span / n;
+            var inv:Number = 1.0 / n;
+            var G:Number = 9.81;
+
+            // 1. depth (0 on land) + tau (-1 land, 1e9 unreached water, 0 shoreline)
+            var depth:Vector.<Number> = new Vector.<Number>(total, true);
+            var tau:Vector.<Number> = new Vector.<Number>(total, true);
+            var waterN:int = 0;
+            var i:int, j:int, p:int = 0;
+            for (j = 0; j < n; j++)
+            {
+                var z:Number = ((j + 0.5) * inv - 0.5) * span;
+                for (i = 0; i < n; i++)
+                {
+                    var x:Number = ((i + 0.5) * inv - 0.5) * span;
+                    var d:Number = -this.seabedH(x, z);
+                    if (d > 0.0)
+                    {
+                        depth[p] = d;
+                        tau[p] = 1e9;
+                        waterN++;
+                    }
+                    else
+                    {
+                        depth[p] = 0.0;
+                        tau[p] = -1.0;
+                    }
+                    p++;
+                }
+            }
+
+            // 2. seeds: water cells with a land 8-neighbour
+            var seedN:int = 0;
+            for (j = 0; j < n; j++)
+            {
+                for (i = 0; i < n; i++)
+                {
+                    p = j * n + i;
+                    if (tau[p] != 1e9) continue;
+                    var touch:Boolean = false;
+                    var oj:int, oi:int;
+                    for (oj = -1; oj <= 1 && !touch; oj++)
+                    {
+                        var nj:int = j + oj;
+                        if (nj < 0 || nj >= n) continue;
+                        for (oi = -1; oi <= 1; oi++)
+                        {
+                            var ni:int = i + oi;
+                            if (ni < 0 || ni >= n) continue;
+                            if (tau[nj * n + ni] == -1.0) { touch = true; break; }
+                        }
+                    }
+                    if (touch) { tau[p] = 0.0; seedN++; }
+                }
+            }
+
+            // 3. fast sweeping (Godunov upwind, in place, four directions per round)
+            var rounds:int = 0;
+            var maxDelta:Number = 1e9;
+            var G_MIN_H:Number = 0.25;
+            while (rounds < 16 && maxDelta > 0.01)
+            {
+                maxDelta = 0.0;
+                rounds++;
+                var sw:int;
+                for (sw = 0; sw < 4; sw++)
+                {
+                    var revI:Boolean = (sw & 1) != 0;
+                    var revJ:Boolean = sw >= 2;
+                    var j0:int = revJ ? n - 1 : 0;
+                    var j1:int = revJ ? -1 : n;
+                    var dj:int = revJ ? -1 : 1;
+                    for (j = j0; j != j1; j = j + dj)
+                    {
+                        var i0:int = revI ? n - 1 : 0;
+                        var i1:int = revI ? -1 : n;
+                        var di:int = revI ? -1 : 1;
+                        for (i = i0; i != i1; i = i + di)
+                        {
+                            p = j * n + i;
+                            var t0:Number = tau[p];
+                            if (t0 <= 0.0) continue;          // land (-1) or shoreline (0)
+                            var hm:Number = depth[p];
+                            if (hm < G_MIN_H) hm = G_MIN_H;
+                            var cost:Number = cellM / Math.sqrt(G * hm);
+                            // axial neighbours; land does not conduct
+                            var a:Number;
+                            if (i > 0) a = tau[p - 1]; else a = 1e9;
+                            if (i < n - 1 && tau[p + 1] < a) a = tau[p + 1];
+                            if (a < 0.0) a = 1e9;
+                            var b:Number;
+                            if (j > 0) b = tau[p - n]; else b = 1e9;
+                            if (j < n - 1 && tau[p + n] < b) b = tau[p + n];
+                            if (b < 0.0) b = 1e9;
+                            if (a >= 1e8 && b >= 1e8) continue;
+                            var t:Number;
+                            if (a >= 1e8) t = b + cost;
+                            else if (b >= 1e8) t = a + cost;
+                            else
+                            {
+                                var diff:Number = a - b;
+                                if (diff < 0.0) diff = -diff;
+                                if (diff >= cost) t = (a < b ? a : b) + cost;
+                                else t = 0.5 * (a + b + Math.sqrt(2.0 * cost * cost - diff * diff));
+                            }
+                            if (t < t0)
+                            {
+                                tau[p] = t;
+                                var dlt:Number = t0 - t;
+                                if (dlt > maxDelta) maxDelta = dlt;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. pack: R,G = tau (16-bit; 0xFFFF = "no shore wave here"), B = depth.
+            // ARGB byte order, the default endian setPixels reads. Bilinear filtering
+            // interpolates the two tau bytes independently, which misreads a value by at
+            // most 1/255 of 1/256 of the range (~0.005 s) across a carry -- far below
+            // the 0.01 s the sweep itself resolves.
+            var bytes:ByteArray = new ByteArray();
+            p = 0;
+            var maxTau:Number = 0.0;
+            for (j = 0; j < n; j++)
+            {
+                for (i = 0; i < n; i++)
+                {
+                    var tv:Number = tau[p];
+                    var r8:int = 255;
+                    var g8:int = 255;
+                    if (tv >= 0.0 && tv < SHORE_TAU_MAX)
+                    {
+                        var q:int = int(tv / SHORE_TAU_MAX * 65535.0 + 0.5);
+                        if (q < 0) q = 0;
+                        if (q > 65535) q = 65535;
+                        r8 = q >> 8;
+                        g8 = q & 255;
+                        if (tv > maxTau) maxTau = tv;
+                    }
+                    var dv:Number = depth[p] / SHORE_DEPTH_MAX;
+                    if (dv > 1.0) dv = 1.0;
+                    var b8:int = int(dv * 255.0 + 0.5);
+                    bytes.writeByte(255);
+                    bytes.writeByte(r8);
+                    bytes.writeByte(g8);
+                    bytes.writeByte(b8);
+                    p++;
+                }
+            }
+            bytes.position = 0;
+            var bmp:BitmapData = new BitmapData(n, n, false, 0xFF000000);
+            bmp.setPixels(new Rectangle(0, 0, n, n), bytes);
+
+            // clamp / linear / mipnone: the shader only ever fetches level 0 (a mip chain
+            // would blur the shoreline, where tau has its sharpest gradient), and
+            // flipY=false because row 0 is z = -span/2 in both the bake and uv.y.
+            var tex:Texture = new Texture(bmp);
+            tex.name = "shore-map";
+            tex.flipY = false;
+            tex.minFilter = Texture.LinearFilter;
+            tex.generateMipmaps = false;
+            _shoreMap = tex;
+
+            logLine("ocean-m34 shore map: " + n + "x" + n + " (" + cellM.toFixed(2) +
+                " m/texel, span " + span + " m), " + waterN + " water cells, " + seedN +
+                " shore seeds, " + rounds + " sweep rounds (last max delta " +
+                maxDelta.toFixed(4) + " s), tau " + maxTau.toFixed(1) + " s < " +
+                SHORE_TAU_MAX + " s");
+        }
+
+        // ------------------------------------------------------------------
         // Simulation: 18 passes per cascade (1 evolve, 16 butterflies, 1 assemble), 72
         // per frame. Four cascades in one frame is only affordable because each pass is
         // one full-screen draw into a 256x256 target.
@@ -949,6 +1159,7 @@ package
             //    inside OceanSim.update).
             var simDt:Number = dt * _params.timeScale;
             if (simDt > 0.2) simDt = 0.2;
+            _seaTime += simDt;
 
             if (this.isFreeCamera()) this.updateOrbit();
             else this.updateCamera();
@@ -1479,6 +1690,14 @@ package
             m.setUniformValue("uCamForward", [-f[8], -f[9], -f[10]]);
             m.setUniformValue("uCellStep", 6.283185307179586 / 320.0);
             m.setUniformValue("uWind", p.windSpeed);
+            // shore waves (M38): uShore is the baked travel-time/depth map, uShoreA is
+            // (span, tauMax, depthMax, sea time), uShoreB is (amp, period, foam band,
+            // strength). With the strength at 0 the fragment never fetches the map.
+            var shoreOn:Number = _shoreForce >= 0 ? (_shoreForce == 1 ? 1.0 : 0.0)
+                                                  : (p.shoreWaves ? 1.0 : 0.0);
+            m.setUniformValue("uShore", _shoreMap);
+            m.setUniformValue("uShoreA", [SHORE_SPAN, SHORE_TAU_MAX, SHORE_DEPTH_MAX, _seaTime]);
+            m.setUniformValue("uShoreB", [SHORE_AMP, SHORE_PERIOD, SHORE_FOAM_BAND, shoreOn]);
 
             // clear alpha 1 = "no water here": the tag the composite keys on. 0 is the
             // underside and 2 the top, so a cleared pixel cannot be read as a surface.
@@ -1686,7 +1905,17 @@ package
             // nothing (measured in this demo, not assumed).
             _mGrade.setUniformValue("uBloom", _bloom[0]);
             _mGrade.setUniformValue("uExpo", _adapt[_adaptCur]);
-            _mGrade.setUniformValue("uExposure", p.exposure * _uwComp);
+            // Exposure compensation (B2). In FIXED mode the panel's `exposure` is the
+            // absolute multiplier the accepted frames were rendered with (0.45). In AUTO
+            // mode the metered factor `key * 2^-state` is already absolute -- it lands
+            // the frame's geometric mean at `key` -- so stacking the fixed 0.45 and the
+            // underwater look (0.55) on top put every auto frame at 0.45x (0.2475x
+            // submerged) of the intended brightness. That, not the key, was the "key 0.18
+            // is near black underwater" of §39.17: the metering was right, the
+            // compensation was double-counted. Whenever auto is on the slider is a
+            // compensation around the fixed default (0.45 == neutral).
+            var expoScale:Number = p.autoExposure ? p.exposure / OceanParams.FIXED_EXPOSURE : p.exposure;
+            _mGrade.setUniformValue("uExposure", expoScale * _uwComp);
             _mGrade.setUniformValue("uAuto", p.autoExposure ? 1.0 : 0.0);
             _mGrade.setUniformValue("uExpoRange", [key, lo, hi]);
             _mGrade.setUniformValue("uBloomStrength", p.bloomStrength);
@@ -1879,6 +2108,43 @@ package
             logLine("ocean-m34 water tag: " + w["top"].toFixed(1) + "% top side, " +
                 w["back"].toFixed(1) + "% underside, " + w["none"].toFixed(1) + "% open");
             this.verdict("the surface pass covered the lower frame", w["top"] > 20.0);
+
+            // shore waves (M38): the same frame drawn with the shore swell off then on,
+            // from the Breakers view where the camera stands at the beach and the band
+            // fills the frame. A shader that never fetched the map would hand back the
+            // same readback twice; this differ is the test. The view and sun are put
+            // back afterwards so the cruise and the next check are unaffected.
+            var sv:int = _params.view;
+            var sr:int = _params.viewReq;
+            var se:Number = _params.sunElevation;
+            var sa:Number = _params.sunAzimuth;
+            _params.view = 2;
+            _params.viewReq = _params.viewReq + 1;
+            this.applyView();
+            _shoreForce = 0;
+            this.drawWater();
+            var shut:Object = this.readStats(_water, 0, 0.08, 0.0);
+            _shoreForce = 1;
+            this.drawWater();
+            var shon:Object = this.readStats(_water, 0, 0.08, 0.0);
+            _shoreForce = -1;
+            _params.view = sv;
+            _params.viewReq = sr;
+            _params.sunElevation = se;
+            _params.sunAzimuth = sa;
+            this.updateSun();
+            this.applyView();
+            logLine("ocean-m34 shore waves (Breakers view, water.r x0.08): off mean " +
+                shut["mean"].toFixed(4) + " [" + shut["lo"].toFixed(3) + ".." +
+                shut["hi"].toFixed(3) + "], on mean " + shon["mean"].toFixed(4) + " [" +
+                shon["lo"].toFixed(3) + ".." + shon["hi"].toFixed(3) + "]");
+            var dMean:Number = Math.abs(shon["mean"] - shut["mean"]);
+            var dRange:Number = Math.abs((shon["hi"] - shon["lo"]) -
+                                         (shut["hi"] - shut["lo"]));
+            this.verdict("the shore swell changes the water surface (A/B)",
+                dMean > 0.0015 || dRange > 0.01);
+
+            this.checkAutoExposure(false);
         }
 
         private function checkBelow():void
@@ -1896,6 +2162,89 @@ package
             logLine("ocean-m34 from below: " + w["back"].toFixed(1) + "% underside, " +
                 w["top"].toFixed(1) + "% top side");
             this.verdict("the surface is seen from underneath", w["back"] > 5.0);
+
+            this.checkAutoExposure(true);
+        }
+
+        // ------------------------------------------------------------------
+        // Auto exposure (B2). Ticks the box the way a user would -- key 0.18, exposure at
+        // its default -- so the compensation must be neutral, and reads the GRADED back
+        // buffer back (the meter/adapt state is internal; what matters is the picture).
+        // A single drawPost(0) with the snap flag set makes the state equal the metered
+        // target exactly, so the reading does not depend on how long the check waited.
+        // Band: the geometric mean lands at key=0.18 linear, which ACES puts around a
+        // mid-grey frame; the underwater look then multiplies 0.55 and the scene darkens,
+        // so the submerged band sits lower. Measured: 108.1 surface / 66.5 submerged.
+        // With the compensation stacked the way it used to be (exposure x uwComp on top
+        // of the metered factor) the same probe read 67.4 / 36.1 -- both outside the
+        // bands, so the check was red on both (teeth tested by reverting that one line).
+        // ------------------------------------------------------------------
+        private function checkAutoExposure(underwater:Boolean):void
+        {
+            var p:OceanParams = _params;
+            var savedAuto:Boolean = p.autoExposure;
+            var savedExpo:Number = p.exposure;
+            var savedKey:Number = p.keyValue;
+            var savedUw:Number = _uwComp;
+            p.autoExposure = true;
+            p.exposure = OceanParams.FIXED_EXPOSURE;
+            p.keyValue = 0.18;
+            // the eased look compensation reaches its target only after ~1 s submerged;
+            // the probe reads the STEADY-state frame, so put it there directly.
+            _uwComp = underwater ? p.underwaterExposure : 1.0;
+            _adaptSnap = true;              // k = 1: this frame's meter IS the state
+            this.drawPost(0.0);
+            var st:Object = this.autoExposureProbe();
+            p.autoExposure = savedAuto;
+            p.exposure = savedExpo;
+            p.keyValue = savedKey;
+            _uwComp = savedUw;
+            _adaptSnap = true;
+            this.drawPost(0.0);             // put the real (panel) frame back
+            var loB:Number = underwater ? 48.0 : 80.0;
+            var hiB:Number = underwater ? 100.0 : 150.0;
+            logLine("ocean-m34 auto exposure (" + (underwater ? "submerged" : "surface") +
+                ", key 0.18): mean " + st["mean"].toFixed(1) +
+                " [" + st["lo"].toFixed(0) + ".." + st["hi"].toFixed(0) +
+                "] dark " + st["dark"].toFixed(1) + "% bright " + st["bright"].toFixed(1) + "%");
+            this.verdict("auto exposure lands the " + (underwater ? "submerged" : "surface") +
+                " frame in its readable band", st["mean"] > loB && st["mean"] < hiB &&
+                st["bright"] < 2.0 && st["dark"] < 25.0);
+        }
+
+        // Display-referred luminance of the graded back buffer, sampled on an 8 px grid
+        // (getPixel is the only readback this runtime implements; 8 px keeps it cheap).
+        private function autoExposureProbe():Object
+        {
+            var w:int = stage.stageWidth;
+            var h:int = stage.stageHeight;
+            var bmd:BitmapData = new BitmapData(w, h, false, 0x000000);
+            _context.drawToBitmapData(bmd);
+            var step:int = 8;
+            var sum:Number = 0.0;
+            var n:int = 0;
+            var lo:Number = 255.0;
+            var hi:Number = 0.0;
+            var dark:int = 0;
+            var bright:int = 0;
+            var x:int, y:int;
+            for (y = 0; y < h; y += step)
+            {
+                for (x = 0; x < w; x += step)
+                {
+                    var c:int = bmd.getPixel(x, y);
+                    var l:Number = 0.2126 * ((c >> 16) & 0xFF) +
+                                   0.7152 * ((c >> 8) & 0xFF) + 0.0722 * (c & 0xFF);
+                    sum += l;
+                    n++;
+                    if (l < lo) lo = l;
+                    if (l > hi) hi = l;
+                    if (l < 4.0) dark++;
+                    if (l > 250.0) bright++;
+                }
+            }
+            return { mean: sum / n, lo: lo, hi: hi,
+                     dark: 100.0 * dark / n, bright: 100.0 * bright / n };
         }
 
         // One channel of one target, scaled into 8-bit and read on a grid. `bias` makes

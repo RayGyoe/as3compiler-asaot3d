@@ -65,7 +65,7 @@ package city
         // mirror-camera render of the scene; every other lit mirror keeps
         // uHasReflection = 0. The map and resolution are written by
         // setRoadReflection once per frame, around the reflection pass.
-        public var reflectStrength:Number = 0.45;
+        public var reflectStrength:Number = 0.60;
         private var _road:ShaderMaterial = null;
 
         // The unlit half: sky dome, billboards, lamp heads, subway mouths, crowns.
