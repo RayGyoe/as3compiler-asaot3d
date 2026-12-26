@@ -13,8 +13,9 @@
 | 阶段 | 状态 |
 |---|---|
 | P0 环境实测 + 小场景冒烟 | ✅ Blender 5.2.3 LTS / Python 3.10.11 / FFmpeg / RTX 4090 D（OPTIX）；冒烟 `renders/smoke_*.png`、`renders/smoke_preview.mp4` |
-| P1 提交大纲 | ✅ `OUTLINE.md` + `docs/dimensions.md`，等确认 |
-| P2+ | ⏳ 见 `AGENTS.md` 进度表 |
+| P1 提交大纲 | ✅ `OUTLINE.md` + `docs/dimensions.md` |
+| P2 太和殿样张 | ✅ `scripts/taihedian.py` → `renders/taihedian_{ext,int,caisson}_1080.png`（1920×1080） |
+| P3+ | ⏳ 见 `AGENTS.md` 进度表 |
 
 ## 跑冒烟
 
@@ -33,3 +34,19 @@
 | `scenes/smoke.blend` | 冒烟场景（不入库） |
 
 `renders/`、`scenes/` 是产物目录，不入库（见同目录 `.gitignore`）。
+
+## 跑太和殿样张（P2）
+
+```bash
+"/d/Program Files/blender-5.2.3-windows-x64/blender.exe" --background \
+  --python asaot3d/apps/forbidden-city/scripts/taihedian.py
+```
+
+生成（每张 1080p，GPU 约 3.5 s/张）：
+
+| 文件 | 说明 |
+|---|---|
+| `renders/taihedian_ext_1080.png` | 外观：三台 + 重檐庑殿顶雪屋顶 + 11 间格扇 |
+| `renders/taihedian_int_1080.png` | 室内：殿内看宝座与 6 根贴金蟠龙金柱 |
+| `renders/taihedian_caisson_1080.png` | 仰拍藻井：八角藻井 + 蟠龙 + 轩辕镜 |
+| `scenes/taihedian.blend` | 样张场景（不入库） |
