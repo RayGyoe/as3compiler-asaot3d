@@ -1,0 +1,5 @@
+# 生成产物：可随时重跑脚本重建，不入库（见 AGENTS.md）
+renders/
+scenes/
+*.blend1
+__pycache__/
