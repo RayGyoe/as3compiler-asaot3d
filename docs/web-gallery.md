@@ -86,11 +86,11 @@ wasm 沙箱里没有系统字体，`TextField`（每个 demo 的 stats HUD、M24
 | 链接工具库 | `vendor/glslang` + `vendor/SPIRV-Cross` | **不链接**（wasm 里没有它们） |
 | 反射 | SPIRV-Cross 资源列表 | 驱动：链接后 program 上的 `glGetActiveUniform` |
 
-`nativeOnly` 字段因此**一个都不剩**；最近一次全量验收时目录表 29 条全部可玩。
-目录表现已 **31 条**（`nyc-m36`、`endtime-m37` 为后加条目，web 臂尚未跑过同口径全量验收，不得宣称 31/31）。规矩没变：哪天真有跑不了的 demo，仍然
-写进 `nativeOnly` 并写明原因（AGENTS.md §1.5：宁可列出来说「为什么不行」，也不许静默少几行）。细节
-（槽位按 (kind, stage) 编号、unit 在两 stage 之间不重叠、`glFrontFace` 必须翻转）见编译器文档
-`as3compiler/docs/zh-cn/native-shader.md` §6.11。
+`nativeOnly` 字段因此**一个都不剩**；目录表 **31 条**已按同口径全量验收过：31 个 demo 全部重编后
+`node tools/verify-web.cjs --shots` → **31/31 PASS**（2026-12-27，含后加的 `nyc-m36`、`endtime-m37`）。
+规矩没变：哪天真有跑不了的 demo，仍然写进 `nativeOnly` 并写明原因（AGENTS.md §1.5：宁可列出来说
+「为什么不行」，也不许静默少几行）。细节（槽位按 (kind, stage) 编号、unit 在两 stage 之间不重叠、
+原生顶点源由引擎注入裁剪空间 Y 取反）见编译器文档 `as3compiler/docs/zh-cn/native-shader.md` §6.11 / §6.21。
 
 **这次开通道时抓到三个「编译过、结果错」**，都只在 WebGL2 出现，记在这里因为它们是这条通道的常识：
 
@@ -101,9 +101,14 @@ wasm 沙箱里没有系统字体，`TextField`（每个 demo 的 stats HUD、M24
    纹理寄存器遍历，`ocean-m32` 的 10 个采样器有 2 个永远不绑。两个都修了（按 (kind, stage) 编号；
    循环到 `S3D_MAX_NATIVE_TEX = 16`，并按「本程序声明了哪些 slot」绑，未绑的采样器读到黑色而不是上一帧
    的残留贴图）。
-3. **正面朝向要翻转而不是补全剔除模式**：AGAL 顶点级取反裁剪空间 Y，原生程序不取反，同一批三角形绕序
-   相反。补全 cull 模式能救回画面，但 `gl_FrontFacing` 还是反的 —— `ocean-m34` 的水面 pass 把每个片元
-   判成「水面下侧」。`glFrontFace(nativeMode ? GL_CW : GL_CCW)` 一行解决两件事。
+3. **原生臂也要取反裁剪空间 Y（2026-12-27 订正）**：本后端所有渲染目标都是顶行在前（含 Skia 借走的
+   后台缓冲），那靠的是 AGAL 顶点级补的 `gl_Position.y = -gl_Position.y`；原生臂直通作者的 GLSL ES 3.00
+   （写给 Metal/D3D12 的，那边 NDC +Y 就是顶行）没有那次取反 ⇒ **整幅 3D 上下颠倒**（`nyc-m36` 的 web
+   页实测；`ocean-m34` 也一直颠倒，只是海面上下对称没被抓住），`gl_FragCoord.y` 方向也反了。当时那行
+   `glFrontFace(nativeMode ? GL_CW : GL_CCW)` 只修了绕序与 `gl_FrontFacing`（`ocean-m34` 水面被
+   判成「水面下侧」）。现在引擎在 WebGL2 臂注入同一句取反（`s3d_flip_clip_y`），`glFrontFace` 两臂
+   统一为 `GL_CCW`；应用侧不补翻 v（同一份源要在 Metal/D3D12 上正立）。
+   见 `as3compiler/docs/zh-cn/native-shader.md` §6.21、`three-api-design.md` §43.4。
 
 ## 5. 验收口径：构建绿色 ≠ 页面上屏
 

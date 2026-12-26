@@ -4023,6 +4023,7 @@ demo 侧不手写清单：`apps/<demo>/features` 与 `apps/<demo>/extra-roots` �
   与 `wasm`。三个只在 WebGL2 出现、症状是「编译过、结果错」的坑（槽位必须按 (kind, stage) 编号、
   采样器上限是 16 而不是 AGAL 的 8、正面朝向要 `glFrontFace` 翻转而不是补全 cull 模式）连同
   「渲染目标登记表写死 32 项」一起记在 `as3compiler/docs/zh-cn/native-shader.md` §6.11。
+  （2026-12-27 订正：第三条只修了绕序——根因是原生臂缺裁剪空间 Y 取反，见 §43.4 D250/R130。）
 - **M5 D3D12**：`stage3d_d3d.cc` 的浮点 `DXGI_FORMAT` + 原生 HLSL（SPIRV-Cross 那半边库已链好）。
 - **M7 Ultra-Water 对齐**：FFT（MRT 写两张浮点图）→ `textureLod` 顶点位移 → caustics → 大气/水下。
   这一轮只证明了通路，**没有证明海洋**。
@@ -5010,3 +5011,36 @@ factor = 1 − FssEss − Fms·Ems
 - **R129：「回读数量没变」先证明那支探针看得见。** `m26-parity` 在 `ambient=0/envI=0` 的场景里对 IBL
   项的变化天生失明——它报「没变」不是「改对了」。改 IBL 路径前先确认探针场景真的有 IBL；没有就另写一个
   （哪怕只在 `temp/`）。
+
+### 43.4 WebGL2 原生通道的朝向：Y 取反必须由引擎注入（D250、R130，2026-12-27）
+
+**现象**：`apps/nyc-m36` 在浏览器的 `site/nyc-m36` 页**整幅 3D 层上下颠倒**（楼向画面上沿外长、天空在底），
+压在它上面的 Skia 面板（控制面板 / HUD 文字）是正的。
+
+**根因在引擎不在应用**（`as3compiler/vendor/stage3d_webgl.cc`）：本后端所有渲染目标都是**顶行在前**
+（含 `skia_glue.cc` 的 `sk_gl_draw_texture` 以 `kTopLeft_GrSurfaceOrigin` 借走的后台缓冲），这件事只靠
+AGAL 翻译器在顶点级补的一句 `gl_Position.y = -gl_Position.y`（`src/runtime.ts` 的 GLSL 分支）。原生臂的
+WebGL2 直通编译的是**作者的** GLSL ES 3.00——写给 Metal/D3D12 的（那边 NDC +Y 就是顶行）——没有那次取反，
+就落在 GL「底行在前」的那一侧：画面上下颠倒，`gl_FragCoord.y` 方向反了（nyc 的屏幕空间反射/阴影按
+`gl_FragCoord.xy / uResolution` 取样），`gl_FrontFacing` 也要靠 `glFrontFace(nativeMode ? GL_CW : GL_CCW)`
+单独兜（那条只在绕序上成立，见 README 的 WebGL2 直通臂一行）。同一构建的 `ocean-m34` 其实也一直颠倒
+（海面上下对称性高，自检全是区间数字没抓住）。证据：修前 `temp/web-shots/nyc-m36.png` 里 `CityTextures`
+画在窗格**上沿** 30% 的天空反光浅蓝落在了窗格**底部**。
+
+**改法**（引擎侧，`as3compiler` 阶段四百九十四，v0.4.475 → v0.4.476）：`s3d_flip_clip_y()` 把原生顶点源
+里独立的 `main` 改名为 `s3d_user_main`，末尾接
+`void main() { s3d_user_main(); gl_Position.y = -gl_Position.y; }`，在 `s3d_native_reflect` 编译之前注入
+（`s3d_native_use` 拿 `vertex_source` 原文再编译，所以编译 / 反射 / `getTranslatedSource` 是同一份文本）；
+`glFrontFace` 回到两臂统一的 `GL_CCW`。**应用侧不做补偿**：同一份着色器源要在 Metal/D3D12 上保持正立。
+
+**验收**：31 个 web demo 全部重编后 `node tools/verify-web.cjs --shots` → **31/31 PASS**；nyc-m36 / ocean-m34
+恢复正立（ocean 自检仍全绿，`water tag: 46.7% top side, 1.7% underside`）；shader-m30 的
+`the gradient follows vUV (right is brighter)`、shader-m33 的 `256x1024 atlas keeps both axes` 仍 PASS。
+引擎侧钉子 `native-shader/webgl-orientation`，文档 `as3compiler/docs/zh-cn/native-shader.md` §6.21。
+
+- **D250**：WebGL2 原生通道的裁剪空间 Y 取反由引擎注入（`s3d_flip_clip_y`），不是应用着色器或
+  `glFrontFace` 的职责。
+- **R130**：**web 验收只读 stdout 抓不到「整幅颠倒」**——`verify-web.cjs --shots` 必须看图（至少原生通道
+  demo 各一眼）；`drawToBitmapData` 与窗口一起颠倒时，读回对比永远看不出问题（与 §39.9 R83 同源）。
+  看到「要不要翻 v」的问题，先分清是**纹理行序**（应用层，如 endtime 数字 billboard 的 `1.0-vUV.y`）还是
+  **裁剪空间朝向**（引擎层）——后者在应用里补会把 Metal/D3D12 弄反。

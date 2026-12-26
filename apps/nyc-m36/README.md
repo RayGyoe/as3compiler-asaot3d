@@ -20,6 +20,13 @@ AGAL 回退**已删除**：拿不到原生通道时 `NycM36` 直接抛错——�
 1280×720 下约 60 fps（Windows / D3D12 后端）。右侧是
 asaotui 控制面板（就地链接的 `../asaotui`，不是复制进来的副本）。
 
+**Web（`--target wasm`）**：`node tools/build-web.cjs --only nyc-m36` 出 `site/nyc-m36/`，
+`node tools/verify-web.cjs --only nyc-m36 --shots` 出截图。这张页一度**整幅 3D 上下颠倒**（Skia 面板是正的），
+根因在引擎侧：WebGL2 原生臂没有 AGAL 那条 `gl_Position.y = -gl_Position.y`（本后端所有渲染目标都是顶行在
+前），于是作者的 GLSL 按 Metal/D3D12 的方向落在了 GL「底行在前」的一侧。`as3compiler` 阶段四百九十四给
+原生顶点源注入同一句取反、`glFrontFace` 归回两臂统一的 `GL_CCW`（`as3compiler/docs/zh-cn/native-shader.md`
+§6.21、`three-api-design.md` §43.4 D250/R130）。**应用侧不补翻 v**——同一份源还要在 Metal/D3D12 上正立。
+
 ## 数据
 
 `assets/nyc/city.json`（362 KB，随仓库提交的 fixture）由 `../../tools/gen-nyc.cjs` 生成：
