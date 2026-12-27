@@ -345,6 +345,27 @@ M42 给 AGAL 侧加的 `DirectionalLightShadow.intensity` 原生通道还没接�
 `55 materials native`；30 s `ASC_FRAME_STATS`（`temp/nyc-b14-stats.log`）p50 17 / p99 25 ms、over17ms 15–31 / 512、
 gcmax 0.00、对象数恒定。设计记录在 `three-api-design.md` §52.8（D279–D282、R144）。
 
+### 第十五批：驾驶模式自由漫游（可转向 / 进横街 / 路网碰撞 / 车流实体，2026-12-28）
+
+第十三批的 `V` 驾驶只能沿进入时那条车道的一维直线走（固定在 `_laneX`，`driveSteer` 只是路缘内 ±1 m 的
+横向滑动），不能转向也拐不进横街。这一批补成真正的自由驾驶。
+
+| 项 | 改了什么 | 实测 / 结果 |
+|---|---|---|
+| **可行驶路网集合** | `Traffic.buildRoadRects()`：把 `city.json` 每条 avenue seg（沿 z）与 street seg（沿 x）按 `DRIVE_MARGIN = 1.05 m` 收缩后收进 `_roadX0.._roadZ1`，`onRoad(x, z)` = 落在任一矩形内。路口两条走廊重叠 ⇒ 并集可行驶、能转角 | 共 **59 条**（大道 18 + 横街 41），半宽 < 1.2 m 的窄段跳过 |
+| **heading 自行车模型** | 新增 `_driveHeading`（前进向量 `(sin, cos)`，同 `VS_INSTANCED` 的 yaw 约定）与 `_driveSteer`（缓动 3.2/s）；`yawRate = v / 2.6 · tan(steer·0.55)`，再按 `DRIVE_LAT_MAX = 9.5 m/s²` 截断（`yawRate ≤ a/v`）。满舵最小半径 4.24 m；24 m/s 满舵约 60 m 半径缓转。倒车偏航随 `v` 反向 | 直线 3.4 s：`x=-2 z=715 → z=801 heading 0 deg, 82 km/h`（进入时有 ~12 m/s 初速） |
+| **路缘碰撞** | 候选点 `(nx,nz)` 不成立时依次试 `(nx,z)`、`(x,nz)` 单轴滑动分支（贴路缘滑、车速 `1 − 1.5·dt` 衰减），都不成立 → `_driveV = 0` | 右转进 725.2 横街：`off at x=54 z=722 heading 101 deg, 12 km/h`，`temp/roam-t3.png` 车在东向横街上、速度表 29 km/h；转弯中 `temp/roam-t2.png`（车体随 heading 旋转、相机已绕到车后 38 km/h）；左转进 803.1 横街：`x=-24 z=807 heading -79 deg, 16 km/h` |
+| **按朝向绘制** | `Traffic.update()` 的 AI 与驾驶共用部件摆放：`heading` = 车道方向（0/π，等价原 `±z`）或 `_driveHeading`；车体/车顶/座舱/底盘/尾灯/头灯/两轴/轮毂/顶灯全沿 `(hfx, hfz) = (sin, cos)` 换算，`yaw` 写 heading（`DynMesh.boxAt` 本就收 yaw） | 见 `temp/roam-t2.png`（转弯中车头偏右） |
+| **跟随相机读 heading** | `carHeading(i)`（驾驶 → `_driveHeading`，AI → 车道方向），`chaseCamera` 改用它算 `p = car − f·7.4`、`t = car + f·6.5` | AI 车与原偏移逐字等价；转弯时相机自动绕到车后 |
+| **退出归位最近车道** | `Traffic.endDrive()` 对每条车道取 `(laneX − x)² + (clamp(z, laneZ0, laneZ1) − z)²` 最小者，`_vehPos` 夹进该 lane 区间（玩家可能已在几条街之外） | 日志 `drive mode off at x=… z=… heading … deg, … km/h`（交还前读姿态） |
+| **车流实体** | `hitTraffic(x, z, self, n)`：其他可见车当世界轴盒（\|dx\| < 1.75、\|dz\| < 4.1），命中原地停住（`v = 0`）。AI 车不为玩家刹车，后车仍可能穿过停住的玩家 | `W` 7.4 s 落地 `z=831, 0 km/h`；`temp/roam-tr.png` 玩家出租车贴在前车后 3 m 停住；另一车在 z=754 被拦停 |
+| **`S` 键让位** | 驾驶时 `S` 是刹车，`handleKeys` 里的环境声开关加 `&& !_driving` | 刹车不再把 ambience 切一次（改前日志出现过 `ambience on (55%)` 夹在刹车中间） |
+
+回归：静态网格 49、动态 draw 10、`39 materials mirrored` / `55 materials native` 均不变；30 s `ASC_FRAME_STATS`
+（`temp/nyc-b15-stats.log`）p50 17 / p95 18 / p99 25–26 ms、over17ms 34–57 / 512、gcmax 0.00、rss 524 MB；
+驾驶 35 s（`temp/nyc-roam-st.log`）p50 17 / p99 24–26 ms、gcmax ≤ 1、rss 525 MB 不涨、对象数恒定。
+设计记录在 `three-api-design.md` §52.9（D283–D285）。
+
 ## 键位
 | 键 | 作用 |
 |---|---|
@@ -355,10 +376,10 @@ gcmax 0.00、对象数恒定。设计记录在 `three-api-design.md` §52.8（D2
 | `R` | 切湿路平面反射（默认开） |
 | `L` | 发光强度 |
 | `H` | HUD |
-| `S` | 环境声（合成 ambience，**默认关**；无声卡时日志写明并复位） |
+| `S` | 环境声（合成 ambience，**默认关**；无声卡时日志写明并复位）；驾驶时 `S` 让位给刹车 |
 | `T` | 循环色调映射算子（ACES / AgX / Neutral / Reinhard / Cineon / Linear） |
 | `C` | 第三人称跟车（最近的车，再按释放并回到进入前的机位） |
-| `V` | 驾驶跟车的那辆车：W/S 油门 / 刹车倒车、A/D 横向变道（↑↓←→ 同效）；HUD 底部独立速度表显示 km/h 与挡位 D/N/R；再按释放 |
+| `V` | 驾驶跟车的那辆车（**自由漫游**）：W/S 油门 / 刹车倒车、A/D 转向（↑↓←→ 同效），可转进横街，路缘与车流会挡车；底部独立速度表显示 km/h 与挡位 D/N/R；再按释放并交还最近的车道 |
 | `M` | 迷你地图（左下角 fixture 平面图） |
 | `F` | 步行模式（1.7 m 视高、4.2 m/s、按建筑轮廓做碰撞与贴墙滑） |
 | 鼠标拖拽 / 滚轮 | 轨道 / 推拉 |

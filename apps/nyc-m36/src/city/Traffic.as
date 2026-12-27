@@ -44,14 +44,20 @@ package city
         private static const CAR_L:Number = 4.55;
         private static const CAR_W:Number = 1.86;
 
-        // Drive mode (V) tuning, m/s and m/s^2: an avenue is a 25 mph street, so
-        // 24 m/s (86 km/h) is the top and the brake bites harder than the throttle.
+        // Drive mode (V, batch 15 -- free roam). Longitudinal tuning is the same
+        // as batch 13 (an avenue is a 25 mph street: 24 m/s = 86 km/h top, the
+        // brake bites harder than the throttle); steering is a BICYCLE MODEL now
+        // instead of a lateral slide, so the car has a heading and can turn.
         private static const DRIVE_VMAX:Number = 24;
         private static const DRIVE_VREV:Number = -6;
         private static const DRIVE_ACCEL:Number = 4.6;
         private static const DRIVE_BRAKE:Number = 9.5;
         private static const DRIVE_COAST:Number = 2.0;
-        private static const DRIVE_STEER:Number = 3.4;   // m/s lateral at full lock
+        private static const DRIVE_WHEELBASE:Number = 2.6;      // axles at +1.20 / -1.30
+        private static const DRIVE_STEER_MAX:Number = 0.55;     // rad of road-wheel lock
+        private static const DRIVE_LAT_MAX:Number = 9.5;        // m/s^2 lateral cap (R >= v^2/a)
+        private static const DRIVE_STEER_RATE:Number = 3.2;     // steering input units per second
+        private static const DRIVE_MARGIN:Number = 1.05;        // m from the kerb (half width 0.93)
 
         public var root:Group;
 
@@ -64,7 +70,9 @@ package city
         // Drive mode (V): the player takes over ONE car. driveThrottle is -1/0/+1
         // (brake / coast / throttle), driveSteer -1/0/+1; the physics run in
         // update() so the mesh, the chase camera and the speedometer all read one
-        // state. The car stays on its avenue lane (see beginDrive).
+        // state. Since batch 15 the car drives FREELY on the street network: it
+        // has a heading (bicycle model) and is kept on the road rectangles by a
+        // kerb collision test (see buildRoadRects).
         public var driveActive:Boolean = false;
         public var driveThrottle:Number = 0;
         public var driveSteer:Number = 0;
@@ -72,6 +80,8 @@ package city
         private var _driveV:Number = 0;
         private var _driveX:Number = 0;
         private var _driveZ:Number = 0;
+        private var _driveHeading:Number = 0;   // rad; forward = (sin, cos)
+        private var _driveSteer:Number = 0;     // eased steering input, -1..1
 
         private var _data:CityData;
 
@@ -80,11 +90,14 @@ package city
         private var _laneZ0:Vector.<Number> = new Vector.<Number>();
         private var _laneZ1:Vector.<Number> = new Vector.<Number>();
         private var _laneDir:Vector.<Number> = new Vector.<Number>();
-        // Carriageway bounds per lane (x of the curb minus 1 m), for drive mode:
-        // the lane x is a fraction of the width, the driven car may move laterally
-        // across the whole road.
-        private var _laneLoX:Vector.<Number> = new Vector.<Number>();
-        private var _laneHiX:Vector.<Number> = new Vector.<Number>();
+        // Free-roam drive set (batch 15): every carriageway rectangle (avenue
+        // segs along z, street segs along x) shrunk by DRIVE_MARGIN. The union is
+        // the drivable area; the overlap at an intersection is what lets the car
+        // turn a corner (a point that leaves one rectangle is inside the other).
+        private var _roadX0:Vector.<Number> = new Vector.<Number>();
+        private var _roadX1:Vector.<Number> = new Vector.<Number>();
+        private var _roadZ0:Vector.<Number> = new Vector.<Number>();
+        private var _roadZ1:Vector.<Number> = new Vector.<Number>();
 
         // Fleet state.
         private var _vehLane:Vector.<int> = new Vector.<int>();
@@ -119,6 +132,7 @@ package city
             root = new Group();
             root.name = "traffic";
             buildLanes();
+            buildRoadRects();
             buildMeshes();
             spawnFleet();
         }
@@ -159,11 +173,97 @@ package city
                         // actually oncoming.
                         var sign:Number = (dir == 0) ? ((k % 2 == 0) ? 1 : -1) : (dir > 0 ? 1 : -1);
                         _laneDir.push(sign);
-                        _laneLoX.push(ax - (width * 0.5 - 1.0));
-                        _laneHiX.push(ax + (width * 0.5 - 1.0));
                     }
                 }
             }
+        }
+
+        // ---------------------------------------------------------- road rects
+        // The drivable set for free-roam driving: the union of every carriageway
+        // rectangle, shrunk by DRIVE_MARGIN so the car centre stays a half-width
+        // plus a hand's breadth inside the kerb line. Avenue segs are
+        // [z0, z1, width, lanes, dir] (run along z at a fixed x); street segs are
+        // [x0, x1, dir, width] (run along x at a fixed z). 59 rectangles (18 avenue
+        // + 41 street), so a point test is a linear scan of compares -- one or two
+        // run per driven frame in update().
+        // frame in update().
+        private function buildRoadRects():void
+        {
+            var i:int;
+            var j:int;
+            var m:Number = DRIVE_MARGIN;
+            for (i = 0; i < _data.avenues.length; i++)
+            {
+                var av:Object = _data.avenues[i];
+                var ax:Number = Number(av["x"]);
+                var segs:Array = av["segs"] as Array;
+                for (j = 0; j < segs.length; j++)
+                {
+                    var s:Array = segs[j] as Array;
+                    var hw:Number = Number(s[2]) * 0.5 - m;
+                    if (hw < 1.2) continue;
+                    this.pushRect(ax - hw, ax + hw,
+                                  Math.min(Number(s[0]), Number(s[1])),
+                                  Math.max(Number(s[0]), Number(s[1])));
+                }
+            }
+            for (i = 0; i < _data.streets.length; i++)
+            {
+                var st:Object = _data.streets[i];
+                var sz:Number = Number(st["z"]);
+                var runs:Array = st["segs"] as Array;
+                for (j = 0; j < runs.length; j++)
+                {
+                    var r:Array = runs[j] as Array;
+                    var hh:Number = Number(r[3]) * 0.5 - m;
+                    if (hh < 1.2) continue;
+                    this.pushRect(Math.min(Number(r[0]), Number(r[1])),
+                                  Math.max(Number(r[0]), Number(r[1])),
+                                  sz - hh, sz + hh);
+                }
+            }
+        }
+
+        private function pushRect(x0:Number, x1:Number, z0:Number, z1:Number):void
+        {
+            _roadX0.push(x0);
+            _roadX1.push(x1);
+            _roadZ0.push(z0);
+            _roadZ1.push(z1);
+        }
+
+        // Point-in-drivable-set: inside any road rectangle.
+        private function onRoad(x:Number, z:Number):Boolean
+        {
+            var n:int = _roadX0.length;
+            var i:int;
+            for (i = 0; i < n; i++)
+            {
+                if (x >= _roadX0[i] && x <= _roadX1[i] && z >= _roadZ0[i] && z <= _roadZ1[i])
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Player-vs-traffic test: the other cars are solid world-axis boxes, 1.75 m
+        // either side of their lane x and 4.1 m ahead/behind. Only the drivable
+        // head of the fleet (n) is scanned, and the x test skips almost every car
+        // at once, so this is a handful of compares per driven frame.
+        private function hitTraffic(x:Number, z:Number, self:int, n:int):Boolean
+        {
+            var j:int;
+            for (j = 0; j < n; j++)
+            {
+                if (j == self) continue;
+                var dx:Number = _laneX[_vehLane[j]] - x;
+                if (dx > 1.75 || dx < -1.75) continue;
+                var dz:Number = _vehPos[j] - z;
+                if (dz > 4.1 || dz < -4.1) continue;
+                return true;
+            }
+            return false;
         }
 
         private function buildMeshes():void
@@ -330,12 +430,12 @@ package city
         }
 
         // ------------------------------------------------------------- drive mode
-        // V hands the player ONE car. It stays on its avenue lane: z runs along the
-        // lane (wrapping at the segment ends exactly like the AI cars) and x is a
-        // lateral offset inside the carriageway. Free 2D steering is deliberately
-        // NOT offered: the fixture has no road-plane collision test, so a player
-        // could drive straight through the buildings, and "drive down 5th Ave" is
-        // the lane anyway.
+        // V hands the player ONE car and it drives FREELY on the street network
+        // (batch 15): the car keeps a heading, steering turns it (bicycle model in
+        // update()), and the kerb collision test keeps the body on the road -- a
+        // corner turn is possible because the avenue and the cross street overlap
+        // at the intersection. It starts on the lane it was taken from, facing
+        // that lane's direction.
         public function beginDrive(i:int):Boolean
         {
             if (i < 0 || i >= _vehPos.length) return false;
@@ -344,6 +444,8 @@ package city
             _driveX = _laneX[lane];
             _driveZ = _vehPos[i];
             _driveV = _vehSpeed[i];
+            _driveHeading = _laneDir[lane] > 0 ? 0 : Math.PI;
+            _driveSteer = 0;
             driveThrottle = 0;
             driveSteer = 0;
             driveActive = true;
@@ -356,20 +458,45 @@ package city
             driveActive = false;
             driveThrottle = 0;
             driveSteer = 0;
-            // Hand the car back to its lane: keep z (clamped to the segment) and let
-            // the next update() resume lane-following at the lane x again -- the AI
-            // never steers, so a mid-road x would otherwise persist forever.
+            // Hand the car back to the NEAREST avenue lane. The player may be on a
+            // cross street several blocks away now, so the old lane is wrong: the
+            // AI only drives avenue lanes, so the car resumes on the lane whose
+            // (x, clamped z) is closest, and that lane's z range clamps the
+            // position. Resuming on the old lane teleported the car back.
             var i:int = _driveCar;
-            if (i >= 0 && i < _vehPos.length)
+            if (i >= 0 && i < _vehPos.length && _laneX.length > 0)
             {
-                var lane:int = _vehLane[i];
-                var z0:Number = _laneZ0[lane];
-                var z1:Number = _laneZ1[lane];
+                var best:int = 0;
+                var bestD:Number = Number.MAX_VALUE;
+                var k:int;
+                var n:int = _laneX.length;
+                for (k = 0; k < n; k++)
+                {
+                    var dx:Number = _laneX[k] - _driveX;
+                    var zc:Number = _driveZ;
+                    if (zc < _laneZ0[k]) zc = _laneZ0[k];
+                    else if (zc > _laneZ1[k]) zc = _laneZ1[k];
+                    var dz:Number = zc - _driveZ;
+                    var d:Number = dx * dx + dz * dz;
+                    if (d < bestD) { bestD = d; best = k; }
+                }
+                _vehLane[i] = best;
+                var z0:Number = _laneZ0[best];
+                var z1:Number = _laneZ1[best];
                 if (_driveZ < z0) _vehPos[i] = z0;
                 else if (_driveZ > z1) _vehPos[i] = z1;
                 else _vehPos[i] = _driveZ;
             }
             _driveCar = -1;
+        }
+
+        // Heading in radians (forward = (sin, cos)): the lane direction for an AI
+        // car, the integrated heading while driving. The chase camera reads this,
+        // so it swings round behind the car when the player turns.
+        public function carHeading(i:int):Number
+        {
+            if (driveActive && i == _driveCar) return _driveHeading;
+            return _laneDir[_vehLane[i]] > 0 ? 0 : Math.PI;
         }
 
         public function drivenCar():int
@@ -482,13 +609,14 @@ package city
             for (i = 0; i < n; i++)
             {
                 var lane:int = _vehLane[i];
-                var dir:Number = _laneDir[lane];
                 var x:Number;
                 var z:Number;
+                var heading:Number;
                 if (driveActive && i == _driveCar)
                 {
-                    // Drive mode (V): speed integrates HERE, not in NycM36, so the
-                    // mesh, the chase camera and the speedometer read one number.
+                    // Drive mode (V): the whole car state integrates HERE, not in
+                    // NycM36, so the mesh, the chase camera and the speedometer
+                    // read one state (same rule as batch 13).
                     var v:Number = _driveV;
                     if (driveThrottle > 0) v += DRIVE_ACCEL * driveThrottle * cap;
                     else if (driveThrottle < 0)
@@ -504,27 +632,68 @@ package city
                     }
                     if (v > DRIVE_VMAX) v = DRIVE_VMAX;
                     if (v < DRIVE_VREV) v = DRIVE_VREV;
-                    _driveV = v;
-                    // Steering is a lateral offset across the carriageway, scaled with
-                    // speed (a parked car does not slide sideways) and clamped inside
-                    // the road minus a 1 m curb margin.
-                    var sp:Number = v < 0 ? -v : v;
-                    var lat:Number = driveSteer * DRIVE_STEER * (sp < 1.2 ? sp / 1.2 : 1);
-                    _driveX += lat * cap;
-                    var lo:Number = _laneLoX[lane];
-                    var hi:Number = _laneHiX[lane];
-                    if (_driveX < lo) _driveX = lo;
-                    if (_driveX > hi) _driveX = hi;
-                    z = _driveZ + dir * v * cap;
-                    var dz0:Number = _laneZ0[lane];
-                    var dz1:Number = _laneZ1[lane];
-                    if (z > dz1) z = dz0 + (z - dz1);
-                    else if (z < dz0) z = dz1 - (dz0 - z);
-                    _driveZ = z;
+                    // Steering input eases toward the key (a keyboard has no wheel):
+                    // full lock in ~0.3 s, re-centres when the key is released.
+                    var ds:Number = DRIVE_STEER_RATE * cap;
+                    if (driveSteer > _driveSteer + ds) _driveSteer += ds;
+                    else if (driveSteer < _driveSteer - ds) _driveSteer -= ds;
+                    else _driveSteer = driveSteer;
+                    // Bicycle model: yaw rate = v / L * tan(lock), capped by a
+                    // lateral-acceleration limit so full lock at 24 m/s is a lane
+                    // change and not a 90-degree snap (turn radius >= v^2 / a).
+                    // Reversing flips the sign with v, as a real car does.
+                    if (_driveSteer != 0 && v != 0)
+                    {
+                        var yr:Number = (v / DRIVE_WHEELBASE) * Math.tan(_driveSteer * DRIVE_STEER_MAX);
+                        var la:Number = v * yr;
+                        if (la < 0) la = -la;
+                        if (la > DRIVE_LAT_MAX) yr *= DRIVE_LAT_MAX / la;
+                        _driveHeading += yr * cap;
+                        if (_driveHeading > Math.PI) _driveHeading -= Math.PI * 2;
+                        else if (_driveHeading < -Math.PI) _driveHeading += Math.PI * 2;
+                    }
+                    var fx:Number = Math.sin(_driveHeading);
+                    var fz:Number = Math.cos(_driveHeading);
+                    var nx:Number = _driveX + fx * v * cap;
+                    var nz:Number = _driveZ + fz * v * cap;
+                    if (v != 0 && hitTraffic(nx, nz, i, n))
+                    {
+                        // Other traffic is solid: stop against the car in the way
+                        // rather than driving through it. (AI cars do not brake for
+                        // the player, so one may still pass through from behind.)
+                        nx = _driveX;
+                        nz = _driveZ;
+                        v = 0;
+                    }
+                    if (onRoad(nx, nz))
+                    {
+                        _driveX = nx;
+                        _driveZ = nz;
+                        _driveV = v;
+                    }
+                    else if (onRoad(nx, _driveZ))
+                    {
+                        // The kerb blocks z: slide along it and bleed speed until the
+                        // heading is parallel to the road again.
+                        _driveX = nx;
+                        _driveV = v * (1 - 1.5 * cap);
+                    }
+                    else if (onRoad(_driveX, nz))
+                    {
+                        _driveZ = nz;
+                        _driveV = v * (1 - 1.5 * cap);
+                    }
+                    else
+                    {
+                        _driveV = 0;            // head-on into the kerb: stop
+                    }
                     x = _driveX;
+                    z = _driveZ;
+                    heading = _driveHeading;
                 }
                 else
                 {
+                    var dir:Number = _laneDir[lane];
                     x = _laneX[lane];
                     z = _vehPos[i] + dir * _vehSpeed[i] * cap;
                     var z0:Number = _laneZ0[lane];
@@ -532,8 +701,15 @@ package city
                     if (z > z1) z = z0 + (z - z1);
                     else if (z < z0) z = z1 - (z0 - z);
                     _vehPos[i] = z;
+                    heading = (dir > 0) ? 0 : Math.PI;
                 }
-                var yaw:Number = (dir > 0) ? 0 : Math.PI;
+                var yaw:Number = heading;
+                // Forward unit vector: the lane sign for an AI car, the car's own
+                // heading while driving. Every part hangs off it instead of off
+                // the old +/-z lane direction (batch 15: a turned car has to be
+                // drawn turned, tail-then-wheels along the heading).
+                var hfx:Number = Math.sin(heading);
+                var hfz:Number = Math.cos(heading);
                 // Body and cabin are written into DIFFERENT meshes at the same
                 // slot index, so car k's cabin always lands on car k's body even
                 // though the bodies are grouped by palette.
@@ -542,25 +718,25 @@ package city
                 // P0-B silhouette, bottom to top: wheels -> dark sill -> body slab ->
                 // tapered glasshouse -> roof cap (the glasshouse sits toward the rear
                 // by 0.30 m, so the hood is longer than the deck -- a sedan's stance).
-                var cz:Number = z - dir * 0.30;
+                var cx:Number = x - hfx * 0.30;
+                var cz:Number = z - hfz * 0.30;
                 body.boxAt(bslot, x, 0.60, z, CAR_W, 0.66, CAR_L, yaw);
                 // Roof cap matches the cabin's TOP (0.78 x CAR_W-0.14 wide, 0.62 x
                 // CAR_L*0.56 long) instead of hovering as a separate slab.
-                body.boxAt(bslot + 1, x, 1.455, cz, CAR_W - 0.52, 0.075, CAR_L * 0.345, yaw);
-                _glass.boxAt(i, x, 1.16, cz, CAR_W - 0.14, 0.54, CAR_L * 0.56, yaw);
+                body.boxAt(bslot + 1, cx, 1.455, cz, CAR_W - 0.52, 0.075, CAR_L * 0.345, yaw);
+                _glass.boxAt(i, cx, 1.16, cz, CAR_W - 0.14, 0.54, CAR_L * 0.56, yaw);
                 _under.boxAt(i, x, 0.30, z, CAR_W - 0.18, 0.36, CAR_L * 0.84, yaw);
-                // The tail is behind the car in the direction it is NOT travelling;
-                // dir is +1 for the northbound lane and -1 for the southbound one.
-                _tail.boxAt(i, x, 0.74, z - dir * (CAR_L * 0.5), CAR_W * 0.78, 0.13, 0.05, yaw);
-                _head.boxAt(i, x, 0.70, z + dir * (CAR_L * 0.5), CAR_W * 0.72, 0.12, 0.05, yaw);
+                // The tail is behind the car in the direction it is NOT travelling.
+                _tail.boxAt(i, x - hfx * (CAR_L * 0.5), 0.74, z - hfz * (CAR_L * 0.5), CAR_W * 0.78, 0.13, 0.05, yaw);
+                _head.boxAt(i, x + hfx * (CAR_L * 0.5), 0.70, z + hfz * (CAR_L * 0.5), CAR_W * 0.72, 0.12, 0.05, yaw);
                 // Axles: 1.20 m ahead of centre, 1.30 behind (wheelbase 2.5 m). The
                 // prism runs along local x, so iSize = (width, diameter, diameter)
                 // and its width is 12 mm over the body to keep the discs visible.
-                _wheels.boxAt(i * 2, x, 0.33, z + dir * 1.20, CAR_W + 0.012, 0.66, 0.66, yaw);
-                _wheels.boxAt(i * 2 + 1, x, 0.33, z - dir * 1.30, CAR_W + 0.012, 0.66, 0.66, yaw);
-                _hubs.boxAt(i * 2, x, 0.33, z + dir * 1.20, CAR_W + 0.030, 0.34, 0.34, yaw);
-                _hubs.boxAt(i * 2 + 1, x, 0.33, z - dir * 1.30, CAR_W + 0.030, 0.34, 0.34, yaw);
-                if (_vehPal[i] == 0) _signs.boxAt(i, x, 1.57, cz, 0.52, 0.15, 0.26, yaw);
+                _wheels.boxAt(i * 2, x + hfx * 1.20, 0.33, z + hfz * 1.20, CAR_W + 0.012, 0.66, 0.66, yaw);
+                _wheels.boxAt(i * 2 + 1, x - hfx * 1.30, 0.33, z - hfz * 1.30, CAR_W + 0.012, 0.66, 0.66, yaw);
+                _hubs.boxAt(i * 2, x + hfx * 1.20, 0.33, z + hfz * 1.20, CAR_W + 0.030, 0.34, 0.34, yaw);
+                _hubs.boxAt(i * 2 + 1, x - hfx * 1.30, 0.33, z - hfz * 1.30, CAR_W + 0.030, 0.34, 0.34, yaw);
+                if (_vehPal[i] == 0) _signs.boxAt(i, cx, 1.57, cz, 0.52, 0.15, 0.26, yaw);                if (_vehPal[i] == 0) _signs.boxAt(i, x, 1.57, cz, 0.52, 0.15, 0.26, yaw);
             }
 
             for (i = 0; i < _bodies.length; i++) _bodies[i].commit();

@@ -5769,3 +5769,66 @@ WebGL2 明确不支持、验收 demo，以及第一个真实负载（`ocean-m34`
 日志 `39 materials mirrored to GLSL ES 3.00` / `55 materials native (lit + unlit)` / `49 static meshes`；
 30 s `ASC_FRAME_STATS`（`temp/nyc-b14-stats.log`）：p50 17 / p95 17–18 / p99 25–26 ms、over17ms 15–31 / 512、
 gcmax 0.00、live 468 → 469 恒定、rss 521–524 MB。
+
+### 52.9 第十五批：驾驶模式自由漫游（D283–D285）
+
+第十三批的 `V` 驾驶是半个成品：车被钉在进入时的车道 x 上（`_laneX[lane]`），油门只沿大道方向走 z，
+`driveSteer` 只是路缘内约 ±1 m 的横向滑动——不能转向、不能离开大道、不能在路口拐进横街（当时的注释写明
+fixture 没有路面碰撞，放开 2D 转向会直接穿楼）。这一批把它补成真正的自由驾驶：有 heading、有路缘、
+可以拐进任何一条横街。
+
+- **D283（可行驶路网 = 车行道矩形并集）**：`Traffic.buildRoadRects()` 在 `buildLanes()` 之后把 `city.json`
+  里每条 avenue seg（`[z0, z1, width, lanes, dir]`，沿 z）与 street seg（`[x0, x1, dir, width]`，沿 x）按
+  `DRIVE_MARGIN = 1.05 m`（半车宽 0.93 + 一把余量）收缩后收进 `_roadX0/_roadX1/_roadZ0/_roadZ1`，收缩后
+  半宽 < 1.2 m 的窄段跳过，共 **59 条**（大道 18 + 横街 41）。`onRoad(x, z)` 是「落在任一矩形内」的线性
+  扫描（每次驾驶帧两次）。路口处两条走廊重叠 ⇒ **可行驶区域是并集**，点在离开一条矩形的同时已在另一条
+  里，这就是能转角的原因；并集之外的斜向缺口（建筑角）仍被挡住。没用 `CityData.blocked()`：矩形并集正好
+  等于画出来的沥青面，而 `blocked` 的建筑盒会把整条车道也算成被挡。
+- **D284（heading 自行车模型 + 路缘滑行）**：新增 `_driveHeading`（rad，前进向量 `(sin, cos)`，与
+  `VS_INSTANCED` 的 yaw 约定一致：`wp = (x·c + z·s, y, −x·s + z·c)`，局部 +z 转到 `(sin, cos)`）与
+  `_driveSteer`（缓动后的转向输入，`DRIVE_STEER_RATE = 3.2/s`，键盘没有方向盘，满舵约 0.3 s、松手回正）。
+  每帧仍在 `Traffic.update()` 内积分（沿用批 13 的 `DRIVE_VMAX 24 / DRIVE_VREV −6 / ACCEL 4.6 / BRAKE 9.5 /
+  COAST 2.0`）：油门 ≈ `v += ACCEL·throttle·dt`，刹车在 `v > 0.2` 时按 `BRAKE` 减，否则进入倒车；松油门按
+  `COAST` 向零收不穿越。转向 `yawRate = v / DRIVE_WHEELBASE(2.6) · tan(steer · DRIVE_STEER_MAX(0.55))`——
+  满舵最小转弯半径 4.24 m，低速（≤ 6.35 m/s）才够拐进 9–10 m 宽的横街；再按 `DRIVE_LAT_MAX = 9.5 m/s²`
+  截断（`yawRate ≤ a / v`），24 m/s 满舵是约 60 m 半径的缓转，不会 90° 甩头。倒车时 `v < 0`，偏航随 `v`
+  反向（与真车一致）；heading 归一到 (−π, π]。候选点先过 `hitTraffic`，再过 `onRoad`：`(nx, nz)` 成立就
+  整体前进；否则依次试 `(nx, z)`、`(x, nz)` 两个单轴滑动分支（成立 → 贴路缘滑并把车速按 `1 − 1.5·dt` 衰减）；
+  两个都不成立（正对路缘/建筑角）→ `_driveV = 0` 原地不动。「当前位置在路网内」因此是不变量。
+- **D285（按朝向绘制 + 跟随相机 + 退出归位 + 车流实体 + S 键让位）**：
+  - `Traffic.update()` 的 AI 分支与驾驶分支共用部件摆放：`heading` = 车道方向（0 / π，与原来的 `±z` 偏移
+    逐字等价）或 `_driveHeading`；车体、车顶、座舱、底盘、尾灯、头灯、前后轴、轮毂、出租车顶灯全部沿
+    `(hfx, hfz) = (sin, cos)` 换算（尾灯在 `−f·CAR_L/2`、头灯在 `+f·CAR_L/2`、轴在 `+1.20 f` / `−1.30 f`），
+    `yaw` 直接写 heading——`DynMesh.boxAt` 本来就收 yaw，`VS_INSTANCED` 按上式旋转顶点与法线，所以转弯
+    的车是从里到外转过来的。轮毂/轮胎是沿局部 x 的棱柱，转 90° 后轴向自动沿 z。
+  - `carHeading(i)`：驾驶时返回 `_driveHeading`，AI 时返回车道方向；`NycM36.chaseCamera` 改读它
+    （`p = car − f·7.4`、`t = car + f·6.5`），右转进横街时相机自动绕到车后。
+  - 退出归位：`endDrive()` 把车交还**最近的**大道车道——对每条 lane 取
+    `(laneX − x)² + (clamp(z, laneZ0, laneZ1) − z)²` 最小者，`_vehPos` 夹进该 lane 的 z 区间（玩家可能已在
+    几条街之外，原来的车道会瞬移回原位）。`NycM36.endDrive` 在交还**之前**读姿态并打印
+    `drive mode off at x=… z=… heading … deg, … km/h`（验收读数：进了横街会看到 heading 接近 ±90°、x 越出
+    大道右缘 6.65）；进入时打印 `drive mode on (car #N at x=… z=…)`。
+  - 车流实体：`hitTraffic(x, z, self, n)` 把其他可见车当世界轴盒（|dx| < 1.75、|dz| < 4.1），命中就原地
+    停住（`v = 0`），不再穿车而过。AI 车不为玩家刹车，从后方来的车仍可能穿过停住的玩家（已接受）。
+  - `S` 冲突：驾驶时 `S` 是刹车，`handleKeys` 里的 `S`（环境声开关）加 `&& !_driving` 让位——否则每次
+    刹车都切一次 ambience（实测日志里出现过 `NycM36 ambience on (55%)` 夹在刹车中间）。
+
+实测（新脚手架 `temp/nyc-drive-roam.cjs`：一条 PowerShell 时间线按绝对时刻 PostMessage，旧的逐次调用
+PowerShell 每次要 0.5–1.5 s 的 Add-Type 编译，把按键间隔全部拉长）：
+
+- 直线：`V` → `W` 3.4 s → `V`：`on (car #735 at x=-2 z=715)` → `off at x=-2 z=801 heading 0 deg, 82 km/h`
+  （进入时车本来就有 ~12 m/s 的 AI 初速，所以比从零按 4.6 m/s² 加速远）。
+- 右转进横街：`S` 0.7 s 减速到 ~5.5 m/s → `W+D` 1.4 s → `W` 再开 4.5 s → `V`：落地
+  `x=54 z=722 heading 101 deg, 12 km/h`。`temp/roam-t3.png`（frame 930）是车在东向横街（z = 725.2 那条）
+  上，两侧店面与行人都在，速度表 29 km/h；`temp/roam-t2.png`（frame 810）是转弯中——出租车车头偏右、
+  相机已绕到车后，速度表 38 km/h。左转（`A`）同样进横街：`off at x=-24 z=807 heading -79 deg, 16 km/h`
+  （z = 803.1 那条横街，x 已在大道左缘 −5.85 之外 18 m）。
+- 车流实体：`W` 连续 7.4 s，落地 `x=-2 z=831 heading 0 deg, 0 km/h`；`temp/roam-tr.png` 见玩家出租车紧贴
+  前车（深灰，z≈837）后方停住；同一次另一辆车在 z = 754 被拦停（`off at x=3 z=754, 2 km/h`）。
+- 路缘：满舵不松会贴路缘滑行并继续偏航（`off at x=4 z=809 heading -147 deg, 28 km/h`），两滑动分支都不
+  成立时 `v = 0`；转弯过头时车被夹在路缘内停住（t2：`x=7 z=729 heading 101 deg, 4 km/h`，正好是大道右缘
+  6.65 与 725.2 横街 z 带 [721.7, 728.7] 的边界取整）。
+- 回归：30 s `ASC_FRAME_STATS`（`temp/nyc-b15-stats.log`，不驾驶）：p50 17 / p95 18 / p99 25–26 ms、
+  over17ms 34–57 / 512、gcmax 0.00、rss 524 MB、对象数 778k→781k 与批 14 同量级；驾驶 35 s
+  （`temp/nyc-roam-st.log`）：p50 17 / p99 24–26 ms、gcmax ≤ 1、rss 525 MB 不涨、对象数恒定（`hitTraffic`
+  只在驾驶时跑，x 测试一次跳过绝大多数车）。几何与材质计数不变（49 static meshes、39 mirrored / 55 native）。

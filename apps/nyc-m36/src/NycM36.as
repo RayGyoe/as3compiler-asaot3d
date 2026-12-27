@@ -728,7 +728,10 @@ package
                     if (_ui != null) _ui.invalidate(Dirty.ALL);
                 }
             }
-            if (keys.justPressed(Keyboard.S))
+            // S is the brake while driving (batch 15): the sound toggle yields to
+            // the drive controls, otherwise every brake application flipped the
+            // ambience on or off.
+            if (keys.justPressed(Keyboard.S) && !_driving)
             {
                 if (_panelState != null)
                 {
@@ -897,16 +900,35 @@ package
             if (!_traffic.beginDrive(_chaseCar)) return;
             _driving = true;
             _walk = false;
-            logLine("NycM36 drive mode on (car #" + _chaseCar + ", W/S throttle, A/D steer, V releases)");
+            logLine("NycM36 drive mode on (car #" + _chaseCar + " at x=" + Math.round(_traffic.carX(_chaseCar))
+                    + " z=" + Math.round(_traffic.carZ(_chaseCar)) + ", W/S throttle, A/D steer, V releases)");
         }
 
         private function endDrive():void
         {
             if (!_driving) return;
-            if (_traffic != null) _traffic.endDrive();
+            // Read the pose BEFORE Traffic.endDrive(): it hands the car back to a
+            // lane, after which carX / carHeading are the AI's again. The release
+            // line is the acceptance readout for free roam (position, heading,
+            // speed): a turn onto a cross street shows up as a heading near
+            // +/-90 deg and an x outside the avenue's half width.
+            var ex:Number = 0;
+            var ez:Number = 0;
+            var eh:Number = 0;
+            var ek:Number = 0;
+            if (_traffic != null && _chaseCar >= 0)
+            {
+                ex = _traffic.carX(_chaseCar);
+                ez = _traffic.carZ(_chaseCar);
+                eh = _traffic.carHeading(_chaseCar);
+                ek = _traffic.driveSpeed() * 3.6;
+                _traffic.endDrive();
+            }
             _driving = false;
             if (_chase) endChase();
-            logLine("NycM36 drive mode off");
+            logLine("NycM36 drive mode off at x=" + Math.round(ex) + " z=" + Math.round(ez)
+                    + " heading " + Math.round(eh * 180 / Math.PI) + " deg, "
+                    + Math.round(ek) + " km/h");
         }
 
         // Leaving chase without restoring the pose (a preset is about to set one).
@@ -931,15 +953,21 @@ package
                 endChase();
                 return;
             }
-            var dir:Number = _traffic.carDir(_chaseCar);
+            // Follow the car's HEADING, not the lane sign: while driving (V) the
+            // car can face any direction, and the camera has to swing round behind
+            // it when the player turns onto a cross street. For an AI car the
+            // heading is 0 or PI, i.e. exactly the old lane-sign offsets.
+            var h:Number = _traffic.carHeading(_chaseCar);
+            var fx:Number = Math.sin(h);
+            var fz:Number = Math.cos(h);
             var x:Number = _traffic.carX(_chaseCar);
             var z:Number = _traffic.carZ(_chaseCar);
-            var px:Number = x;
+            var px:Number = x - fx * 7.4;
             var py:Number = 3.15;
-            var pz:Number = z - dir * 7.4;
-            var tx:Number = x;
+            var pz:Number = z - fz * 7.4;
+            var tx:Number = x + fx * 6.5;
             var ty:Number = 1.05;
-            var tz:Number = z + dir * 6.5;
+            var tz:Number = z + fz * 6.5;
             // Frame-rate independent exponential smoothing. Snap instead of easing
             // when the car jumps (lane wrap at the end of the avenue, or entering
             // chase): easing across a 1-2 km wrap would fly the camera backwards
