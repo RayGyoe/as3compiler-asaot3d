@@ -464,6 +464,11 @@ package asaot.three
         private var _shadowLightCount:int;
         private var _pointLights:Vector.<PointLight>;
         private var _spotLights:Vector.<SpotLight>;
+        // Scratch partitions for _collectLights (shadow casters first, the rest
+        // after): the walk runs every frame, so the two Vector shells are fields
+        // rather than two fresh `new Vector.<DirectionalLight>()` per frame.
+        private var _lightCasters:Vector.<DirectionalLight>;
+        private var _lightPlain:Vector.<DirectionalLight>;
 
         // M13 caps. Two directional lights keep the base-pass fragment inside the
         // 400-instruction AGAL budget (229/400 with one PCF kernel, measured in
@@ -732,6 +737,8 @@ package asaot.three
             this._shadowLightCount = 0;
             this._pointLights = new Vector.<PointLight>();
             this._spotLights = new Vector.<SpotLight>();
+            this._lightCasters = new Vector.<DirectionalLight>();
+            this._lightPlain = new Vector.<DirectionalLight>();
 
             this._cache = new Dictionary();
             this._textureCache = new Dictionary();
@@ -2098,8 +2105,10 @@ package asaot.three
             // fragment's shadow sample index matches the light it attenuates
             // (variant `dirs:shadows`). A stable partition keeps author order
             // within each group.
-            var casters:Vector.<DirectionalLight> = new Vector.<DirectionalLight>();
-            var plain:Vector.<DirectionalLight> = new Vector.<DirectionalLight>();
+            var casters:Vector.<DirectionalLight> = this._lightCasters;
+            var plain:Vector.<DirectionalLight> = this._lightPlain;
+            casters.length = 0;
+            plain.length = 0;
             var i:int;
             var n:int = this._dirLights.length;
             for (i = 0; i < n; i++)

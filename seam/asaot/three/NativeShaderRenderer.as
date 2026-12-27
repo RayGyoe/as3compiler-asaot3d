@@ -99,7 +99,22 @@ package asaot.three
         // Context3D.setProgram (the AGAL path re-applies its `tex` flags in the runtime),
         // and AGALRenderer invalidates this table at each of those binds. So the table
         // is only ever stale if something writes a unit behind both paths' backs.
-        private var _samplerInstalled:Object = null;
+        // An Array, not an Object: indexed by the int key, an Object goes
+        // through as_dyn_get(obj, as_str_from_int(key)), which allocated two
+        // strings per sampler state per draw (measured: 546 strings a frame).
+        private var _samplerInstalled:Array = null;
+
+        // Parsed sampler mode token -> [wrapMode, filterMode, mipMode, state].
+        // The modes are the material's own declared strings (a handful of
+        // constants), parsed once instead of split("/") on every draw -- the
+        // split allocated an Array + its data buffer + four strings per call.
+        private var _modeCache:Dictionary = null;
+
+        // Shared 1-element int vector for UK_INTS scalar uploads. Native channel
+        // uploads copy the value synchronously (setUniformInts), so one scratch
+        // buffer serves every uniform. Before: new Vector.<int>(1) per int
+        // uniform per draw (measured: 668 vectors + 1266 push-grow buffers a frame).
+        private var _iv1:Vector.<int> = null;
 
         // Every native entry point this backend calls, resolved ONCE.
         //
@@ -163,9 +178,11 @@ package asaot.three
             _meshes = new Dictionary();
             _textures = new Dictionary();
             _warned = new Dictionary();
+            _modeCache = new Dictionary();
             _modelViewM = new Matrix4();
             _camPosV = new Vector.<Number>(3, false);
-            _samplerInstalled = {};
+            _iv1 = new Vector.<int>(1, false);
+            _samplerInstalled = [];
             _fnUseProgram = _native["useProgram"];
             _fnUploadProgram = _native["uploadProgram"];
             _fnBindTexture = _native["bindTexture"];
@@ -266,7 +283,7 @@ package asaot.three
         // literal), and it runs once per AGAL draw, not per native one.
         override protected function invalidateSamplerCache():void
         {
-            _samplerInstalled = {};
+            _samplerInstalled = [];
         }
 
         private function _applySamplerStates(entry:Object, material:ShaderMaterial):void
@@ -293,30 +310,45 @@ package asaot.three
                 // makes the backend DROP the draw (AIR's own rule). So the general form
                 // is `wrap/filter/mip`, e.g. "clamp/linear/linear", and it comes from
                 // the Texture's own fields.
-                var wrapMode:String = "clamp";
-                var filterMode:String = "linear";
-                var mipMode:String = "none";
-                var state:String;
-                if (mode.indexOf("/") > 0) {
-                    var parts:Array = mode.split("/");
-                    wrapMode = String(parts[0]);
-                    filterMode = String(parts[1]);
-                    mipMode = String(parts[2]);
-                    state = mode;
-                } else if (mode == "repeat") {
-                    wrapMode = "repeat"; filterMode = "linear"; mipMode = "linear";
-                    state = "repeat";
-                } else if (mode == "repeat-nearest") {
-                    wrapMode = "repeat"; filterMode = "nearest"; mipMode = "nearest";
-                    state = "repeat-nearest";
-                } else {
-                    state = "clamp";
+                var parsed:Array = _modeCache[mode];
+                if (parsed == null)
+                {
+                    parsed = parseSamplerMode(mode);
+                    _modeCache[mode] = parsed;
                 }
                 var key:int = stage * 32 + unit;
+                var state:String = parsed[3];
                 if (_samplerInstalled[key] == state) continue;
                 _samplerInstalled[key] = state;
-                _fnSetSamplerState(stage, unit, wrapMode, filterMode, mipMode);
+                _fnSetSamplerState(stage, unit, parsed[0], parsed[1], parsed[2]);
             }
+        }
+
+        // One parsed sampler-mode token: [wrapMode, filterMode, mipMode, state].
+        // Runs ONCE per distinct mode string (cached in _modeCache); the draw path
+        // only reads the four strings.
+        private static function parseSamplerMode(mode:String):Array
+        {
+            var wrapMode:String = "clamp";
+            var filterMode:String = "linear";
+            var mipMode:String = "none";
+            var state:String;
+            if (mode.indexOf("/") > 0) {
+                var parts:Array = mode.split("/");
+                wrapMode = String(parts[0]);
+                filterMode = String(parts[1]);
+                mipMode = String(parts[2]);
+                state = mode;
+            } else if (mode == "repeat") {
+                wrapMode = "repeat"; filterMode = "linear"; mipMode = "linear";
+                state = "repeat";
+            } else if (mode == "repeat-nearest") {
+                wrapMode = "repeat"; filterMode = "nearest"; mipMode = "nearest";
+                state = "repeat-nearest";
+            } else {
+                state = "clamp";
+            }
+            return [wrapMode, filterMode, mipMode, state];
         }
 
         // Debug aid: the reflected binding table of a material's program, one line per
@@ -500,7 +532,10 @@ package asaot.three
             var specTable:Object = entry["uniforms"];
             var texTable:Object = entry["textures"];
             var table:Object = material.uniforms;
-            var kinds:Vector.<int> = new Vector.<int>(0, false);
+            // Plain Array, NOT Vector.<int>: _uploadAuthorUniforms used to coerce
+            // the plan's Vector with Vector.<int>(plan["kinds"]), which was a
+            // fresh copy per draw (142 vectors a frame).
+            var kinds:Array = [];
             var names:Array = [];
             var boxes:Array = [];
             if (table != null)
@@ -630,7 +665,7 @@ package asaot.three
         {
             var n:int = int(plan["n"]);
             if (n == 0) return;
-            var kinds:Vector.<int> = Vector.<int>(plan["kinds"]);
+            var kinds:Array = plan["kinds"] as Array;
             var names:Array = plan["names"] as Array;
             var boxes:Array = plan["boxes"] as Array;
             for (var i:int = 0; i < n; i++)
@@ -684,9 +719,8 @@ package asaot.three
             {
                 if (kind == UK_INTS)
                 {
-                    var iv:Vector.<int> = new Vector.<int>(1, false);
-                    iv[0] = int(Number(value));
-                    _fnUInts(program, name, iv);
+                    _iv1[0] = int(Number(value));
+                    _fnUInts(program, name, _iv1);
                     return;
                 }
                 _fnU1f(program, name, value ? Number(value) : 0);
@@ -694,7 +728,32 @@ package asaot.three
             }
             if (value is Vector.<Number> || value is Array)
             {
-                var v:Vector.<Number> = (value is Vector.<Number>) ? Vector.<Number>(value) : this._toNumbers(value);
+                var v:Vector.<Number>;
+                if (value is Vector.<Number>)
+                {
+                    // `as`, not `Vector.<Number>(value)`: the coercion is an identity
+                    // conversion now (as3compiler emit.coerce_any), and the draw path
+                    // must never deep-copy a uniform's values.
+                    v = value as Vector.<Number>;
+                }
+                else
+                {
+                    // An author's 1..4 component array (`[r,g,b]`, the three.js form)
+                    // goes straight out through the scalar setters: _toNumbers
+                    // allocated a Vector + its grow buffer on EVERY draw (measured:
+                    // 880 vectors + 1490 raw buffers a frame in nyc-m36).
+                    var arr:Array = value as Array;
+                    var al:int = arr.length;
+                    if (kind == UK_VEC && al >= 1 && al <= 4)
+                    {
+                        if (al == 4) { _fnU4f(program, name, Number(arr[0]), Number(arr[1]), Number(arr[2]), Number(arr[3])); return; }
+                        if (al == 3) { _fnU3f(program, name, Number(arr[0]), Number(arr[1]), Number(arr[2])); return; }
+                        if (al == 2) { _fnU2f(program, name, Number(arr[0]), Number(arr[1])); return; }
+                        _fnU1f(program, name, Number(arr[0]));
+                        return;
+                    }
+                    v = this._toNumbers(arr);
+                }
                 if (kind == UK_INTS)
                 {
                     _fnUInts(program, name, this._toInts(v));

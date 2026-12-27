@@ -263,6 +263,24 @@ D3D12 上 `s3d_create` 让 `nativeNColor` 停在 0，而本 demo 走
 `gcmax` 25–46 ms（GC 切片仍是主要来源，与上一批同）；对象数 30 s 处 2.52 M（上一批 25 s 2.04 M 的
 增长回归**未修**，仍待专项）。静态网格 45 → 46、原生材质 50 → 51。
 
+### 性能：第八批 GC / 对象增长专项（2026-12-28）
+
+第七批收尾时留下的头号性能项：30 s 内 GC 对象 1.60 M → 2.52 M、GC 切片单帧 34–51 ms（over17ms 的主要来源）。
+`ASC_GC_STATS` 只报 ≥64 KB 的块，这里的增长全是海量小对象，于是临时加两个探针（`temp/gctype-dump.cjs` 打
+`GCTYPES`/`GCALLOC`，`temp/gctype-attr.cjs` 在 `gc_alloc` 记返回地址直方图 + lldmap 符号化；探针 exe 只在
+`temp/probe-nyc-m36/`，仓里的 C 与二进制都未打补丁）归因，三处根因全在引擎侧修掉，**demo 的绘制逻辑一行未改**：
+
+| 根因 | 修在哪 | 结果 |
+|---|---|---|
+| 每 draw 的 uniform/sampler 路径反复分配：`_toNumbers`（`new Vector.<Number>()` + push）、`_uploadPlanned`（每个 int uniform 一个 `new Vector.<int>(1)`）、`_applySamplerStates`（`as_str_from_int(key)` 作 Object 键 + `split("/")`）、`_uploadAuthorUniforms`（`Vector.<int>(plan["kinds"])` 复制） | 编译器（as3compiler 阶段 500 / D268）：`Vector.<T>(v)` 同元素类型是**恒等**，`as_vector_<T>_coerce_any` 加快路径；seam（D269）：sampler 表改 `Array`、`_modeCache` + `parseSamplerMode`、共享 `_iv1`、`kinds` 改 `Array`、1–4 分量 Array uniform 走 `_fnU1f.._fnU4f` | 对象 776 152 → 830 784（+27 k/窗口）、gcmax 6/0/1 ms |
+| `Object3D.lookAt` / `Matrix4.lookAt` 每帧 `new Matrix4()`、`Euler.setFromQuaternion` 的 `new Matrix4()`（quaternion `onChange` 每帧 3 次）、`AGALRenderer._collectLights` 每帧两个 `new Vector.<DirectionalLight>` | kit（D270）：`Object3D.lookAt` / `Matrix4.lookAt` 静态 scratch、`Euler._sqMatrix`；seam（D271）：`_lightCasters/_lightPlain` 复用 | 对象 750 094 → 751 298 → 752 502（**+1 204/窗口** = HUD 文本 1 161 string + 43 instance） |
+| GC 切片 | 分配源没了，切片自然消失 | **gcmax 0.00 ms**（首窗 6 是启动）、gcshare 0.0–0.1 %、heaptotal 255 MB、segs 1 189 恒定、rss 491–503 MB、p50 17 / p95 21–22 / p99 23 ms |
+
+**剩余**：over17ms 仍在 100–135 / 512，但不是 GC —— 是应用自身 CPU 帧（阴影 3.9 + 倒影 4.7 + 交通 2.5 + 人群 1.5 ms）。
+HUD 文本（每 12 帧刷新一次，约 2.3 obj/帧）按设计留着：29 MB 阈值下约 40 分钟才触发一次 GC。实测数据见
+`temp/nyc-gc-fix3.log`（32 s `ASC_FRAME_STATS`）与 `temp/nyc-gcalloc-fix4.log`（`GCTYPES`/`GCALLOC` 计数），
+设计侧记录在 `three-api-design.md` §51（D268–D271、R139）。
+
 ## 键位
 
 | 键 | 作用 |

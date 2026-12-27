@@ -5512,3 +5512,66 @@ WebGL2 明确不支持、验收 demo，以及第一个真实负载（`ocean-m34`
 - **R138**：`layout(rgba32f)` 的 image 必须 `readonly` 或 `writeonly`；读写只能 `r32f` / `r32i` / `r32ui`。
 - **D266**：compute 的 `$Globals` 复用片元 CB 环（compute 只有一个阶段），不新开 CB 区域。
 - **D267**：`ocean-m34` 的 compute FFT 是 **opt-in**（C 键）；默认产物与 M34 完全同构。
+
+## 51. nyc-m36 的 GC / 对象增长根因：`Vector.<T>(v)` 同类型恒等 + 热路径零分配（D268–D271、R139，2026-12-28）
+
+§45/§49 盘点里 nyc-m36 的头号性能项是「30 s 内 GC 对象 1.60 M → 2.52 M、GC 切片单帧 34–51 ms」。`ASC_GC_STATS` 只报
+`gc_big`（`GCT_RAW ≥ 64 KB`），而这里的增长全是海量小对象 ⇒ 补两个临时探针（`temp/gctype-dump.cjs` 打
+`GCTYPES`/`GCALLOC`；`temp/gctype-attr.cjs` 在 `gc_alloc` 记返回地址直方图 + `-g -gcodeview` / `-Wl,/lldmap:` 符号化，
+探针 exe 只在 `temp/probe-nyc-m36/`）逐层归因。全程只改引擎/编译器，**没有为性能改 demo 的任何绘制逻辑**。
+
+### 51.1 根因（512 帧窗口，第一层）
+
+| 分配点（符号化后的栈顶） | 形态 | 次数/窗口 |
+|---|---|---|
+| `NativeShaderRenderer._toNumbers` | `new Vector.<Number>()` + push | custom 450 560（+ `as_vector_number_push` raw 761 856） |
+| `_uploadPlanned` | 每个 int uniform `new Vector.<int>(1)` | custom 342 016（+ `as_vector_int_push` raw 648 192） |
+| `_applySamplerStates` | `as_str_from_int(key)` 作 Object 键 | string 279 552 + 17 408 |
+| `as_str_split_limit`（sampler mode `split("/")`） | string + array | string 272 384 + 136 192、array 136 192 |
+| `as_vector_number_coerce_any` | `Vector.<Number>(x)` 深拷贝 | custom 173 056 |
+| `_uploadAuthorUniforms` | `Vector.<int>(plan["kinds"])` | custom 72 704 |
+| `as_array_push` | value_array | value_array 136 192 |
+
+第一层修完后再查（窗口内 total 降两个数量级）：`Matrix4_new` 1 536–3 072 instance + 同量 custom、
+`as_vector_number_push` 9 216 raw（3 个 Matrix4 各自的 16 元 Vector 壳）、`AGALRenderer._collectLights` 1 024×2 custom、
+`as_vector_..._DirectionalLight_grow` ptr_array 1 024。即 `Object3D.lookAt` / `Matrix4.lookAt` / `Euler.setFromQuaternion`
+（`Object3D` 的 quaternion `onChange` 经它写回 rotation，`OrbitControls.update` 每帧 3 次）与每帧两个灯表 Vector。
+
+### 51.2 修复
+
+- **D268（编译器语义，`as3compiler/src/emit.ts`）**：`Vector.<T>(v)` 在 `v` 已是**同元素类型**的 `Vector.<T>` 时是
+  **恒等**（返回同一对象、写回可见），元素类型不同才逐元素拷贝。依据 `mxmlc` 51.4.1 编译 + `adl` 51.4.1 实测
+  （`as3compiler/temp/vec-cast/`）：`Vector.<Number>(nv) === nv`，Number / int / String / Object / 类 / 嵌套 Vector
+  一律如此；`Vector.<Number>(intVec)`、`Vector.<Number>(uintVec)` 仍是拷贝。实现：生成的 `as_vector_<T>_coerce_any`
+  先查 `v.tag == 4 && v.ptr != NULL && as_heap_kind(v.ptr) == GCT_CUSTOM && *(void**)v.ptr == (void*)as_vector_<T>_mark`，
+  命中即 `return (as_vector_<T>*)v.ptr;`（Vector 体首字是 mark 回调，不是 vtable —— 与阶段九十八·二的判据同源）。
+  这条之前不存在，于是 seam 反向用 `new Vector.<Number>()` 拷贝来绕开强转的深拷贝（`_toNumbers`）。
+- **D269（seam 热路径，`seam/asaot3d/three/NativeShaderRenderer.as`）**：`_samplerInstalled` 由 `Object` 改 `Array`
+  （int 下标，去掉每 draw 的 `as_str_from_int` 建键）；新增 `_modeCache:Dictionary` + `public static parseSamplerMode(mode: String): Array`
+  （`split("/")` 只解析一次）；共享 `_iv1: Vector.<int>(1)` 作标量 int uniform 上传源；`_buildPlan` 的 `kinds` 由
+  `Vector.<int>` 改为普通 `Array`（`_uploadAuthorUniforms` 同步）；`_uploadPlanned` 里 1–4 分量的 Array 值直接走
+  `_fnU1f.._fnU4f` 标量设置，其余才 `_toNumbers`，`Vector.<Number>` 值走 `as Vector.<Number>`（现为恒等）。
+  计划缓存契约（R132：key 集合首绘前定型）不变。
+- **D270（kit 每帧 scratch）**：`Object3D.lookAt`（`_lookTarget/_lookPosition/_lookM/_lookParentRot/_lookParentQ`）、
+  `Matrix4.lookAt`（`_lookZ/_lookX/_lookY`）改静态 scratch（three.js 的模块级 `_m1/_z/_x/_y` 同法，注释里说明「属于每帧
+  路径」）；`Euler.setFromQuaternion` 的 `new Matrix4()` 改静态 `_sqMatrix`。
+- **D271（seam 每帧灯表）**：`AGALRenderer._collectLights` 的两个 `new Vector.<DirectionalLight>()` 改字段
+  `_lightCasters/_lightPlain`（构造器建一次，每次 `length = 0` 复用）。
+
+### 51.3 结果、剩余与探针口径
+
+- `temp/nyc-gc-fix1.log`（只做 D268 + D269）：对象 776 152 → 803 468 → 830 784（+27 k/窗口）、gcmax 6/0/1 ms；
+  `temp/nyc-gc-fix2.log`（+ D270/D271 的 lookAt / 灯表部分）：757 761 → 766 645 → 775 529（+8.9 k/窗口）；
+  `temp/nyc-gc-fix3.log`（+ `Euler._sqMatrix`）：**750 094 → 751 298 → 752 502（+1 204/窗口）**、
+  **gcmax 0.00**（首窗 6 ms 是启动）、gcshare 0.0–0.1 %、heaptotal 255 MB、segs 1 189 恒定、rss 491–503 MB、
+  p50 17 / p95 21–22 / p99 23 ms。修前：1.60 M → 2.41 M → 2.52 M，gcmax 34–51 ms。
+- 剩下的 2.3 obj/帧全是 HUD 文本（`NycM36.hudString` + `_hud.text`：1 161 string + 43 instance / 窗口），是显示文本的
+  自然产物；29 MB 阈值下约 40 分钟才触发一次 GC，届时按增量切片摊薄，不为此再改 demo。over17ms 仍 ~100–135/512，
+  来自应用自身 CPU 帧（阴影 3.9 + 倒影 4.7 + 交通 2.5 + 人群 1.5 ms），与 GC 无关。
+- **R139（GC 探针口径）**：`ASC_GC_STATS` 只看得到 ≥64 KB 的 raw 块；小对象增长要用 `GCTYPES`/`GCALLOC` 计数 +
+  `gc_alloc` 返回地址直方图（`__builtin_return_address(0)` + lldmap 符号化）才能归因。探针 exe 必须放在有
+  `aot-icudtl.dat` 与 `assets/nyc/city.json` 的目录里跑（否则 `NycM36 asset error: ioError`、只画 1 个 draw）；
+  `temp/probe-build.cjs` 对 seam 新增的 glue 符号（`s3d_compute_*`、`s3d_set_vertex_divisor` 等）要 `--force-glue`。
+- 回归（重编重跑）：`unit: vector/*` 3/3、`examples/vector-coerce.as` 45 行全 true；tonemap-m41 23/23、
+  shadow-intensity-m42 10/10、compute-m43 21/21、instancing-m40 18/18、ocean-m34 11/11。
+

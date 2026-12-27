@@ -8,8 +8,10 @@
 // the renderer can upload `elements` with zero transposition.
 //
 // Hot-path note: `multiply`/`multiplyMatrices`/`compose` allocate nothing. The
-// non-hot helpers (lookAt/decompose/invert) allocate one or two scratch objects;
-// that is acceptable per AGENTS.md since they run at setup time, not per frame.
+// decompose/invert allocate one or two scratch objects; that is acceptable per
+// AGENTS.md since they run at setup time, not per frame. lookAt does NOT: it is
+// called every frame through Object3D.lookAt (OrbitControls.update), so its three
+// basis vectors are static scratch below.
 package asaot.three.math
 {
     import asaot.three.math.Euler;
@@ -19,6 +21,13 @@ package asaot.three.math
     public class Matrix4
     {
         public var elements:Vector.<Number>;
+
+        // lookAt's three basis vectors. STATIC: Object3D.lookAt -> Matrix4.lookAt
+        // runs every frame from OrbitControls.update(); per-call `new Vector3()`
+        // was 3 allocations a call. lookAt is not reentrant.
+        private static var _lookZ:Vector3 = new Vector3();
+        private static var _lookX:Vector3 = new Vector3();
+        private static var _lookY:Vector3 = new Vector3();
 
         // Defaults are the identity, so `new Matrix4()` is identity and
         // `new Matrix4(n11, ..., n44)` sets a specific row-major matrix.
@@ -190,11 +199,11 @@ package asaot.three.math
         {
             var te:Vector.<Number> = this.elements;
 
-            var z:Vector3 = new Vector3().subVectors(eye, target);
+            var z:Vector3 = _lookZ.subVectors(eye, target);
             if (z.lengthSq() == 0) z.z = 1;
             z.normalize();
 
-            var x:Vector3 = new Vector3().crossVectors(up, z);
+            var x:Vector3 = _lookX.crossVectors(up, z);
             if (x.lengthSq() == 0)
             {
                 if (Math.abs(up.z) == 1) z.x += 0.0001;
@@ -204,7 +213,7 @@ package asaot.three.math
             }
             x.normalize();
 
-            var y:Vector3 = new Vector3().crossVectors(z, x);
+            var y:Vector3 = _lookY.crossVectors(z, x);
 
             te[0] = x.x; te[4] = y.x; te[8] = z.x;
             te[1] = x.y; te[5] = y.y; te[9] = z.y;

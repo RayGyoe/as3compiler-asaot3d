@@ -312,16 +312,28 @@ package asaot.three.core
             this.matrix.decompose(this.position, this.quaternion, this.scale);
         }
 
+        // Scratch for lookAt. STATIC: OrbitControls.update() calls
+        // object.lookAt(target) every frame, and the per-call `new` set was the
+        // last allocation left on the per-frame path (measured: 21 objects a
+        // frame in nyc-m36). lookAt is not reentrant, so module-scope scratch
+        // (three.js `_m1`/`_q1`/`_v1`/`_target`/`_position`) is safe.
+        private static var _lookTarget:Vector3 = new Vector3();
+        private static var _lookPosition:Vector3 = new Vector3();
+        private static var _lookM:Matrix4 = new Matrix4();
+        private static var _lookParentRot:Matrix4 = new Matrix4();
+        private static var _lookParentQ:Quaternion = new Quaternion();
+
         // Rotate to face a world-space point. Cameras/lights look outward.
         public function lookAt(x:Number, y:Number, z:Number):void
         {
-            var target:Vector3 = new Vector3(x, y, z);
-            var position:Vector3 = new Vector3();
+            var target:Vector3 = _lookTarget;
+            var position:Vector3 = _lookPosition;
+            target.set(x, y, z);
 
             this.updateMatrixWorld(true);
             position.setFromMatrixPosition(this.matrixWorld);
 
-            var m:Matrix4 = new Matrix4();
+            var m:Matrix4 = _lookM;
             if (this.isCamera || this.isLight) m.lookAt(position, target, this.up);
             else m.lookAt(target, position, this.up);
 
@@ -329,9 +341,9 @@ package asaot.three.core
 
             if (this.parent != null)
             {
-                var parentRot:Matrix4 = new Matrix4().extractRotation(this.parent.matrixWorld);
-                var parentQ:Quaternion = new Quaternion().setFromRotationMatrix(parentRot);
-                this.quaternion.premultiply(parentQ.invert());
+                _lookParentRot.extractRotation(this.parent.matrixWorld);
+                _lookParentQ.setFromRotationMatrix(_lookParentRot);
+                this.quaternion.premultiply(_lookParentQ.invert());
             }
         }
 

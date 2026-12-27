@@ -28,6 +28,13 @@ package asaot.three.math
         private var _order:String;
         private var _onChangeCallback:Function = null;
 
+        // Scratch rotation matrix for setFromQuaternion (three.js Euler.js has the
+        // same module-scope _matrix). NOT per-call `new`: Object3D's quaternion
+        // onChange writes back through setFromQuaternion on every lookAt (per
+        // frame from OrbitControls.update), which was 3 Matrix4 + their 16-element
+        // Vector shells per frame in nyc-m36.
+        private static var _sqMatrix:Matrix4 = new Matrix4();
+
         public function Euler(x:Number = 0, y:Number = 0, z:Number = 0, order:String = "XYZ")
         {
             this._x = x;
@@ -183,7 +190,7 @@ package asaot.three.math
         // Extract angles from a quaternion (via its rotation matrix).
         public function setFromQuaternion(q:Quaternion, order:String = null, update:Boolean = true):Euler
         {
-            var m:Matrix4 = new Matrix4();
+            var m:Matrix4 = _sqMatrix;
             m.makeRotationFromQuaternion(q);
             return this.setFromRotationMatrix(m, order, update);
         }
