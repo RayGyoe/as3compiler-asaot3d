@@ -34,7 +34,10 @@ package city
         // environment map a metallic surface has neither diffuse nor reflection, so
         // the palette is dielectric and lifted to values that still show a shape
         // against asphalt.
-        private static const PALETTE:Array = [0xf0b402, 0xe8e9ea, 0x3d4a58];
+        // Batch 14: 0xf0b402 rendered as a mustard/olive cab in open shade; the
+        // reference fleet is closer to a clean school-bus yellow (0xf6c018 at a
+        // slightly lower roughness so the sun side reads bright).
+        private static const PALETTE:Array = [0xf6c018, 0xe8e9ea, 0x3d4a58];
         private static const PALETTE_SPLIT:Array = [700, 700, 700];
 
         private static const LANE_INSET:Number = 0.78;   // keep off the curb
@@ -95,6 +98,7 @@ package city
         private var _bodies:Vector.<DynMesh> = new Vector.<DynMesh>();
         private var _glass:DynMesh;          // glasshouse: trapezoid prism (raked windshield)
         private var _wheels:DynMesh;         // two axles per car, 8-sided prisms
+        private var _hubs:DynMesh;           // one light hub disc per axle end
         private var _signs:DynMesh;          // taxi roof lamps (yellow-cab palette only)
         private var _signMat:MeshStandardMaterial;
         private var _under:DynMesh;
@@ -169,7 +173,7 @@ package city
             {
                 var material:MeshStandardMaterial = new MeshStandardMaterial();
                 material.color.setHex(PALETTE[i]);
-                material.roughness = (i == 0) ? 0.35 : 0.5;
+                material.roughness = (i == 0) ? 0.32 : 0.5;
                 material.metalness = 0.0;
                 // TWO slots per car in the palette batch: the body AND the roof
                 // slab that caps the glass band. A slot count of PALETTE_SPLIT[i]*2
@@ -252,6 +256,18 @@ package city
             _wheels = new DynMesh(CAR_COUNT * 2, wheelMat, "car-wheels", DynMesh.SHAPE_CYL_X);
             _wheels.mesh.castShadow = false;
             root.add(_wheels.mesh);
+
+            // Batch 14: a hub disc in the middle of every tyre. The 0.66 m wheel
+            // prism was solid black -- from the side a car looked like it stood on
+            // four holes. 0.34 m light grey prism, 9 mm wider than the tyre so
+            // both end caps show as metal rims.
+            var hubMat:MeshStandardMaterial = new MeshStandardMaterial();
+            hubMat.color.setHex(0xb9bfc6);
+            hubMat.roughness = 0.32;
+            hubMat.metalness = 0.0;
+            _hubs = new DynMesh(CAR_COUNT * 2, hubMat, "car-hubs", DynMesh.SHAPE_CYL_X);
+            _hubs.mesh.castShadow = false;
+            root.add(_hubs.mesh);
 
             // Taxi roof lamp (palette 0 = yellow cab): a small pale box on the roof
             // cap, lit at night. Other palettes leave their slot degenerate.
@@ -455,6 +471,7 @@ package city
             _tail.reset();
             _head.reset();
             _wheels.reset();
+            _hubs.reset();
             _signs.reset();
 
             var cap:Number = dt > 0.25 ? 0.25 : dt;   // a stalled frame must not launch cars
@@ -541,6 +558,8 @@ package city
                 // and its width is 12 mm over the body to keep the discs visible.
                 _wheels.boxAt(i * 2, x, 0.33, z + dir * 1.20, CAR_W + 0.012, 0.66, 0.66, yaw);
                 _wheels.boxAt(i * 2 + 1, x, 0.33, z - dir * 1.30, CAR_W + 0.012, 0.66, 0.66, yaw);
+                _hubs.boxAt(i * 2, x, 0.33, z + dir * 1.20, CAR_W + 0.030, 0.34, 0.34, yaw);
+                _hubs.boxAt(i * 2 + 1, x, 0.33, z - dir * 1.30, CAR_W + 0.030, 0.34, 0.34, yaw);
                 if (_vehPal[i] == 0) _signs.boxAt(i, x, 1.57, cz, 0.52, 0.15, 0.26, yaw);
             }
 
@@ -550,6 +569,7 @@ package city
             _tail.commit();
             _head.commit();
             _wheels.commit();
+            _hubs.commit();
             _signs.commit();
         }
     }

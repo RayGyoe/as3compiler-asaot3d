@@ -42,6 +42,10 @@ package city
         // P1: a lit sodium head (MeshStandardMaterial), driven by emissiveIntensity
         // in setNight -- no longer an unlit MeshBasicMaterial recoloured at dusk.
         public var lampHead:MeshStandardMaterial;
+        // Batch 14: additive night ground pools under the street lamps. Unlit
+        // (MeshBasicMaterial + lampPool alpha mask, AdditiveBlending); opacity
+        // follows the night factor, 0 by day.
+        public var lampPool:MeshBasicMaterial;
         public var billboards:Vector.<MeshBasicMaterial> = new Vector.<MeshBasicMaterial>();
         // The Empire State lantern: floodlit after dark, pale concrete by day.
         public var crown:MeshBasicMaterial;
@@ -101,7 +105,14 @@ package city
                 // P1: emissive ramp instead of recolouring an unlit material:
                 // 0.15 by day (a fixture that still catches the sun) -> 2.65 at
                 // full night (a sodium head that reads as a light source).
-                lampHead.emissiveIntensity = 0.15 + value * 2.5;
+                lampHead.emissiveIntensity = 0.35 + value * 2.5;
+            }
+            if (lampPool != null)
+            {
+                // The pool is linear in night so it comes on with the head; the
+                // 0.5 ceiling keeps the additive core from clipping to white on
+                // the already-lit Times Square roadway.
+                lampPool.opacity = value * 0.5;
             }
             // Screens stay legible by day (an LED wall is bright at noon too) and
             // saturate to full at night.

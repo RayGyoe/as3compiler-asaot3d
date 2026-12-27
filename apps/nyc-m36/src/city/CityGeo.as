@@ -100,8 +100,12 @@ package city
 
         // ---------------------------------------------------------------- roofs
 
-        // Flat cap over a ring, facing +Y (CCW from above).
-        public function addRoofCap(ring:Array, y:Number):void
+        // Flat cap over a ring, facing +Y (CCW from above). uvScale maps world
+        // metres onto texture periods, the same convention as addFlatRing; 0
+        // keeps the degenerate (0,0) uv a caller without a roof map expects.
+        // Why it exists: the roof tile (CityTextures.roof) is 24 m a period, and
+        // with uv 0,0 every cap sampled a single texel of it.
+        public function addRoofCap(ring:Array, y:Number, uvScale:Number = 0):void
         {
             var n:int = ring.length / 2;
             if (n < 3) return;
@@ -110,7 +114,9 @@ package city
             var i:int;
             for (i = 0; i < n; i++)
             {
-                this._push(Number(ring[i * 2]), y, Number(ring[i * 2 + 1]), 0, 1, 0, 0, 0);
+                var rx:Number = Number(ring[i * 2]);
+                var rz:Number = Number(ring[i * 2 + 1]);
+                this._push(rx, y, rz, 0, 1, 0, uvScale > 0 ? rx * uvScale : 0, uvScale > 0 ? rz * uvScale : 0);
             }
             this._fan(ring, base, n);
         }

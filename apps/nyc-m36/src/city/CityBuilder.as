@@ -567,14 +567,22 @@ package city
 
         // ------------------------------------------------------------ street paint
 
-        // Dashed centre lines down the avenues. Streets are too narrow for the
-        // dashes to survive at street level and cost another 30 k vertices, so they
-        // are left bare -- the reference paints them, this port deliberately does
-        // not (registered as a divergence).
+        // Lane lines, painted on the LANE GRID the traffic actually uses: a lane
+        // sits at ax + ((k + 0.5) / lanes - 0.5) * width * 0.78 (Traffic.LANE_INSET),
+        // so the separator between lane k and k+1 is ax + ((k + 1) / lanes - 0.5) *
+        // width * 0.78. The old paint drew ONE dashed line at ax -- right for an
+        // even lane count, but on a 3-lane avenue (a third of the window's avenue
+        // length) that line ran down the middle of the centre lane, and a two-way
+        // avenue had no yellow median at all. Dashes are 3 m on / 6 m off and are
+        // cut across the intersections (a marking inside the junction box is the
+        // one thing a driver would notice immediately).
+        //
+        // Streets are still left bare: too narrow for the dashes to survive at
+        // street level and 30 k more vertices (registered as a divergence).
         private function buildStreetPaint(root:Group):void
         {
             var geo:CityGeo = new CityGeo(60000);
-            var uv:Vector.<Number> = new Vector.<Number>();
+            var yellow:CityGeo = new CityGeo(12000);
             var i:int;
             var j:int;
             for (i = 0; i < _data.avenues.length; i++)
@@ -587,13 +595,44 @@ package city
                     var seg:Array = segs[j] as Array;
                     var z0:Number = Number(seg[0]);
                     var z1:Number = Number(seg[1]);
+                    var width:Number = Number(seg[2]);
+                    var lanes:int = int(seg[3]);
+                    var dir:int = int(seg[4]);
+                    if (lanes < 1) lanes = 1;
+                    if (lanes > 4) lanes = 4;
                     var zA:Number = Math.min(z0, z1);
                     var zB:Number = Math.max(z0, z1);
                     var z:Number = zA + 4;
                     while (z + 3 < zB)
                     {
-                        geo.addRect(x - 0.09, z, x + 0.09, z + 3, 0.02);
+                        if (!nearCrossStreet(z + 1.5, 11))
+                        {
+                            var b:int;
+                            for (b = 1; b < lanes; b++)
+                            {
+                                // A two-way avenue's median is the double yellow below.
+                                if (dir == 0 && b * 2 == lanes) continue;
+                                var bx:Number = x + (b / lanes - 0.5) * width * 0.78;
+                                geo.addRect(bx - 0.07, z, bx + 0.07, z + 3, 0.02);
+                            }
+                        }
                         z += 9;
+                    }
+                    if (dir == 0)
+                    {
+                        // Two-way: two solid yellow lines 0.26 m apart on either side
+                        // of the centreline (0.14 m wide each), laid in 3.3 m pieces
+                        // so the intersection cut has somewhere to fall.
+                        var zz:Number = zA + 2;
+                        while (zz + 3 < zB)
+                        {
+                            if (!nearCrossStreet(zz + 1.5, 11))
+                            {
+                                yellow.addRect(x - 0.27, zz, x - 0.13, zz + 3, 0.022);
+                                yellow.addRect(x + 0.13, zz, x + 0.27, zz + 3, 0.022);
+                            }
+                            zz += 3.3;
+                        }
                     }
                 }
             }
@@ -623,16 +662,28 @@ package city
                 }
             }
 
-            if (geo.isEmpty) return;
-            // LIT, not unlit: street paint is paint. As a MeshBasicMaterial the
-            // crosswalk bars stayed 0xd8d2bd whatever the hour, so they glowed like
-            // strip lights at 21:30 while the road under them went black.
-            var material:MeshStandardMaterial = new MeshStandardMaterial();
-            material.color.setHex(0xc8c2ad);
-            material.roughness = 0.92;
-            material.metalness = 0.0;
-            material.fog = true;
-            addChunks(root, geo, material, "paint", false, false);
+            if (!geo.isEmpty)
+            {
+                // LIT, not unlit: street paint is paint. As a MeshBasicMaterial the
+                // crosswalk bars stayed 0xd8d2bd whatever the hour, so they glowed
+                // like strip lights at 21:30 while the road under them went black.
+                var material:MeshStandardMaterial = new MeshStandardMaterial();
+                material.color.setHex(0xc8c2ad);
+                material.roughness = 0.92;
+                material.metalness = 0.0;
+                material.fog = true;
+                addChunks(root, geo, material, "paint", false, false);
+            }
+
+            if (yellow.isEmpty) return;
+            // Same lit paint, warmer and a little darker: a yellow that was as
+            // bright as the white dashes read as cream from the Empire State deck.
+            var yellowMat:MeshStandardMaterial = new MeshStandardMaterial();
+            yellowMat.color.setHex(0xc9a42e);
+            yellowMat.roughness = 0.9;
+            yellowMat.metalness = 0.0;
+            yellowMat.fog = true;
+            addChunks(root, yellow, yellowMat, "paint-yellow", false, false);
         }
 
         // -------------------------------------------------------------- manholes
@@ -777,7 +828,7 @@ package city
                     if (outer.length < 6) continue;
                     extrudeShell(geo, outer, City.SIDEWALK_Y, City.SIDEWALK_Y + height, periodU, periodV);
                     storeShell(storeGeo, awningGeo, outer, City.SIDEWALK_Y, height);
-                    roofGeo.addRoofCap(outer, City.SIDEWALK_Y + height);
+                    roofGeo.addRoofCap(outer, City.SIDEWALK_Y + height, CityTextures.ROOF_UV);
                     maybeWaterTower(towerGeo, outer, height, i);
                     maybeFireEscape(escapeGeo, outer, City.SIDEWALK_Y, height, bucket, i);
 
@@ -859,8 +910,13 @@ package city
             // 0x6f6b63 read as a black slab from the Empire State deck: a roof is
             // tar and gravel, and with no shadow term the only thing separating it
             // from the sky is its own albedo.
-            roofMaterial.color.setHex(0x6f6e66);
+            // Batch 14: the cap now carries a tiling roof map (CityTextures.roof,
+            // 24 m a period -- membrane strips, gravel grain, damp patches,
+            // drains). The colour goes white because the map holds the albedo
+            // (0x74xx base) that the old flat colour used to supply.
+            roofMaterial.color.setHex(0xffffff);
             roofMaterial.roughness = 0.95;
+            roofMaterial.map = CityTextures.roof();
             _city.roofs = roofMaterial;
             addChunks(root, roofGeo, roofMaterial, "roofs", true, true);
 
@@ -1358,6 +1414,8 @@ package city
         {
             var posts:CityGeo = new CityGeo(50000);
             var heads:CityGeo = new CityGeo(50000);
+            // Night ground pools: one 20-gon disc per lamp, welded into one mesh.
+            var pools:CityGeo = new CityGeo(60000);
 
             var majorAvenues:Array = [0.4, -310.3, -584.8, 155.2, 311, 467.2];
             var i:int;
@@ -1379,7 +1437,10 @@ package city
                     while (z < zB)
                     {
                         var px:Number = ax + side * (width * 0.5 + 2.1);
-                        addLamp(posts, heads, px, z, 0, Math.PI * 0.5);
+                        // Batch 14: the arm now points AT the roadway (it used to
+                        // be armYaw = PI/2 for every lamp, i.e. straight down the
+                        // kerb, so the globe and its pool sat on the pavement).
+                        addLamp(posts, heads, pools, px, z, 0, side > 0 ? Math.PI : 0.0);
                         z += 42;
                         side = -side;
                     }
@@ -1396,15 +1457,38 @@ package city
             // P1: a LIT head (MeshStandardMaterial + emissive) instead of the unlit
             // MeshBasicMaterial that was just a dark yellow slab by day and a flat
             // rectangle at night. City.setNight drives emissiveIntensity
-            // (0.15 by day -> 2.65 at full night).
+            // (0.35 by day -> 2.85 at full night). Batch 14: the head is a pale
+            // lantern globe (below) instead of a dark slab, so the source colour
+            // is no longer 0x3a352c.
             var glow:MeshStandardMaterial = new MeshStandardMaterial();
-            glow.color.setHex(0x3a352c);
-            glow.roughness = 0.4;
+            glow.color.setHex(0xf1e6cf);
+            glow.roughness = 0.35;
             glow.metalness = 0.0;
-            glow.emissive.setHex(0xffc074);
-            glow.emissiveIntensity = 0.15;
+            glow.emissive.setHex(0xffd9a0);
+            glow.emissiveIntensity = 0.35;
             _city.lampHead = glow;
             addChunks(root, heads, glow, "lamp-heads", false, false);
+
+            // Batch 14: the pool of light a sodium lamp throws on the road. No
+            // point lights exist in this build (and a 352-light punctual pass
+            // would cost more than the whole frame), so the pool is an unlit
+            // additive disc lying on the asphalt, faded by night in City.setNight.
+            // Additive + depthWrite off: it brightens whatever is under it (road,
+            // paint, manholes) and is occluded by cars through the depth test.
+            if (!pools.isEmpty)
+            {
+                var pool:MeshBasicMaterial = new MeshBasicMaterial();
+                pool.name = "lamp-pool";
+                pool.color.setHex(0xffbe6e);
+                pool.map = CityTextures.lampPool();
+                pool.transparent = true;
+                pool.blending = Material.AdditiveBlending;
+                pool.depthWrite = false;
+                pool.fog = false;
+                pool.opacity = 0;
+                _city.lampPool = pool;
+                addChunks(root, pools, pool, "lamp-pool", false, false);
+            }
         }
 
         private function isMajorAvenue(x:Number):Boolean
@@ -1418,16 +1502,27 @@ package city
             return false;
         }
 
-        private function addLamp(posts:CityGeo, heads:CityGeo, x:Number, z:Number,
+        private function addLamp(posts:CityGeo, heads:CityGeo, pools:CityGeo, x:Number, z:Number,
                                  yaw:Number, armYaw:Number):void
         {
             posts.addBox(x, City.SIDEWALK_Y + 3.0, z, 0.22, 6.0, 0.22, 0);
-            // Head is a flat slab cantilevered toward the roadway.
-            var hx:Number = x + Math.cos(armYaw) * 1.1;
-            var hz:Number = z - Math.sin(armYaw) * 1.1;
-            posts.addBox(x + Math.cos(armYaw) * 0.55, City.SIDEWALK_Y + 5.9, z - Math.sin(armYaw) * 0.55,
-                         1.1, 0.14, 0.14, armYaw);
-            heads.addBox(hx, City.SIDEWALK_Y + 5.78, hz, 0.8, 0.16, 0.42, armYaw);
+            // Head is a cobra arm cantilevered over the roadway. 3.2 m: the post
+            // stands 2.1 m outside the carriageway edge, so a 1.1 m arm (the old
+            // value) never even reached the asphalt.
+            var REACH:Number = 3.2;
+            var hx:Number = x + Math.cos(armYaw) * REACH;
+            var hz:Number = z - Math.sin(armYaw) * REACH;
+            posts.addBox(x + Math.cos(armYaw) * (REACH * 0.5), City.SIDEWALK_Y + 5.9, z - Math.sin(armYaw) * (REACH * 0.5),
+                         REACH, 0.14, 0.14, armYaw);
+            // Batch 14: a lantern globe instead of a flat 0.8 x 0.16 x 0.42 box.
+            // The box read as a dark slab from below (the street camera sees the
+            // lamp head from underneath); an 8-gon prism with a cone cap is round
+            // from every side and still 56 vertices a lamp.
+            heads.addPrism(hx, hz, City.SIDEWALK_Y + 5.38, City.SIDEWALK_Y + 5.86, 0.24, 8);
+            heads.addCone(hx, hz, City.SIDEWALK_Y + 5.86, City.SIDEWALK_Y + 5.98, 0.24, 8);
+            // The pool lies 2 cm above the pavement, not on the road (y = 0): the
+            // raised sidewalk would otherwise clip half of the disc at the curb.
+            pools.addDisc(hx, hz, 7.5, City.SIDEWALK_Y + 0.02, 20);
         }
 
 

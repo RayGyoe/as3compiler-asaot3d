@@ -329,6 +329,22 @@ M42 给 AGAL 侧加的 `DirectionalLightShadow.intensity` 原生通道还没接�
 | **驾驶（`V`）** | `Traffic.beginDrive / endDrive / drivenCar / driveSpeed` + `driveThrottle / driveSteer`：车速与位移在 `Traffic.update` 里积分；沿所在 avenue 车道 z 前进（段端回绕同 AI 车），x 为车行道内（半宽 − 1 m）横向偏移——**不做自由 2D 转向**（fixture 没有路面碰撞，自由转向会穿楼）；顶速 24 m/s、倒车 −6 m/s、油门 4.6 / 刹车 9.5 / 滑行 2.0 m/s²、横向 3.4 m/s（低速线性缩到 0）；`carX/carZ/carSpeed` 对驾驶中的车返回驾驶状态；密度滑杆裁尾时仍绘制玩家车；`endDrive` 把 z 写回 `_vehPos`、下一帧 AI 从车道 x 续上。`NycM36`：`V` 进入/退出（未跟车则先 `beginChase()`），`C`/`F`/选观景点/Reset 先退出；`updateFrame` 在 `_traffic.update` 前把按住的 W/S、A/D（或方向键）写进 throttle/steer；HUD 跟车行变为 `drive car #735  W/S throttle  A/D steer  (V releases)` | `temp/nyc-drive-verify.cjs`（`V` → 按住 `W` 4 s + `D` 1.4 s → 第 860 帧 dump → 松开 → `V`）：日志 `chase car #735` → `drive mode on (car #735, ...)` → `chase released` → `drive mode off`；`temp/nyc-drive-d2.png` 黄色出租车在镜头前、已向右变道（`temp/nyc-drive-d1.png` 为对照） |
 | **独立速度表** | 单独 `TextField`（`_speedo`，Consolas 22 px 琥珀 `0xf0b402` 深底），3D 视图底部中央（`x = stageWidth·0.30, y = stageHeight − 56`），仅驾驶时显示，文本 `" 86 km/h   D"`（挡位 R/N/D），只在整数 km/h 变化时重赋文本 | `temp/nyc-drive-d2.png` 底部 `86 km/h  D`；HUD 宽度 648 → **760**（加 `V drive` 后 648 截断在 `Q/E down-u`，见 `temp/d1.png`） |
 
+### 第十四批：观感细节第二批（车道线 / 灯笼球 + 夜灯池 / 轮毂 / 屋顶贴图，2026-12-28）
+
+第四批差距表清零后，再对实拍找一轮街面与大景缺口。
+
+| 项 | 改了什么 | 实测 / 结果 |
+|---|---|---|
+| **车道网格标线 + 双黄线** | `buildStreetPaint` 不再在 `ax` 画一条虚线，而是按 `Traffic` 用的车道网格落线（车道 k 在 `ax + ((k+0.5)/lanes − 0.5)·w·0.78`，分界在 k 与 k+1 之间）；`dir == 0` 的两向大道把中间分界换成双黄实线（`ax ± 0.20`，0.14 宽，3.3 m 段，单独 `paint-yellow` 网格 0xc9a42e）；标线遇路口断开（`nearCrossStreet(…, 11)`）。原来 3 车道大道的虚线正好画在中间车道正中 | 38 条分界线、6,267 段虚线、484 个黄段（paint、yellow 各 1 chunk，+1 draw）；预设 4 白天近景两条平行白虚线（`temp/w4b.png`） |
+| **灯笼球灯头 + 灯臂方向** | `addLamp` 的平板灯头改成 8 边棱柱 + 锥帽的灯笼球（半径 0.24 m，56 顶点/灯），`lampHead` 改淡色（0xf1e6cf / 0xffd9a0，白天 0.35 → 夜 2.85）；**顺带修 bug**：`armYaw` 原来恒为 π/2，灯臂顺路缘伸、没到路上方，现在 `side > 0 ? π : 0`、臂长 1.1 → 3.2 m | 352 盏灯；预设 1 夜景（`temp/w1n.png`、`temp/w1n-globe.png`）灯杆上是发光白球、沿大道排成亮串 |
+| **夜间地面光斑** | 每盏灯一个 20 边圆盘（半径 7.5 m，y = 人行道 + 2 cm）合并成一个网格 + 一个 `MeshBasicMaterial`（`City.lampPool`，transparent + Additive + depthWrite off + fog off，0xffbe6e，map = `CityTextures.lampPool()` 的径向亮度坡），`City.setNight` 令 `opacity = night × 0.5` | 预设 1 夜路近景见橙黄钠灯池（`temp/w1n-pool.png`）；白天 opacity 0 不亮、+1 draw。**坑（R144）**：alpha 通道做遮罩在本 unlit 路径取样为 0（`map=null` 洋红整盘可见、换 alpha 遮罩消失），改成不透明灰度 RGB 坡 + alpha 0xFF |
+| **出租车漆色 + 轮毂** | `PALETTE[0]` 0xf0b402 → 0xf6c018、roughness 0.35 → 0.32；新增 `_hubs` 每车两轴各一个 8 边轮毂盘（直径 0.34、宽 CAR_W + 0.03，0xb9bfc6） | 4,200 实例 +1 draw；`temp/w4b.png` 车侧见浅灰轮毂（`temp/w4.png` 为改前黑轮胎） |
+| **屋顶贴图** | `CityTextures.roof()` 256² / 24 m 周期（卷材条带、搭接缝、潮湿修补块、排水口），`addRoofCap` 加 `uvScale` 参数，`CityBuilder` 传 `ROOF_UV = 1/24`，`roofMaterial` 0x6f6e66 → 0xffffff 挂图 | `temp/w3.png` 观景台屋顶不再是单一灰色 |
+
+静态网格 47 → 49（`paint-yellow`、`lamp-pool`），动态 draw 9 → 10（`car-hubs`），日志 `39 materials mirrored` /
+`55 materials native`；30 s `ASC_FRAME_STATS`（`temp/nyc-b14-stats.log`）p50 17 / p99 25 ms、over17ms 15–31 / 512、
+gcmax 0.00、对象数恒定。设计记录在 `three-api-design.md` §52.8（D279–D282、R144）。
+
 ## 键位
 | 键 | 作用 |
 |---|---|

@@ -5719,3 +5719,53 @@ WebGL2 明确不支持、验收 demo，以及第一个真实负载（`ocean-m34`
   `ASC_GPU_DUMP` → 松开 `W` → 再按 `V`）：日志 `chase car #735` → `drive mode on (car #735, ...)` → dump → `chase released`
   → `drive mode off`；`temp/nyc-drive-d2.bmp`（`temp/d2.png`）可见黄色出租车位于镜头前、速度表 `86 km/h  D`、
   HUD `drive car #735  ...`，车辆已向右变道（`temp/d1.png` 为加宽前的截断对照）。
+
+### 52.8 第四批评估之后：观感细节第二批（D279–D282）
+
+第四批差距表清零后，对照实拍（预设 3 观景台、预设 4 街面、预设 2 夜景）再找一轮缺口：车道标线画在错误的
+位置（单条虚线画在 3 车道大道的中间车道正中）、两向大道没有黄线、路灯灯头是一块从下面看像黑板的平板且
+夜里没有地面光斑、出租车轮胎是没有轮毂的黑洞、屋顶盖是单一 0x6f6e66。
+
+- **D279（车道网格标线 + 双黄线）**：`CityBuilder.buildStreetPaint` 改为按 `Traffic` 实际使用的车道网格落线：
+  车道 k 在 `ax + ((k+0.5)/lanes − 0.5)·width·0.78`（`LANE_INSET = 0.78`），k 与 k+1 的分界在
+  `ax + ((k+1)/lanes − 0.5)·width·0.78`。两向大道（`dir == 0`）的中间分界让给**双黄实线**（`ax ± 0.20`，线宽 0.14，
+  3.3 m 一段），三车道单向大道因此得到两条白虚线（原来那条虚线恰好落在中间车道正中）。所有标线遇路口
+  （`nearCrossStreet(z + 1.5, 11)`）断开；双黄线单独一个 `CityGeo`（+1 个 draw，`paint-yellow`，0xc9a42e lit 材质）。
+  合计 38 条分界线、6,267 段虚线、484 个黄段（paint ≈ 25 k 顶点、yellow ≈ 1.9 k 顶点，各一个 chunk）。
+- **D280（灯笼球灯头 + 夜间地面光斑）**：`addLamp` 的灯头由 0.8×0.16×0.42 平板改成 8 边棱柱 + 锥帽的灯笼球
+  （半径 0.24 m，`addPrism` + `addCone`，56 顶点/灯；`addPrism` / `addCone` 本来就开口，锥帽封顶）；
+  `lampHead` 改成淡色球（color 0xf1e6cf / emissive 0xffd9a0，白天 0.35 → 夜间 2.85）。**同时修了灯臂方向**：原来
+  `armYaw` 恒为 π/2，灯臂顺着路缘（−z）伸、根本没到车行道上方；现在 `side > 0 ? π : 0`，臂长 1.1 → **3.2 m**
+  （灯杆站在路缘外 2.1 m，1.1 m 的臂连沥青都够不着）。夜间**地面光斑**：每盏灯一个 20 边圆盘（半径 7.5 m，
+  y = SIDEWALK_Y + 0.02，比人行道高 2 cm，路缘不会切掉一半），合并成**一个**网格 + 一个 `MeshBasicMaterial`
+  （`City.lampPool`，transparent + `AdditiveBlending` + depthWrite off + fog off，颜色 0xffbe6e，
+  map = `CityTextures.lampPool()`），`City.setNight` 令 `opacity = night × 0.5`（白天 0）。352 盏灯 = 21 k 顶点，
+  +1 draw。加法混合是 (sourceAlpha, one)，所以片元加的是 `uColor × ramp × uOpacity`，被车的深度挡住。
+- **R144（透明 BitmapData 的 alpha 遮罩在 unlit 路径上取样为 0）**：第一版光斑把衰减写进 alpha 通道（RGB 白 +
+  alpha 坡），`alpha *= t.a` 之后整盘加不进东西。A/B 定位：同一材质 `map = null` 时洋红整盘可见，换回 alpha
+  遮罩立刻消失，改成**不透明灰度 RGB 坡 + alpha 0xFF** 马上可见。上传路径的精确机制未再追；改用 RGB 坡后
+  alpha 只来自 uniform `opacity`，避开该路径。纹理形态照 `contactShadow()`：`new Texture(bmp)`（NoColorSpace
+  原始值）、clamp、LinearFilter、不生成 mip。
+- **D281（出租车漆色 + 轮毂）**：`PALETTE[0]` 0xf0b402 → 0xf6c018、roughness 0.35 → 0.32（原值在阴影里发土黄）；
+  新增 `_hubs`：每车两根轴各一个 8 边轮毂盘（`DynMesh.SHAPE_CYL_X`，直径 0.34、宽 CAR_W + 0.03 —— 比轮胎宽
+  9 mm，两端面才露得出来；0xb9bfc6、roughness 0.32），2100 × 2 = 4,200 实例，+1 draw。0.66 m 全黑轮胎从侧面
+  看像四个洞。
+- **D282（屋顶瓦面贴图）**：`CityTextures.roof()` 256² / 一个 24 m 周期（4 条 6 m 卷材带深浅不同 + 2 px 搭接缝 +
+  1 px 高光、每 6 m 一道横向搭接、4 块椭圆渐隐的潮湿/修补块、4 个排水口），`tiled()` 平铺；`CityGeo.addRoofCap`
+  增加 `uvScale` 参数（世界米 → 周期，同 `addFlatRing` 的约定，默认 0 保持老调用），`CityBuilder` 传
+  `CityTextures.ROOF_UV = 1/24`，`roofMaterial` 颜色 0x6f6e66 → 0xffffff 并挂图（albedo 在贴图里）。
+
+实测（同一构建：预设 4 白天 `temp/w4b.png`、预设 3 `temp/w3.png`、预设 2+`N` `temp/w2n6.png`、预设 6 `temp/w6.png`、
+预设 1+`N` `temp/w1n.png`）：
+
+- 车道线：预设 4 白天近景可见两条平行白虚线（三车道大道的两个分界），双黄线只在两向大道段（`dir == 0`
+  占全部大道长度 4.5 %：11th Ave 的 1.1 km 与 Vanderbilt 的 404 m）。
+- 灯笼球 + 光斑：预设 1 夜景逐根灯杆是发光白球，近处路面出现橙黄钠灯池（放大 `temp/w1n-pool.png` 见湿路面上的
+  暖色椭圆，`temp/w1n-globe.png` 见灯球带淡晕）；预设 2 夜景灯杆沿大道排成亮串。
+- 轮毂：`temp/w4b.png` 车侧可见浅灰轮毂盘（`temp/w4.png` 为改前黑轮胎）。
+- 屋顶：`temp/w3.png` 观景台大屋顶可见卷材条带、修补块与排水口（改前整片 0x6f6e66）。
+
+回归：静态网格 47 → 49（`paint-yellow`、`lamp-pool`），`Traffic` 动态 draw 9 → 10（`car-hubs` 4,200 实例），
+日志 `39 materials mirrored to GLSL ES 3.00` / `55 materials native (lit + unlit)` / `49 static meshes`；
+30 s `ASC_FRAME_STATS`（`temp/nyc-b14-stats.log`）：p50 17 / p95 17–18 / p99 25–26 ms、over17ms 15–31 / 512、
+gcmax 0.00、live 468 → 469 恒定、rss 521–524 MB。

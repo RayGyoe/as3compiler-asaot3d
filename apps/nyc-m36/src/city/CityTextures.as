@@ -804,6 +804,122 @@ package city
             return tiled(bmp, Texture.RepeatWrapping);
         }
 
+        // One roof period is 24 m of roof (CityBuilder passes this to addRoofCap
+        // as the uvScale).
+        public static const ROOF_UV:Number = 1 / 24;
+
+        // Flat roof tile: ONE 24 m period of tar-and-gravel membrane -- four 6 m
+        // strips with lap seams, ballast grain, damp patches and four roof drains.
+        // Why it exists: from the Empire State deck (presets 3/5/6) a third of the
+        // frame is roof caps, and before this every capped polygon was the same
+        // flat 0x6f6e66, so the city read as one uniform grey sheet from the air.
+        public static function roof():Texture
+        {
+            var size:int = 256;
+            var base:uint = 0x74736b;
+            var bmp:BitmapData = new BitmapData(size, size, false, base);
+            var r:Function = rng(0x7a0f5c11);
+            var i:int;
+            var j:int;
+            var sw:int = size / 4;
+            var s:int;
+            // Membrane strips (6 m each): slightly different tone, a 2 px dark lap
+            // seam and a 1 px highlight beside it.
+            for (s = 0; s < 4; s++)
+            {
+                var x0:int = s * sw;
+                var tone:Number = 0.93 + ((s * 37) % 10) * 0.012;
+                for (j = 0; j < size; j += 2)
+                {
+                    for (i = 0; i < sw; i += 2)
+                    {
+                        bmp.fillRect(new Rectangle(x0 + i, j, 2, 2), scaleColor(base, tone * (0.88 + r() * 0.24)));
+                    }
+                }
+                bmp.fillRect(new Rectangle(x0, 0, 2, size), scaleColor(base, 0.6));
+                if (x0 + 2 < size) bmp.fillRect(new Rectangle(x0 + 2, 0, 1, size), scaleColor(base, 1.08));
+            }
+            // Cross laps every 6 m, offset so they do not sit on a strip seam.
+            for (s = 0; s < 4; s++) bmp.fillRect(new Rectangle(0, s * sw + 9, size, 1), scaleColor(base, 0.76));
+            // Damp / patched rectangles with an elliptical fade.
+            var patches:Array = [[16, 28, 72, 54, 0.8], [148, 118, 86, 68, 0.84],
+                                 [90, 194, 60, 46, 0.87], [184, 20, 46, 32, 0.9]];
+            var p:int;
+            for (p = 0; p < patches.length; p++)
+            {
+                var pat:Array = patches[p];
+                var px:int = int(pat[0]);
+                var py:int = int(pat[1]);
+                var pw:int = int(pat[2]);
+                var ph:int = int(pat[3]);
+                var pk:Number = Number(pat[4]);
+                for (j = 0; j < ph; j += 2)
+                {
+                    for (i = 0; i < pw; i += 2)
+                    {
+                        var u:Number = (i + 1 - pw * 0.5) / (pw * 0.5);
+                        var v:Number = (j + 1 - ph * 0.5) / (ph * 0.5);
+                        var d:Number = u * u + v * v;
+                        if (d > 1) continue;
+                        var kk:Number = pk + (1 - pk) * d;
+                        bmp.fillRect(new Rectangle(px + i, py + j, 2, 2), scaleColor(base, kk * (0.9 + r() * 0.16)));
+                    }
+                }
+            }
+            // Roof drains: a dark grate with a lighter inner square.
+            var drains:Array = [[40, 208], [200, 168], [120, 60], [232, 232]];
+            for (p = 0; p < drains.length; p++)
+            {
+                var dx:int = int(drains[p][0]);
+                var dy:int = int(drains[p][1]);
+                bmp.fillRect(new Rectangle(dx, dy, 6, 6), scaleColor(base, 0.5));
+                bmp.fillRect(new Rectangle(dx + 2, dy + 2, 2, 2), scaleColor(base, 0.74));
+            }
+            return tiled(bmp, Texture.RepeatWrapping);
+        }
+
+        // Additive ground pool under a street lamp: a RADIAL BRIGHTNESS ramp in
+        // RGB with opaque alpha. Why not an alpha mask: the unlit shader is
+        // color *= t.rgb, alpha *= t.a, and a white-with-alpha BitmapData mask
+        // came back transparent everywhere -- the disc added nothing (A/B PROBE:
+        // the same material with map=null drew a solid disc; with the alpha-mask
+        // map it vanished; an opaque RGB ramp was visible at once). The exact
+        // mechanism of that upload path was not chased further; a grey ramp with
+        // alpha 0xFF sidesteps it: additive is (sourceAlpha, one), so the fragment
+        // adds uColor * ramp * uOpacity and the rim (ramp 0) adds nothing.
+        // 64 px over a 7.5 m radius is 23 cm a texel, finer than the eye resolves
+        // a smooth falloff.
+        public static function lampPool():Texture
+        {
+            var size:int = 64;
+            var bmp:BitmapData = new BitmapData(size, size, false, 0x000000);
+            var i:int;
+            var j:int;
+            for (j = 0; j < size; j += 2)
+            {
+                for (i = 0; i < size; i += 2)
+                {
+                    var dx:Number = (i + 1) / size * 2 - 1;
+                    var dy:Number = (j + 1) / size * 2 - 1;
+                    var d:Number = Math.sqrt(dx * dx + dy * dy);
+                    if (d >= 1) continue;
+                    var f:Number = 1 - d;
+                    var v:int = int(f * f * 255 + 0.5);
+                    if (v <= 0) continue;
+                    bmp.fillRect(new Rectangle(i, j, 2, 2), (v << 16) | (v << 8) | v);
+                }
+            }
+            // Same shape as contactShadow(): raw texels (NoColorSpace), clamp,
+            // linear filter, no chain -- the 64x64 ramp needs no mip.
+            var tex:Texture = new Texture(bmp);
+            tex.wrapS = Texture.ClampToEdgeWrapping;
+            tex.wrapT = Texture.ClampToEdgeWrapping;
+            tex.magFilter = Texture.LinearFilter;
+            tex.minFilter = Texture.LinearFilter;
+            tex.generateMipmaps = false;
+            return tex;
+        }
+
         // ------------------------------------------------------------------- sky
 
         // An empty dome gradient. The COLOURS are SkyRig's job: it repaints these
