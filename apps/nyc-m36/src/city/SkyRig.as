@@ -72,6 +72,10 @@ package city
         private var _focus:Vector3 = new Vector3(0, 0, 0);
         private var _extent:Number = 600;
         private var _fog:Fog;
+        // Fog density factor from the sun's elevation (P0-D): low sun scatters
+        // more, so the same camera extent fogs in ~25% sooner at golden hour.
+        // setFocus() multiplies near/far by it every frame.
+        private var _fogSun:Number = 1;
         // Panel knobs: a multiplier over the extent-derived range, and an on/off
         // that detaches the fog object entirely (three.js's `scene.fog = null`).
         public var fogScale:Number = 1;
@@ -175,6 +179,7 @@ package city
             // Golden hour peaks at the horizon and is gone by +14 deg.
             var golden:Number = 1 - Math.min(1, Math.abs(altitudeDeg) / 14);
             if (altitudeDeg < -4) golden = 0;
+            _fogSun = 1 - 0.25 * golden;
 
             // ---- sun
             if (altitudeDeg > 0)
@@ -233,9 +238,16 @@ package city
             var horizonDay:uint = CityTextures.mixColor(0xc2d8ea, 0xf6b67f, golden);
             skyHorizonHex = CityTextures.mixColor(horizonDay, 0x232a3a, night);
 
+            // Gap batch P0-D (remaining): the fog used to BE the horizon colour, so
+            // the far skyline dissolved into the same clean blue as the sky and read
+            // as a flat cutout. Distance haze at a low sun is a little warm and
+            // lifted: mix a dusty rose into the horizon colour while the sun is up
+            // (strongest at golden hour) and leave the night fog untouched.
+            var hazeHex:uint = CityTextures.mixColor(skyHorizonHex, 0xcbb4c2,
+                                                     (0.22 + 0.26 * golden) * (1 - night));
             if (_fog != null)
             {
-                _fog.color.setHex(skyHorizonHex);
+                _fog.color.setHex(hazeHex);
             }
             if (_scene.background is Color)
             {
@@ -347,8 +359,8 @@ package city
                 // at 6 km. Tying them means one number per camera preset. The panel's
                 // visibility knob multiplies that base rather than replacing it --
                 // otherwise picking a preset would silently discard the knob.
-                _fog.near = Math.max(60, extent * 0.55 * fogScale);
-                _fog.far = extent * 8.5 * fogScale;
+                _fog.near = Math.max(60, extent * 0.55 * fogScale * _fogSun);
+                _fog.far = extent * 8.5 * fogScale * _fogSun;
             }
             updateLightPositions();
         }

@@ -55,10 +55,12 @@ package city
         // three tints are near-white and only nudge the tone; the glass tint is
         // unchanged.
         private static const BUCKET_COLORS:Array = [0xf2e8e2, 0xf2efe6, 0xe9e4dc, 0xa8b6c2];
-        // GLASS drops from 0.42 to 0.30. At 0.17 with metalness 0.85 the towers went
-        // pale: a single unblurred env sample has no roughness to fall back on, so the
-        // sheen has to come from a lower weight rather than from mip selection.
-        private static const BUCKET_ROUGH:Array = [0.92, 0.88, 0.86, 0.30];
+        // GLASS drops from 0.42 to 0.30, and to 0.24 with P2: the env probe's
+        // weight is 0.06 + 0.94*(1-r)^2 (CityNativeSet.envIntensity), so 0.30 gave
+        // 0.52 and 0.24 gives 0.60 -- the sky sheen on a curtain wall now reads at
+        // glancing angles. It cannot go much further: at 0.17 with a single
+        // unblurred sample the towers went pale.
+        private static const BUCKET_ROUGH:Array = [0.92, 0.88, 0.86, 0.24];
 
         // 7th Ave & 47th-ish: the avenue the Times Square billboards hang on.
         private static const TS_AVE_X:Number = -584.8;
@@ -356,6 +358,10 @@ package city
             var greenLens:CityGeo = new CityGeo(4000);
             var hydro:CityGeo = new CityGeo(6000);
             var bins:CityGeo = new CityGeo(6000);
+            // P1: street-name signs and roadwork cones -- the reference frame is full
+            // of them and a bare corner reads as a diorama.
+            var signs:CityGeo = new CityGeo(8000);
+            var cones:CityGeo = new CityGeo(6000);
 
             var ai:int;
             var si:int;
@@ -409,15 +415,17 @@ package city
                         var yaw:Number = Math.atan2(-tz, tx);
                         steel.addBox(px + tx * armLen * 0.5, City.SIDEWALK_Y + 7.0,
                                      pz + tz * armLen * 0.5, armLen, 0.20, 0.20, yaw);
-                        // Head: hangs 0.9 m below the arm end, 0.42 wide.
+                        // Head: hangs below the arm end. P1: 1.3x the old
+                        // 0.40 x 1.15 x 0.34 box -- at one block's distance the small
+                        // head vanished entirely.
                         var hx:Number = px + tx * armLen;
                         var hz:Number = pz + tz * armLen;
-                        steel.addBox(hx, City.SIDEWALK_Y + 6.0, hz, 0.40, 1.15, 0.34, yaw);
+                        steel.addBox(hx, City.SIDEWALK_Y + 6.0, hz, 0.52, 1.50, 0.44, yaw);
                         // One lit lens per head, alternating so a corridor is not
                         // an unbroken wall of green.
                         var lensGeo:CityGeo = ((count & 1) == 0) ? greenLens : redLens;
-                        var ly:Number = City.SIDEWALK_Y + (((count & 1) == 0) ? 5.7 : 6.3);
-                        lensGeo.addBox(hx + tx * 0.20, ly, hz + tz * 0.20, 0.20, 0.20, 0.20, yaw);
+                        var ly:Number = City.SIDEWALK_Y + (((count & 1) == 0) ? 5.52 : 6.48);
+                        lensGeo.addBox(hx + tx * 0.25, ly, hz + tz * 0.25, 0.26, 0.26, 0.26, yaw);
                         count++;
 
                         // Hydrant + bin on some corners only: one per corner would
@@ -433,6 +441,28 @@ package city
                         {
                             bins.addPrism(px + tz * 1.2, pz - tx * 1.2, City.SIDEWALK_Y,
                                           City.SIDEWALK_Y + 1.05, 0.30, 6);
+                        }
+                        if ((count % 5) == 1)
+                        {
+                            // Street-name sign: a 2.9 m pole with a green 0.95 x 0.58
+                            // plate at the top, turned with the signal head's yaw.
+                            var sgx:Number = px + tz * 0.9;
+                            var sgz:Number = pz - tx * 0.9;
+                            steel.addPrism(sgx, sgz, City.SIDEWALK_Y, City.SIDEWALK_Y + 2.9, 0.045, 4);
+                            signs.addBox(sgx, City.SIDEWALK_Y + 2.62, sgz, 0.95, 0.58, 0.05, yaw);
+                        }
+                        if ((count % 7) == 2)
+                        {
+                            // Three orange cones beside the pole (stacked prisms: a
+                            // wide base and a narrow top read as a cone).
+                            var ci:int;
+                            for (ci = 0; ci < 3; ci++)
+                            {
+                                var cnx:Number = px - tz * (1.9 + ci * 0.55) + tx * (ci * 0.35 - 0.3);
+                                var cnz:Number = pz + tx * (1.9 + ci * 0.55) + tz * (ci * 0.35 - 0.3);
+                                cones.addPrism(cnx, cnz, City.SIDEWALK_Y, City.SIDEWALK_Y + 0.34, 0.19, 6);
+                                cones.addPrism(cnx, cnz, City.SIDEWALK_Y + 0.34, City.SIDEWALK_Y + 0.68, 0.08, 6);
+                            }
                         }
                     }
                 }
@@ -469,6 +499,16 @@ package city
             binMat.color.setHex(0x2f3a34);
             binMat.roughness = 0.9;
             addChunks(root, bins, binMat, "bins", false, true);
+
+            var signMat:MeshStandardMaterial = new MeshStandardMaterial();
+            signMat.color.setHex(0x1f6b3c);
+            signMat.roughness = 0.55;
+            addChunks(root, signs, signMat, "signs", false, true);
+
+            var coneMat:MeshStandardMaterial = new MeshStandardMaterial();
+            coneMat.color.setHex(0xd8641e);
+            coneMat.roughness = 0.8;
+            addChunks(root, cones, coneMat, "cones", false, true);
         }
 
         // Is z inside any segment of an avenue's list?
@@ -942,7 +982,10 @@ package city
                 var z:Number = Number(trees[i + 1]);
                 // Deterministic size jitter from the position: same tree, same size.
                 var seed:Number = (x * 12.9898 + z * 78.233) % 6.2831853;
-                var size:Number = 0.85 + 0.3 * ((Math.sin(seed) + 1) * 0.5);
+                // P1: 1.15x taller than the first pass -- a Manhattan street tree
+                // tops out around 8-9 m, above the 6 m lamp posts; the old canopies
+                // sat below every lamp.
+                var size:Number = (0.85 + 0.3 * ((Math.sin(seed) + 1) * 0.5)) * 1.15;
                 var trunkH:Number = 3.2 * size;
                 var radius:Number = 2.1 * size;
                 trunks.addPrism(x, z, City.SIDEWALK_Y, City.SIDEWALK_Y + trunkH + 1.4 * size,
@@ -972,10 +1015,14 @@ package city
                     // The upper crown is turned 60 degrees so its quads do not sit
                     // directly above the lower ones -- stacked on the same angles the
                     // two layers aliased into a single cross when seen from the street.
-                    var spin:Number = (layer == 0) ? 0 : 1.0471976;
-                    for (q = 0; q < 3; q++)
+                    // P1: four crossed cards per layer instead of three (90 degrees
+                    // apart, upper layer offset 45 degrees from the lower): a
+                    // three-card crown has a visible paper-thin direction from the
+                    // pavement, four does not. 18 triangles per tree vs 14.
+                    var spin:Number = (layer == 0) ? 0 : 0.7853982;
+                    for (q = 0; q < 4; q++)
                     {
-                        var a:Number = seed + spin + q * 2.0943951;   // 120 degrees apart
+                        var a:Number = seed + spin + q * 1.5707963;   // 90 degrees apart
                         var ux:Number = Math.cos(a) * lr;
                         var uz:Number = Math.sin(a) * lr;
                         staticQuad(geo,
@@ -1082,8 +1129,16 @@ package city
             metal.metalness = 0.4;
             addChunks(root, posts, metal, "lamp-posts", false, false);
 
-            var glow:MeshBasicMaterial = new MeshBasicMaterial();
+            // P1: a LIT head (MeshStandardMaterial + emissive) instead of the unlit
+            // MeshBasicMaterial that was just a dark yellow slab by day and a flat
+            // rectangle at night. City.setNight drives emissiveIntensity
+            // (0.15 by day -> 2.65 at full night).
+            var glow:MeshStandardMaterial = new MeshStandardMaterial();
             glow.color.setHex(0x3a352c);
+            glow.roughness = 0.4;
+            glow.metalness = 0.0;
+            glow.emissive.setHex(0xffc074);
+            glow.emissiveIntensity = 0.15;
             _city.lampHead = glow;
             addChunks(root, heads, glow, "lamp-heads", false, false);
         }

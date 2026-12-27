@@ -187,12 +187,28 @@ package city
                         // its cell and the mullions disappear under minification. The
                         // pane now starts at 0x5d7c8e (a shade lighter than the sky it
                         // reflects) and the gradient tops out near white.
-                        bmp.fillRect(new Rectangle(x0, y0, ww, wh), 0x7695a6);
-                        bmp.fillRect(new Rectangle(x0, y0, ww, int(wh * 0.42)), 0xa3c2d6);
-                        bmp.fillRect(new Rectangle(x0, y0, ww, int(wh * 0.15)), 0xd2e6f2);
-                        // Inter-floor transom: a slim light band splits the pane and
-                        // breaks a 5-storey run of identical glass.
-                        bmp.fillRect(new Rectangle(x0, y0 + int(wh * 0.62), ww, 2), 0x9fb2bd);
+                        // P2: there is no room env probe in this build, so the
+                        // reflection of the OPPOSITE block is baked in: ~1 pane in 3
+                        // carries the silhouette of a neighbouring tower across its
+                        // lower two thirds (a dark band that rises from the sill),
+                        // which is what gives a curtain wall its vertical variety.
+                        if (r() < 0.34)
+                        {
+                            bmp.fillRect(new Rectangle(x0, y0, ww, wh), 0x7f9eb0);
+                            bmp.fillRect(new Rectangle(x0, y0, ww, int(wh * 0.16)), 0xc4d9e6);
+                            bmp.fillRect(new Rectangle(x0, y0 + int(wh * 0.30), ww, int(wh * 0.70)), 0x44586a);
+                            bmp.fillRect(new Rectangle(x0, y0 + int(wh * 0.30), ww, int(wh * 0.12)), 0x566d81);
+                            bmp.fillRect(new Rectangle(x0, y0 + int(wh * 0.62), ww, 2), 0x6c8496);
+                        }
+                        else
+                        {
+                            bmp.fillRect(new Rectangle(x0, y0, ww, wh), 0x7695a6);
+                            bmp.fillRect(new Rectangle(x0, y0, ww, int(wh * 0.42)), 0xa3c2d6);
+                            bmp.fillRect(new Rectangle(x0, y0, ww, int(wh * 0.15)), 0xd2e6f2);
+                            // Inter-floor transom: a slim light band splits the pane and
+                            // breaks a 5-storey run of identical glass.
+                            bmp.fillRect(new Rectangle(x0, y0 + int(wh * 0.62), ww, 2), 0x9fb2bd);
+                        }
                     }
                     else
                     {
@@ -429,7 +445,10 @@ package city
                 var t:Number = y / (h - 1);
                 var a:Number = 1 - t * t;
                 if (a < 0) a = 0;
-                var alpha:uint = uint(a * 255 * 0.55);
+                // P2: 0.55 -> 0.72 (the README's x1.3). The strip was reading as a
+                // faint smudge in the near street shots; at 0.72 a building base sits
+                // on the pavement instead of hovering over it.
+                var alpha:uint = uint(a * 255 * 0.72);
                 // RGB must be non-zero even though the shadow is black: this
                 // BitmapData ends up as a premultiplied Stage3D texture, and a
                 // texel of (0,0,0,alpha) is indistinguishable from an empty one --
@@ -478,7 +497,9 @@ package city
             // Dark mass first, then mid, then highlights: painting back to front is
             // what gives a flat cut-out a sense of depth. Greens are muted on
             // purpose -- saturated foliage under a 2.4x sun clips to mint.
-            var layers:Array = [0x2b3d20, 0x394f28, 0x466132, 0x54713b];
+            // P1: an extra darkest layer first, so the interior of the crown keeps
+            // some depth after the 4th card and the taller canopy thin out the blobs.
+            var layers:Array = [0x1f2e18, 0x2b3d20, 0x394f28, 0x466132, 0x54713b];
             var li:int;
             for (li = 0; li < layers.length; li++)
             {
@@ -505,6 +526,17 @@ package city
                 var td:Number = Math.sqrt(r()) * radius * 0.9;
                 _blob(bmp, cx + Math.cos(ta) * td, cy + Math.sin(ta) * td * 0.9 - radius * 0.18,
                           w * (0.012 + 0.012 * r()), 0x6d8a4a, 0.75);
+            }
+            // P1: a brighter top pass over the upper quarter of the crown -- the
+            // horizontal cap quad and the top of every card sample this zone, so
+            // the lit face of the canopy is visibly lighter than its underside.
+            var tt:int;
+            for (tt = 0; tt < 18; tt++)
+            {
+                var tba:Number = r() * 6.2831853;
+                var tbd:Number = Math.sqrt(r()) * radius * 0.7;
+                _blob(bmp, cx + Math.cos(tba) * tbd, cy - radius * 0.45 + Math.sin(tba) * tbd * 0.4,
+                          w * (0.014 + 0.012 * r()), 0x86a562, 0.62);
             }
             return bmp;
         }
@@ -622,6 +654,74 @@ package city
                 {
                     var k:Number = 0.88 + r() * 0.24;
                     bmp.fillRect(new Rectangle(i, j, 2, 2), scaleColor(0x6d7175, k));
+                }
+            }
+
+            // Gap batch P0-A (remaining): the tile is 128 px over 40 m (the ground
+            // plane repeats 400x across 16 km), so everything below is a 2-10 m
+            // feature -- exactly the scale a uniform 0.6 m noise tile cannot show.
+            // All of it is subtle on purpose: the wet-road reflection samples the
+            // same surface and a busier tile would read as a dirty texture.
+            var c0:int;
+            var c1:int;
+            // 1) Wheel paths: two longitudinal bands of polished (slightly lighter,
+            //    less noisy) asphalt where tyres run. Vertical in the tile = along z.
+            var bands:Array = [20, 84];
+            var bi:int;
+            for (bi = 0; bi < bands.length; bi++)
+            {
+                c0 = int(bands[bi]);
+                bmp.fillRect(new Rectangle(c0, 0, 24, size), scaleColor(0x6d7175, 1.06));
+                for (j = 0; j < size; j += 2)
+                {
+                    for (i = 0; i < 24; i += 2)
+                    {
+                        bmp.fillRect(new Rectangle(c0 + i, j, 2, 2), scaleColor(0x6d7175, 1.05 + r() * 0.07));
+                    }
+                }
+            }
+            // 2) Repair patches: a darker re-laid rectangle with a faint seam.
+            var px:int;
+            var pw:int;
+            var py:int;
+            var ph:int;
+            var p:int;
+            for (p = 0; p < 2; p++)
+            {
+                px = p == 0 ? 12 : 86;
+                py = p == 0 ? 66 : 16;
+                pw = p == 0 ? 36 : 28;
+                ph = p == 0 ? 22 : 18;
+                bmp.fillRect(new Rectangle(px, py, pw, ph), scaleColor(0x6d7175, 0.87));
+                bmp.fillRect(new Rectangle(px, py, pw, 1), scaleColor(0x6d7175, 0.96));
+                bmp.fillRect(new Rectangle(px, py + ph - 1, pw, 1), scaleColor(0x6d7175, 0.74));
+                bmp.fillRect(new Rectangle(px, py, 1, ph), scaleColor(0x6d7175, 0.78));
+                for (j = 0; j < ph; j += 2)
+                {
+                    for (i = 0; i < pw; i += 2)
+                    {
+                        bmp.fillRect(new Rectangle(px + i, py + j, 2, 2), scaleColor(0x6d7175, 0.83 + r() * 0.1));
+                    }
+                }
+            }
+            // 3) Oil stains: a dark core with a lighter wet-looking rim.
+            for (p = 0; p < 3; p++)
+            {
+                c0 = p == 0 ? 56 : (p == 1 ? 104 : 38);
+                c1 = p == 0 ? 44 : (p == 1 ? 92 : 118);
+                bmp.fillRect(new Rectangle(c0, c1, 14, 8), scaleColor(0x6d7175, 0.72));
+                bmp.fillRect(new Rectangle(c0 + 2, c1 + 2, 10, 4), scaleColor(0x6d7175, 0.62));
+                bmp.fillRect(new Rectangle(c0 + 4, c1 + 3, 5, 2), scaleColor(0x6d7175, 0.55));
+            }
+            // 4) Two hairline cracks as 1 px staircases.
+            for (p = 0; p < 2; p++)
+            {
+                c0 = p == 0 ? 26 : 96;
+                c1 = p == 0 ? 8 : 56;
+                for (i = 0; i < 30 - p * 8; i++)
+                {
+                    bmp.fillRect(new Rectangle(c0 + i, c1 + int(i * 0.7), 1, 1), scaleColor(0x6d7175, 0.66));
+                    bmp.fillRect(new Rectangle(c0 + i + 3, c1 + int(i * 0.7) + 9, 1, 2), scaleColor(0x6d7175, 0.72));
                 }
             }
             return tiled(bmp, Texture.RepeatWrapping);

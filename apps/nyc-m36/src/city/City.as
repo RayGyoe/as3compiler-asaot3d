@@ -39,7 +39,9 @@ package city
         // emissiveIntensity so the window texture is the only emissive source.
         public var facades:Vector.<MeshStandardMaterial> = new Vector.<MeshStandardMaterial>();
         public var roofs:MeshStandardMaterial;
-        public var lampHead:MeshBasicMaterial;
+        // P1: a lit sodium head (MeshStandardMaterial), driven by emissiveIntensity
+        // in setNight -- no longer an unlit MeshBasicMaterial recoloured at dusk.
+        public var lampHead:MeshStandardMaterial;
         public var billboards:Vector.<MeshBasicMaterial> = new Vector.<MeshBasicMaterial>();
         // The Empire State lantern: floodlit after dark, pale concrete by day.
         public var crown:MeshBasicMaterial;
@@ -96,11 +98,10 @@ package city
             }
             if (lampHead != null)
             {
-                // Sodium-ish heads: near-black by day, bright amber at night.
-                var c:Color = lampHead.color;
-                c.r = 0.25 + 0.85 * glow;
-                c.g = 0.22 + 0.72 * value;
-                c.b = 0.18 + 0.45 * value;
+                // P1: emissive ramp instead of recolouring an unlit material:
+                // 0.15 by day (a fixture that still catches the sun) -> 2.65 at
+                // full night (a sodium head that reads as a light source).
+                lampHead.emissiveIntensity = 0.15 + value * 2.5;
             }
             // Screens stay legible by day (an LED wall is bright at noon too) and
             // saturate to full at night.

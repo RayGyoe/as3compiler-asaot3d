@@ -1,4 +1,4 @@
-// DynMesh -- a fixed-capacity batch of yaw-rotated boxes, drawn INSTANCED.
+// DynMesh -- a fixed-capacity batch of yaw-rotated unit shapes, drawn INSTANCED.
 //
 // WHAT IT IS NOW (E6 instancing, 阶段 497). It used to bake every box into a
 // per-vertex array (24 vertices x 3 floats of position + normal, rewritten in
@@ -6,22 +6,28 @@
 // times a frame (base, shadow and reflection passes). Measured on nyc-m36 that
 // was ~4.5 ms/frame of pure memcpy plus ~4 ms of CPU box construction.
 //
-// Now the GEOMETRY is a single unit box (24 vertices, 36 indices) that never
-// changes, and the per-frame data is one row per box:
+// Now the GEOMETRY is one small unit shape (a 24-vertex box by default; a
+// trapezoid prism or an 8-sided cylinder on request) that never changes, and
+// the per-frame data is one row per instance:
 //
 //   iXform = (cx, cy, cz, yaw)      iSize = (sx, sy, sz, 0)
 //
 // Both are ordinary BufferAttributes with `divisor = 1` (one row per instance;
 // see BufferAttribute and NativeShaderRenderer), bound to streams 3 and 4 of an
-// INSTANCED vertex shader (CityNative.VS_INSTANCED) that scales the unit box by
-// iSize and rotates it by iYaw before the model-view transform. A frame of the
+// INSTANCED vertex shader (CityNative.VS_INSTANCED) that scales the unit shape
+// by iSize and rotates it by yaw before the model-view transform. A frame of the
 // whole fleet is ~2100 rows x 2 attributes instead of ~50k vertices x 2, and
 // nothing recomputes a rotated corner on the CPU.
 //
+// WHY SHAPES (P0-B, 观感缺口第五批之后): with instancing the per-frame cost is
+// the number of INSTANCES, not the vertex count, so a car can have a proper
+// silhouette -- a trapezoid glasshouse with a raked windshield (SHAPE_TAPER)
+// and round wheels (SHAPE_CYL_X) -- for the price of a few more small draws.
+//
 // The public API is deliberately unchanged (reset / box / boxAt / commit), so
-// Traffic and Crowd did not have to move a single line: the slot index, the
-// semantics of a slot and the "unused slots are degenerate" rule are the same.
-// A slot nobody wrote collapses to a zero-area box (size 0) so it rasterises
+// Traffic and Crowd kept their slot conventions: the slot index, the semantics
+// of a slot and the "unused slots are degenerate" rule are the same. A slot
+// nobody wrote collapses to a zero-area shape (size 0) so it rasterises
 // nothing.
 package city
 {
@@ -34,6 +40,11 @@ package city
     {
         public static const VERTS_PER_BOX:int = 24;
         public static const INDICES_PER_BOX:int = 36;
+
+        // Unit shapes a batch can repeat (see unitGeometry).
+        public static const SHAPE_BOX:int = 0;     // unit cube, +-0.5
+        public static const SHAPE_TAPER:int = 1;   // trapezoid prism: top narrower in x and shorter in z
+        public static const SHAPE_CYL_X:int = 2;   // 8-sided prism along x (a wheel / axle)
 
         // face block = normal(3) + four corners(4*3), unit cube, CCW from outside.
         private static const UNIT_FACES:Array = [
@@ -65,53 +76,20 @@ package city
         // in order, or scatter by slot index), and both have to end up with the same
         // "unused slots are degenerate" invariant.
         private var _used:int = 0;
-        // Instances drawn = capacity. Unused rows are collapsed to size 0 (a
-        // zero-area box), the same rule the old per-vertex batch used for blank
-        // slots: fixed instance count, nothing to resize on the GPU.
-        private var _instances:int;
 
-        public function DynMesh(slots:int, material:Material, name:String)
+        // shape defaults to 0 (= SHAPE_BOX) as a literal: a default expression is
+        // resolved in the CALLER scope, where the unqualified constant is not visible.
+        public function DynMesh(slots:int, material:Material, name:String, shape:int = 0)
         {
             this.slots = slots;
-            _instances = slots;
             _xform = new Vector.<Number>(slots * 4, true);
             _size = new Vector.<Number>(slots * 4, true);
 
-            var verts:int = VERTS_PER_BOX;
-            var pos:Vector.<Number> = new Vector.<Number>(verts * 3, true);
-            var nrm:Vector.<Number> = new Vector.<Number>(verts * 3, true);
-            var uv:Vector.<Number> = new Vector.<Number>(verts * 2, true);
-            var f:int;
-            var k:int;
-            for (f = 0; f < 6; f++)
-            {
-                var o:int = f * 15;
-                for (k = 0; k < 4; k++)
-                {
-                    var p:int = o + 3 + k * 3;
-                    var vi:int = (f * 4 + k) * 3;
-                    pos[vi] = UNIT_FACES[p] * 0.5;
-                    pos[vi + 1] = UNIT_FACES[p + 1] * 0.5;
-                    pos[vi + 2] = UNIT_FACES[p + 2] * 0.5;
-                    nrm[vi] = UNIT_FACES[o];
-                    nrm[vi + 1] = UNIT_FACES[o + 1];
-                    nrm[vi + 2] = UNIT_FACES[o + 2];
-                }
-            }
-
-            var indices:Vector.<Number> = new Vector.<Number>(INDICES_PER_BOX, true);
-            var w:int = 0;
-            for (f = 0; f < 6; f++)
-            {
-                var b:int = f * 4;
-                indices[w] = b;
-                indices[w + 1] = b + 1;
-                indices[w + 2] = b + 2;
-                indices[w + 3] = b;
-                indices[w + 4] = b + 2;
-                indices[w + 5] = b + 3;
-                w += 6;
-            }
+            var unit:Object = unitGeometry(shape);
+            var pos:Vector.<Number> = unit["pos"] as Vector.<Number>;
+            var nrm:Vector.<Number> = unit["nrm"] as Vector.<Number>;
+            var uv:Vector.<Number> = unit["uv"] as Vector.<Number>;
+            var indices:Vector.<Number> = unit["idx"] as Vector.<Number>;
 
             _xAttr = new BufferAttribute(_xform, 4);
             _xAttr.divisor = 1;
@@ -141,7 +119,7 @@ package city
             _used = 0;
         }
 
-        // Write one yaw-rotated box into the next slot.
+        // Write one yaw-rotated shape into the next slot.
         public function box(cx:Number, cy:Number, cz:Number,
                             sx:Number, sy:Number, sz:Number, yaw:Number):void
         {
@@ -150,9 +128,9 @@ package city
             _cursor++;
         }
 
-        // Write one yaw-rotated box into a NAMED slot. Needed when several meshes
+        // Write one yaw-rotated shape into a NAMED slot. Needed when several meshes
         // have to stay index-aligned with each other (a car's body mesh and the
-        // shared glass mesh are written by palette group, not in fleet order).
+        // shared cabin mesh are written by palette group, not in fleet order).
         public function boxAt(slot:int, cx:Number, cy:Number, cz:Number,
                               sx:Number, sy:Number, sz:Number, yaw:Number):void
         {
@@ -169,7 +147,7 @@ package city
             _size[i + 3] = 0;
         }
 
-        // Collapse the slots nobody wrote this frame to zero-size boxes and publish
+        // Collapse the slots nobody wrote this frame to zero-size shapes and publish
         // the two instance streams.
         public function commit():void
         {
@@ -178,6 +156,170 @@ package city
             for (i = _used * 4; i < to; i++) _size[i] = 0;
             _xAttr.needsUpdate = true;
             _sAttr.needsUpdate = true;
+        }
+
+        // ------------------------------------------------------------ unit shapes
+
+        // A unit shape is a list of quads (4 corners, CCW from outside) and, for
+        // curved ends, triangles; emitGeometry turns them into unshared vertices
+        // with a face normal each (cross product, so nothing depends on a table).
+        private static function unitGeometry(shape:int):Object
+        {
+            var quads:Array = [];
+            var tris:Array = [];
+            var k:int;
+            if (shape == SHAPE_TAPER)
+            {
+                // Trapezoid prism: the base is the full +-0.5 square, the top is
+                // 0.78 wide in x and 0.62 long in z, so every side face slopes --
+                // that is the raked windshield / rear window and the tumblehome of
+                // a car cabin. Faces keep the box's corner order (CCW from outside).
+                var tx:Number = 0.39;
+                var tz:Number = 0.31;
+                quads = [
+                    [0.5, -0.5, -0.5,  tx, 0.5, -tz,  tx, 0.5, tz,  0.5, -0.5, 0.5],        // +X
+                    [-0.5, -0.5, 0.5,  -tx, 0.5, tz,  -tx, 0.5, -tz,  -0.5, -0.5, -0.5],    // -X
+                    [-tx, 0.5, tz,  tx, 0.5, tz,  tx, 0.5, -tz,  -tx, 0.5, -tz],            // +Y
+                    [-0.5, -0.5, -0.5,  0.5, -0.5, -0.5,  0.5, -0.5, 0.5,  -0.5, -0.5, 0.5], // -Y
+                    [-0.5, -0.5, 0.5,  0.5, -0.5, 0.5,  tx, 0.5, tz,  -tx, 0.5, tz],        // +Z
+                    [0.5, -0.5, -0.5,  -0.5, -0.5, -0.5,  -tx, 0.5, -tz,  tx, 0.5, -tz]     // -Z
+                ];
+            }
+            else if (shape == SHAPE_CYL_X)
+            {
+                // WHEELS are the one shape where vertex count matters: 4200
+                // instances x 2 passes a frame. The generic quad path would emit
+                // 80 unshared vertices per instance (8 side quads x 4 + 16 cap
+                // triangles x 3) -- 336k vertex shader invocations per pass. This
+                // builder SHARES the two rings of 8 rim vertices and both cap
+                // centres: 18 vertices per instance, smooth radial side normals,
+                // flat cap normals (see emitCylinderX).
+                return emitCylinderX();
+            }
+            else
+            {
+                // Box: the six faces of UNIT_FACES (corners are +-1 there; the emit
+                // step scales them to the unit box's +-0.5).
+                for (k = 0; k < 6; k++)
+                {
+                    var o:int = k * 15;
+                    quads.push([
+                        UNIT_FACES[o + 3], UNIT_FACES[o + 4], UNIT_FACES[o + 5],
+                        UNIT_FACES[o + 6], UNIT_FACES[o + 7], UNIT_FACES[o + 8],
+                        UNIT_FACES[o + 9], UNIT_FACES[o + 10], UNIT_FACES[o + 11],
+                        UNIT_FACES[o + 12], UNIT_FACES[o + 13], UNIT_FACES[o + 14]
+                    ]);
+                }
+                return emitGeometry(quads, tris, 0.5);
+            }
+            return emitGeometry(quads, tris, 1.0);
+        }
+
+        // Indexed 8-sided prism along x (SHAPE_CYL_X): 18 vertices, 32 triangles.
+        // Vertex k is the rim at x = -0.5, vertex n+k the rim at x = +0.5; the last
+        // two vertices are the cap centres. Side normals are radial (smooth), cap
+        // normals are +-x (flat), so the silhouette shades like a wheel without
+        // paying for a quad per face.
+        private static function emitCylinderX():Object
+        {
+            var n:int = 8;
+            var r:Number = 0.5;
+            var vCount:int = n * 2 + 2;
+            var pos:Vector.<Number> = new Vector.<Number>(vCount * 3, true);
+            var nrm:Vector.<Number> = new Vector.<Number>(vCount * 3, true);
+            var uv:Vector.<Number> = new Vector.<Number>(vCount * 2, true);
+            var idx:Vector.<Number> = new Vector.<Number>(n * 12, true);
+            var k:int;
+            for (k = 0; k < n; k++)
+            {
+                var a:Number = k * Math.PI * 2 / n;
+                var cy:Number = Math.cos(a) * r;
+                var cz:Number = Math.sin(a) * r;
+                setVert(pos, nrm, k, -0.5, cy, cz, 0, Math.cos(a), Math.sin(a));
+                setVert(pos, nrm, n + k, 0.5, cy, cz, 0, Math.cos(a), Math.sin(a));
+            }
+            setVert(pos, nrm, n * 2, -0.5, 0, 0, -1, 0, 0);
+            setVert(pos, nrm, n * 2 + 1, 0.5, 0, 0, 1, 0, 0);
+            var w:int = 0;
+            for (k = 0; k < n; k++)
+            {
+                var k1:int = (k + 1) % n;
+                // Side quad, outward winding: (-0.5,k) (-0.5,k+1) (+0.5,k+1) (+0.5,k).
+                idx[w] = k; idx[w + 1] = k1; idx[w + 2] = n + k1;
+                idx[w + 3] = k; idx[w + 4] = n + k1; idx[w + 5] = n + k;
+                w += 6;
+                // +x cap: centre, ring k, ring k+1. -x cap: centre, ring k+1, ring k.
+                idx[w] = n * 2 + 1; idx[w + 1] = n + k; idx[w + 2] = n + k1;
+                idx[w + 3] = n * 2; idx[w + 4] = k1; idx[w + 5] = k;
+                w += 6;
+            }
+            return { pos: pos, nrm: nrm, uv: uv, idx: idx, verts: vCount };
+        }
+
+        private static function emitGeometry(quads:Array, tris:Array, scale:Number):Object
+        {
+            var vCount:int = quads.length * 4 + tris.length * 3;
+            var pos:Vector.<Number> = new Vector.<Number>(vCount * 3, true);
+            var nrm:Vector.<Number> = new Vector.<Number>(vCount * 3, true);
+            var uv:Vector.<Number> = new Vector.<Number>(vCount * 2, true);
+            var idx:Vector.<Number> = new Vector.<Number>(quads.length * 6 + tris.length * 3, true);
+            var v:int = 0;
+            var w:int = 0;
+            var i:int;
+            var k:int;
+            for (i = 0; i < quads.length; i++)
+            {
+                var q:Array = quads[i] as Array;
+                var x0:Number = Number(q[0]) * scale, y0:Number = Number(q[1]) * scale, z0:Number = Number(q[2]) * scale;
+                var x1:Number = Number(q[3]) * scale, y1:Number = Number(q[4]) * scale, z1:Number = Number(q[5]) * scale;
+                var x2:Number = Number(q[6]) * scale, y2:Number = Number(q[7]) * scale, z2:Number = Number(q[8]) * scale;
+                var x3:Number = Number(q[9]) * scale, y3:Number = Number(q[10]) * scale, z3:Number = Number(q[11]) * scale;
+                var ax:Number = x1 - x0, ay:Number = y1 - y0, az:Number = z1 - z0;
+                var bx:Number = x2 - x0, by:Number = y2 - y0, bz:Number = z2 - z0;
+                var nx:Number = ay * bz - az * by;
+                var ny:Number = az * bx - ax * bz;
+                var nz:Number = ax * by - ay * bx;
+                var nl:Number = Math.sqrt(nx * nx + ny * ny + nz * nz);
+                if (nl > 1e-12) { nx /= nl; ny /= nl; nz /= nl; }
+                setVert(pos, nrm, v, x0, y0, z0, nx, ny, nz);
+                setVert(pos, nrm, v + 1, x1, y1, z1, nx, ny, nz);
+                setVert(pos, nrm, v + 2, x2, y2, z2, nx, ny, nz);
+                setVert(pos, nrm, v + 3, x3, y3, z3, nx, ny, nz);
+                idx[w] = v; idx[w + 1] = v + 1; idx[w + 2] = v + 2;
+                idx[w + 3] = v; idx[w + 4] = v + 2; idx[w + 5] = v + 3;
+                v += 4;
+                w += 6;
+            }
+            for (i = 0; i < tris.length; i++)
+            {
+                var t:Array = tris[i] as Array;
+                var tx0:Number = Number(t[0]) * scale, ty0:Number = Number(t[1]) * scale, tz0:Number = Number(t[2]) * scale;
+                var tx1:Number = Number(t[3]) * scale, ty1:Number = Number(t[4]) * scale, tz1:Number = Number(t[5]) * scale;
+                var tx2:Number = Number(t[6]) * scale, ty2:Number = Number(t[7]) * scale, tz2:Number = Number(t[8]) * scale;
+                var cax:Number = tx1 - tx0, cay:Number = ty1 - ty0, caz:Number = tz1 - tz0;
+                var cbx:Number = tx2 - tx0, cby:Number = ty2 - ty0, cbz:Number = tz2 - tz0;
+                var cnx:Number = cay * cbz - caz * cby;
+                var cny:Number = caz * cbx - cax * cbz;
+                var cnz:Number = cax * cby - cay * cbx;
+                var cnl:Number = Math.sqrt(cnx * cnx + cny * cny + cnz * cnz);
+                if (cnl > 1e-12) { cnx /= cnl; cny /= cnl; cnz /= cnl; }
+                setVert(pos, nrm, v, tx0, ty0, tz0, cnx, cny, cnz);
+                setVert(pos, nrm, v + 1, tx1, ty1, tz1, cnx, cny, cnz);
+                setVert(pos, nrm, v + 2, tx2, ty2, tz2, cnx, cny, cnz);
+                idx[w] = v; idx[w + 1] = v + 1; idx[w + 2] = v + 2;
+                v += 3;
+                w += 3;
+            }
+            return { pos: pos, nrm: nrm, uv: uv, idx: idx, verts: vCount };
+        }
+
+        private static function setVert(pos:Vector.<Number>, nrm:Vector.<Number>, v:int,
+                                        x:Number, y:Number, z:Number,
+                                        nx:Number, ny:Number, nz:Number):void
+        {
+            var p:int = v * 3;
+            pos[p] = x; pos[p + 1] = y; pos[p + 2] = z;
+            nrm[p] = nx; nrm[p + 1] = ny; nrm[p + 2] = nz;
         }
     }
 }

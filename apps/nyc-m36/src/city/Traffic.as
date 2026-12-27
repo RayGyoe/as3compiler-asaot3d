@@ -67,7 +67,10 @@ package city
         private var _palUsed:Array = [0, 0, 0];
 
         private var _bodies:Vector.<DynMesh> = new Vector.<DynMesh>();
-        private var _glass:DynMesh;
+        private var _glass:DynMesh;          // glasshouse: trapezoid prism (raked windshield)
+        private var _wheels:DynMesh;         // two axles per car, 8-sided prisms
+        private var _signs:DynMesh;          // taxi roof lamps (yellow-cab palette only)
+        private var _signMat:MeshStandardMaterial;
         private var _under:DynMesh;
         private var _tail:DynMesh;
         private var _tailMat:MeshStandardMaterial;
@@ -158,7 +161,12 @@ package city
             glass.color.setHex(0x46627a);
             glass.roughness = 0.20;
             glass.metalness = 0.0;
-            _glass = new DynMesh(CAR_COUNT, glass, "car-glass");
+            // P0-B: the glasshouse is a TRAPEZOID prism (DynMesh.SHAPE_TAPER) --
+            // the top is 0.78x the width and 0.62x the length of the base, so the
+            // sides tumblehome and the front/rear faces rake like a windshield and
+            // a rear window. Under instancing this costs one more 2100-instance
+            // draw, not more per-frame vertex data.
+            _glass = new DynMesh(CAR_COUNT, glass, "car-glass", DynMesh.SHAPE_TAPER);
             _glass.mesh.castShadow = false;
             root.add(_glass.mesh);
 
@@ -203,6 +211,31 @@ package city
             _head = new DynMesh(CAR_COUNT, _headMat, "car-head");
             _head.mesh.castShadow = false;
             root.add(_head.mesh);
+
+            // P0-B wheels: two axles per car, each an 8-sided prism along x, slightly
+            // wider than the body so the round discs sit proud of the side panel
+            // (a cylinder flush with the body would z-fight its side face). The
+            // tread is hidden inside the body; what reads is the dark wheel disc at
+            // each corner, which is what the box-shaped cars were missing.
+            var wheelMat:MeshStandardMaterial = new MeshStandardMaterial();
+            wheelMat.color.setHex(0x0e1014);
+            wheelMat.roughness = 0.88;
+            wheelMat.metalness = 0.0;
+            _wheels = new DynMesh(CAR_COUNT * 2, wheelMat, "car-wheels", DynMesh.SHAPE_CYL_X);
+            _wheels.mesh.castShadow = false;
+            root.add(_wheels.mesh);
+
+            // Taxi roof lamp (palette 0 = yellow cab): a small pale box on the roof
+            // cap, lit at night. Other palettes leave their slot degenerate.
+            _signMat = new MeshStandardMaterial();
+            _signMat.color.setHex(0xf2e6b4);
+            _signMat.emissive.setHex(0xfff0c0);
+            _signMat.emissiveIntensity = 0.12;
+            _signMat.roughness = 0.5;
+            _signMat.metalness = 0.0;
+            _signs = new DynMesh(CAR_COUNT, _signMat, "car-signs");
+            _signs.mesh.castShadow = false;
+            root.add(_signs.mesh);
         }
 
         // Same ramp as City's signal lenses: readable by day, unmistakable at night.
@@ -210,6 +243,7 @@ package city
         {
             if (_tailMat != null) _tailMat.emissiveIntensity = 0.25 + value * 2.35;
             if (_headMat != null) _headMat.emissiveIntensity = 0.15 + value * 3.0;
+            if (_signMat != null) _signMat.emissiveIntensity = 0.12 + value * 1.8;
         }
 
         private function nextRandom():Number
@@ -283,6 +317,8 @@ package city
             _under.reset();
             _tail.reset();
             _head.reset();
+            _wheels.reset();
+            _signs.reset();
 
             var cap:Number = dt > 0.25 ? 0.25 : dt;   // a stalled frame must not launch cars
             var n:int = int(_vehPos.length * (density < 0 ? 0 : (density > 1 ? 1 : density)));
@@ -304,17 +340,26 @@ package city
                 // though the bodies are grouped by palette.
                 var body:DynMesh = _bodies[_vehPal[i]];
                 var bslot:int = (_vehSlot[i] as int) * 2;
-                body.boxAt(bslot, x, 0.62, z, CAR_W, 0.74, CAR_L, yaw);
-                // Roof slab: narrower and shorter than the glass box under it, so the
-                // cabin reads body -> window band -> roof instead of a two-slab box
-                // (README item 2). Same material and same draw as the body.
-                body.boxAt(bslot + 1, x, 1.42, z, CAR_W - 0.36, 0.10, CAR_L * 0.40, yaw);
-                _glass.boxAt(i, x, 1.14, z, CAR_W - 0.24, 0.62, CAR_L * 0.52, yaw);
-                _under.boxAt(i, x, 0.13, z, CAR_W - 0.12, 0.26, CAR_L * 0.92, yaw);
+                // P0-B silhouette, bottom to top: wheels -> dark sill -> body slab ->
+                // tapered glasshouse -> roof cap (the glasshouse sits toward the rear
+                // by 0.30 m, so the hood is longer than the deck -- a sedan's stance).
+                var cz:Number = z - dir * 0.30;
+                body.boxAt(bslot, x, 0.60, z, CAR_W, 0.66, CAR_L, yaw);
+                // Roof cap matches the cabin's TOP (0.78 x CAR_W-0.14 wide, 0.62 x
+                // CAR_L*0.56 long) instead of hovering as a separate slab.
+                body.boxAt(bslot + 1, x, 1.455, cz, CAR_W - 0.52, 0.075, CAR_L * 0.345, yaw);
+                _glass.boxAt(i, x, 1.16, cz, CAR_W - 0.14, 0.54, CAR_L * 0.56, yaw);
+                _under.boxAt(i, x, 0.30, z, CAR_W - 0.18, 0.36, CAR_L * 0.84, yaw);
                 // The tail is behind the car in the direction it is NOT travelling;
                 // dir is +1 for the northbound lane and -1 for the southbound one.
                 _tail.boxAt(i, x, 0.74, z - dir * (CAR_L * 0.5), CAR_W * 0.78, 0.13, 0.05, yaw);
                 _head.boxAt(i, x, 0.70, z + dir * (CAR_L * 0.5), CAR_W * 0.72, 0.12, 0.05, yaw);
+                // Axles: 1.20 m ahead of centre, 1.30 behind (wheelbase 2.5 m). The
+                // prism runs along local x, so iSize = (width, diameter, diameter)
+                // and its width is 12 mm over the body to keep the discs visible.
+                _wheels.boxAt(i * 2, x, 0.33, z + dir * 1.20, CAR_W + 0.012, 0.66, 0.66, yaw);
+                _wheels.boxAt(i * 2 + 1, x, 0.33, z - dir * 1.30, CAR_W + 0.012, 0.66, 0.66, yaw);
+                if (_vehPal[i] == 0) _signs.boxAt(i, x, 1.57, cz, 0.52, 0.15, 0.26, yaw);
             }
 
             for (i = 0; i < _bodies.length; i++) _bodies[i].commit();
@@ -322,6 +367,8 @@ package city
             _under.commit();
             _tail.commit();
             _head.commit();
+            _wheels.commit();
+            _signs.commit();
         }
     }
 }
