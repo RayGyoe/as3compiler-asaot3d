@@ -5630,3 +5630,20 @@ WebGL2 明确不支持、验收 demo，以及第一个真实负载（`ocean-m34`
 - 音效：`temp/nyc-snd-v4-b.png` 面板 AUDIO 组 + HUD `sound on 55%`；`temp/nyc-snd-verify.cjs` 注入 `S` 后日志
   `NycM36 ambience on (55%)`，临时探针读到 `SoundChannel.position` 循环递增、左右峰值非零（探针已撤）。
 
+### 52.4 原生阴影强度：直接接 M42 的 `DirectionalLightShadow.intensity`（D275、R142）
+
+- **D275**（`CityNative.as` / `CityNativeSet.as` / `NycM36.as` / `NycPanelState.as` / `NycPanelView.as`）：
+  M42 给 AGAL 侧加的 `shadow.intensity`（r187 `getShadow` 的 `mix(1.0, shadow, shadowIntensity)`）原生通道
+  一直没有：`CityNative.shadowTerm` 固定返回 PCF 平均值。现在 `CityNative.FS` 加 `uniform float uShadowIntensity`，
+  `return mix(1.0, sum / 9.0, uShadowIntensity);`（0 = 全亮、1 = 全阴影，越界照 three.js 外推），`CityNativeSet.shadowIntensity`
+  每帧写 uniform；真值仍是灯上的 `sun.shadow.intensity` —— `updateFrame` 照 `bias`/`normalBias` 的写法读
+  `_sky.sun.shadow.intensity`，面板滑杆 `Shadow strength N%` 只写模型 `NycPanelState.shadowIntensity`，
+  `applyPanel` 唯一写 `sun.shadow.intensity` + 日志 `shadow intensity 40%`；HUD 的 `shadows on (native)` 变成
+  `on (native N%)`。顺带修掉第九批在 `NycPanelState` 留下的注释错位（`Ambience` 的注释跑到了 `toneMode` 头上）。
+- **R142（面板点击探针要真输入）**：本轮 `PostMessage(WM_LBUTTONDOWN/UP)` 注入对面板无效（`nyc-click.cjs` 点 `17:30`
+  无反应），换成真输入（`SetForegroundWindow` + `ClientToScreen` + `SetCursorPos` + `mouse_event`，
+  `temp/realclick.ps1`）后 `17:30` 与滑块一次命中 ⇒ 面板坐标是**客户区物理像素**（窗口 2101×1291 外框、
+  客户区 2079×1235，偏移 (11, 48)）。键盘注入仍用 PostMessage WM_KEYDOWN/UP（`T`/`S` 照常）。
+- 实测：`temp/nyc-pc2-c-b.png` 点击后滑块 40%、HUD `shadows on (native 40%)`、左楼阴影面明显变亮；
+  日志 `NycM36 shadow intensity 40%`（`temp/nyc-pc2-c.log`）；默认 `shadow intensity 100%`（`nyc-pc2-a-a.png`）。
+

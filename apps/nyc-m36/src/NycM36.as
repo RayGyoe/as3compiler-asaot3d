@@ -136,6 +136,7 @@ package
         // prepass (broken on D3D12) never runs; this pass owns the map instead.
         private var _shadow:CityShadow = null;
         private var _shadowsOn:Boolean = false;
+        private var _appliedShadowIntensity:Number = -1;
         // The wet road's planar reflection (CityReflection): a mirror-camera pass
         // into a half-res colour target the asphalt samples in screen space. R toggles.
         private var _reflection:CityReflection = null;
@@ -327,7 +328,7 @@ package
                  + " deg   night " + round1(_sky.nightFactor * 100) + "%\n";
             s += "calls " + frameDrawCalls() + "   tris " + frameTriangles()
                  + "   " + round1(fps) + " fps\n";
-            s += "shadows " + (_shadowsOn ? "on (native)" : "off")
+            s += "shadows " + (_shadowsOn ? "on (native " + Math.round(_sky.sun.shadow.intensity * 100) + "%)" : "off")
                  + "   reflection " + (_reflectionOn ? "on" : "off")
                  + "   tone " + NycPanelState.toneLabel(_panelState != null ? _panelState.toneMode : 4)
                  + "   sound " + ((_sound != null && _sound.on)
@@ -524,6 +525,7 @@ package
                     _native.shadowOn = _shadowsOn && _shadow.map != null;
                     _native.shadowBias = _sky.sun.shadow.bias;
                     _native.shadowNormalBias = _sky.sun.shadow.normalBias;
+                    _native.shadowIntensity = _sky.sun.shadow.intensity;
                     _native.shadowTexel = _shadow.texel;
                 }
                 _native.sync(_sky, renderer.toneMappingExposure);
@@ -1024,6 +1026,15 @@ package
                 {
                     _shadowsOn = s.shadows;
                     logLine("NycM36 shadows " + (_shadowsOn ? "on (native R32F map)" : "off"));
+                }
+                if (_sky != null && s.shadowIntensity != _appliedShadowIntensity)
+                {
+                    // M42: the shadow strength lives on the LIGHT (three.js r187
+                    // DirectionalLightShadow.intensity); the frame loop copies it
+                    // into the native uniform. One write point, like every other knob.
+                    _appliedShadowIntensity = s.shadowIntensity;
+                    _sky.sun.shadow.intensity = s.shadowIntensity;
+                    logLine("NycM36 shadow intensity " + Math.round(s.shadowIntensity * 100) + "%");
                 }
             }
             if (_native != null && s.toneMode != _appliedToneMode)

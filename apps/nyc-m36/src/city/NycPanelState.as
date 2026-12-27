@@ -56,10 +56,16 @@ package city
         // stays false so AGALRenderer's broken-on-D3D12 shadow prepass never runs).
         // Editing SkyRig's `sun.castShadow` alone does nothing.
         public var shadows:Boolean = true;
+        // Sun shadow strength = DirectionalLightShadow.intensity (M42): 1 = full
+        // shadow, 0 = lit. Written to sun.shadow.intensity by the frame loop and
+        // read straight into CityNative's uShadowIntensity (mix(1.0, sh, it)).
+        public var shadowIntensity:Number = 1.0;
+        // Tone-mapping operator, r187 numbering (4 ACES default, 6 AgX, 7 Neutral,
+        // 2 Reinhard, 3 Cineon, 1 Linear). The panel select lists TONE_VALUES.
+        public var toneMode:int = 4;
         // Ambience (CitySound): a synthesized 4 s city bed. OFF by default --
         // an unsolicited looping sound at launch is not something a demo should do,
         // and the S key / panel checkbox is the one way to turn it on.
-        public var toneMode:int = 4;         // r187 operator: 4 ACES (default)
         public var soundOn:Boolean = false;
         public var soundVol:Number = 0.55;   // 0..1 channel volume
         public var view:int = 0;
@@ -92,6 +98,7 @@ package city
             fogOn = true;
             fogScale = 1.0;
             shadows = true;
+            shadowIntensity = 1.0;
             toneMode = 4;
             soundOn = false;
             soundVol = 0.55;

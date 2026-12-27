@@ -290,6 +290,16 @@ HUD 文本（每 12 帧刷新一次，约 2.3 obj/帧）按设计留着：29 MB 
 | **音效（`S`）** | 新文件 `src/city/CitySound.as`：**纯代码合成** 4.0 s 立体声 22050 Hz float32 循环（棕噪声车流 + 0.25 Hz LFO 嘶声 + 每循环 4 次过车声像 + 52/78 Hz 嗡声，0.2 s 重叠交叉淡入接缝），`Sound.loadPCMFromByteArray` 载入后 `play(0, LOOPS, ...)`；默认 **off**，面板 AUDIO 组 `Ambience (S)` + 音量滑杆，`S` 键同写模型；无声卡时 `play()` 返 null ⇒ 模型写回 false + 日志 `ambience off -- no audio device`。`--air-app` 见 `flash.media` 自动接 `vendor/audio_glue.c` + `ASC_HAVE_AUDIO=1` | 日志 `NycM36 ambience on (55%)`，`SoundChannel.position` 0→~3 900 ms 循环、左右峰值 0.09–0.31（临时探针读数，已撤）；**踩坑**：`loadPCMFromByteArray` 读 ByteArray 的**当前** position，不先 `position = 0` 就静音（R140） |
 | **色调映射统一** | `CityNative.FS` 删掉手抄的 `ACES_IN/ACES_OUT/acesFilmic` 与 `uExposure`，改用 kit `ToneMappingChunks.PARS`（r187 算子族，AGAL 侧 M41 同一组）；算子由 `uToneMode` uniform 分支选择（不重编 51 个 program），曝光直接传 `toneMappingExposure`；面板 ATMOSPHERE 组新增算子 select（ACES / AgX / Neutral / Reinhard / Cineon / Linear），`T` 键循环，HUD 加 `tone ACES` | ACES 默认画面与改前 3D 区 **97.45 % 像素只差 1 码值**（其余差异在面板列段，R141）；切换算子日志 `tone mapping ACES (4)` → `AgX (6)` → `Neutral (7)` → `Reinhard (2)`，第 500 帧 dump 均值 rgb ACES (53.1,64.7,76.1) / AgX (67.2,79.0,89.1) / Neutral (40.1,55.4,67.6)；截图 `temp/nyc-tone-v2-a.png`（ACES）、`temp/nyc-tone-v2-b.png`（Reinhard） |
 
+### 第十批：原生阴影强度接 M42 `shadow.intensity`（2026-12-28）
+
+M42 给 AGAL 侧加的 `DirectionalLightShadow.intensity` 原生通道还没接，面板也一直没有强度旋钮。
+
+| 项 | 改了什么 | 实测 / 结果 |
+|---|---|---|
+| **阴影强度** | `CityNative.FS` 加 `uShadowIntensity`，`shadowTerm` 返回 `mix(1.0, sum/9.0, uShadowIntensity)`；真值仍是 `sun.shadow.intensity`（`updateFrame` 照 `bias`/`normalBias` 读），面板 ATMOSPHERE 组 `Sun shadows` 下加 `Shadow strength N%` 滑杆（只写模型，`applyPanel` 唯一写灯 + 日志 `shadow intensity 40%`），HUD 改 `shadows on (native N%)`；顺带修 `NycPanelState` 第九批注释错位 | 真输入点击滑杆 40%：日志 `NycM36 shadow intensity 40%`、HUD `shadows on (native 40%)`、左楼阴影面明显变亮（`temp/nyc-pc2-c-b.png`；默认 100% 见 `nyc-pc2-a-a.png`） |
+
+**探针口径**：`PostMessage` 鼠标注入对面板无效，必须真输入（`SetCursorPos` + `mouse_event`，`temp/realclick.ps1`），坐标是客户区物理像素（R142）。
+
 ## 键位
 
 | 键 | 作用 |

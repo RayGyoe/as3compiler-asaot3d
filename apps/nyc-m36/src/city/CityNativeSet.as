@@ -60,6 +60,9 @@ package city
         public var shadowBias:Number = -0.0012;
         public var shadowNormalBias:Number = 0.45;
         public var shadowTexel:Number = 1.0 / 2048;
+        // DirectionalLightShadow.intensity (M42): the app copies it from the light
+        // every frame; the shader mixes the PCF term toward 1 by it.
+        public var shadowIntensity:Number = 1;
 
         // The tone-mapping operator (r187 numbering -- AGALRenderer /
         // ToneMappingChunks: 0 No, 1 Linear, 2 Reinhard, 3 Cineon, 4 ACES, 6 AgX,
@@ -150,6 +153,7 @@ package city
                 uShadowBias:      { value: 0 },
                 uShadowNormalBias: { value: 0 },
                 uShadowTexel:     { value: 1.0 / 2048 },
+                uShadowIntensity: { value: 1 },
                 uReflectionMap:   { value: null },
                 uHasReflection:   { value: 0 },
                 uResolution:      { value: new Vector.<Number>(2, false) },
@@ -363,6 +367,7 @@ package city
                 u["uShadowBias"].value = shadowBias;
                 u["uShadowNormalBias"].value = shadowNormalBias;
                 u["uShadowTexel"].value = shadowTexel;
+                u["uShadowIntensity"].value = shadowIntensity;
                 if (shadowMatrix != null) u["uShadowMatrix"].value = shadowMatrix;
 
                 put3(u, "uSunDir", sunDirX, sunDirY, sunDirZ);

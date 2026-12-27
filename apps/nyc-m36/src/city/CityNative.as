@@ -176,6 +176,7 @@ package city
             "uniform float uShadowBias;\n" +
             "uniform float uShadowNormalBias;\n" +
             "uniform float uShadowTexel;\n" +
+            "uniform float uShadowIntensity;\n" +
             "uniform int uFogOn;\n" +
             "uniform vec3 uFogColor;\n" +
             "uniform float uFogNear;\n" +
@@ -267,7 +268,10 @@ package city
             "      sum += ref > d ? 0.0 : 1.0;\n" +
             "    }\n" +
             "  }\n" +
-            "  return sum / 9.0;\n" +
+            "  // DirectionalLightShadow.intensity (M42): r187 mixes the shadow factor\n" +
+            "  // toward 1 by it (mix(1.0, shadow, shadowIntensity)), so 0 = lit and 1 =\n" +
+            "  // full shadow; values outside 0..1 extrapolate exactly like three.js.\n" +
+            "  return mix(1.0, sum / 9.0, uShadowIntensity);\n" +
             "}\n" +
             // ---- wet-road helpers
             //
