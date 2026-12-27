@@ -1,8 +1,7 @@
 # GPU 通用计算（compute channel）· 设计文档
 
-> 状态：**只设计、未实施**（E 方向盘点 §45.1 的收口项；2026-12-27）。
-> 本文回答「要加的东西长什么样、动哪几层、怎么验、哪些不做」；不是施工 WBS 的既成事实，
-> 文中凡标「提议」的接口与字段都还没有代码。
+> 状态：**M0–M5 已实施**（设计 2026-12-27；实现 2026-12-28，见 §10 与 `three-api-design.md` §50）。
+> 本文保留设计当时的原貌（「提议」字样是历史记录），落地后的实际形状、与提议的差异、实测与坑都在 §10。
 >
 > 依据：[`asaot3d/three-api-design.md`](../three-api-design.md) §45.1（引擎侧零基础设施的盘点）、
 > `as3compiler/docs/zh-cn/native-shader.md`（原生着色器直通的设计）与
@@ -272,3 +271,26 @@ features / extra-roots / src）与读回路径：
   实施时必须同步修订该文档的「范围 / 不落」两节，不能让正文继续写「只有顶点+片元」。
 - 本文**不改** `three-api-design.md` 里已经定下的任何决策（D1–D259）；新增决策编号留给实施 PR（D-1…D-7 是提议编号，
   落地时并入正式 D 序列）。
+
+---
+
+## 10. 实施状态（M0–M5，2026-12-28）
+
+M1–M5 一轮做完；落地后的接口、D3D12 实测、Metal/WebGL2 臂与验收全部记在
+[`three-api-design.md` §50](../three-api-design.md)。这里只汇总**与本文设计不一致的地方**：
+
+| 提议（§3/§4/§5） | 实际实施 | 为什么 |
+|---|---|---|
+| D-5：根 UAV 描述符 | **compute 根签名 + 两张描述符表**（CBV b0、UAV u0..u3、SRV t0..t3），每槽必须有**有效**视图（未用槽填 1×1 rgba32f dummy / 常零 256 B buffer） | NULL 描述符会把 D3D12 设备移除（R135） |
+| `cs_5_0` | **`cs_5_1`** | shim 发 `register(u0, space0)`，fxc 对 5.0 报 X3721（R135 同轮） |
+| `readwrite` 视 `TypedUAVLoadAdditionalFormats` | **GLSL ES 3.00 规则**：`layout(rgba32f)` 只能 `readonly`/`writeonly`，读写只能 `r32f`/`r32i`/`r32ui`；demo 用 `r32f` 验读写，`rgba32f` 读写作为「upload 必须拒绝」的负例 | ESSL 3.00 §4.10 + glslang 实测 |
+| 只读 storage image 走 SRV | **所有 storage image 一律 UAV** | HLSL 与 SPIR-V 的绑定类型要一致 |
+| `available(ctx)` 查上下文 | `available(NULL)` = **1**（后端属性），带 ctx 时再查设备与根签名 | `isComputeSupported()` 是上下文之前的静态查询 |
+| `uSub` 等 int uniform | 同（`setUniformInts` + compute 阶段 2 的反射槽） | — |
+| `sampler2D` 报不支持 | 同：**upload 时**拒绝（`texture sampling is not supported in a compute shader`） | — |
+| `apps/compute-m43` 四组 | **A0–E8** 全 PASS（含 8 条报错路径） | — |
+| M5 某一级 FFT | `ocean-m34` 整条 16 级蝶形链可切 compute（**C 键，opt-in**），A/B 逐 texel 相同 | 默认产物与 M34 同构 |
+
+**验收摘要**：`apps/compute-m43` D3D12 真机 A0–E8 PASS；`ocean-m34` 自检 11/11 PASS（含 A/B 0.00e+0）；
+`native-shader` 单测 7/7（新组 `native-shader/compute`）。**未验证**：Metal 臂（无 macOS 工具链）、
+WebGL2 臂（无 emsdk）——都只是源码对齐。

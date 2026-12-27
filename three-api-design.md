@@ -5397,3 +5397,118 @@ E 方向第四项：§45.1 的「先写设计文档」已落，正文在 [`docs/
   读写纹理、多趟链与 compute↔图形双向交接、报错路径；Metal 只留源码对齐清单。
 - **D260**：compute 只挂在 `Context3DNative`（`native-shader` 门控）而**不**进 `Context3D`；
   WebGL2 无 compute shader ⇒ 能力查询 false + `ArgumentError`，不做假实现。
+
+## 50. E④ GPU 通用计算实施（M43 续，M1–M5，D261–D267、R135–R138，2026-12-28）
+
+§49 的设计文档（`docs/gpu-compute-design.md`）本轮**整条实现**：交叉编译、AS3 面、D3D12 真机、Metal 源码对齐、
+WebGL2 明确不支持、验收 demo，以及第一个真实负载（`ocean-m34` 的 FFT）。设计正文仍在设计文档里，本文只记
+**落地后的实际形状、与提议的差异、实测与坑**。
+
+### 50.1 接口最终形态（与 §49 提议的差异）
+
+- `Context3DNative`（仍在 `--features native-shader` 之内，不进 `Context3D`）：
+  `isComputeSupported():Boolean`（静态）、`uploadComputeProgram(source:String):NativeProgram3D`、
+  `bindStorageTexture(program, name, texture)`、`bindStorageBuffer(program, name, data:ByteArray)`、
+  `setUniform*`（沿用反射名；compute 的 uniform 在反射表里 stage = **2**）、`dispatch(program, gx, gy, gz = 1)`。
+- `NativeProgram3D` 新增 `translatedCompute` / `isCompute` / `localSizeX|Y|Z`。
+- C 缝六个同名符号，三臂各一份：`s3d_compute_available`、`s3d_compute_use`、`s3d_compute_uniform`、
+  `s3d_compute_bind_storage_texture`、`s3d_compute_bind_storage_buffer`、`s3d_compute_dispatch`。
+- `shader_compiler.h`：`asc_shader_translate_compute` / `asc_shader_compute_free` + `asc_shader_compute_program`
+  （`compute_source`、`bindings`、`local_size[3]`、`error`）；kind 新增 `ASC_SHADER_KIND_STORAGE_IMAGE 5` /
+  `ASC_SHADER_KIND_STORAGE_BUFFER 6`；反射 `stage == 2`；入口从 `main` 改名 `compute_main`。
+- **差异 1（D-5 作废）**：D3D12 不用根 UAV 描述符，而是**一个 compute 根签名 + 两张描述符表**
+  （CBV b0 = `$Globals`；UAV 表 u0..u3；SRV 表 t0..t3）。根描述符没有「必须有效」的约束，而描述符表每个槽都必须
+  写一个**有效**视图（见 50.3）。
+- **差异 2（D261）**：计算 PSO 的目标是 **`cs_5_1`**，不是设计里的 `cs_5_0`。shim 发的是 `register(u0, space0)`，
+  fxc 对 5.0 报 `X3721: space is only supported for shader targets 5.1 and higher`。
+- **差异 3（D262）**：**可写/可读写的 storage image 在 GLSL ES 3.00 里受格式限制**：`layout(rgba32f)` 的 image 必须
+  带 `readonly` 或 `writeonly`；`read_write` 只能用在 `r32f` / `r32i` / `r32ui`（ESSL 3.00 §4.10）。
+  glslang 拒绝时给的是 `'rgba32f' : format requires readonly or writeonly memory qualifier`，而两者都不写则报
+  `image variables not declared 'writeonly' and without a format layout qualifier : not supported with this profile: es`。
+  验收 demo 因此用 **`r32f` 读写**验「写后读」，并把「`rgba32f` 读写」当作 upload 必须**拒绝**的负例（E7）。
+- **差异 4（D263）**：每个 storage image 一律进 UAV（`SPVC_COMPILER_OPTION_HLSL_NONWRITABLE_UAV_TEXTURE_AS_SRV`
+  保持 FALSE）：`readonly image2D` 在 HLSL 侧也会是 `RWTexture2D`，否则 HLSL 与 SPIR-V 的绑定类型对不上。
+- **差异 5（D264）**：`s3d_compute_available(NULL)` 回答 **1**——`Context3DNative.isComputeSupported()` 是**上下文存在之前**
+  的静态能力查询，答案只能是后端属性；带 ctx 时再查 `device != NULL && computeRootSig != NULL`。
+- **锚点（D265）**：`as_shader_ensure_compute` 是「让这个 compute 程序成为 live」的唯一入口，`bindStorageTexture` /
+  `bindStorageBuffer` / `dispatch` / `setUniform(stage 2)` 都先调它；`s3d_compute_use` 只在**程序真的换了**时清掉
+  上一程序的 storage 绑定与暂存 `$Globals`，且**先 use 后记绑定**，所以换程序不会抹掉新程序的绑定。
+- `useProgram` 收到 compute 程序抛 `ArgumentError 2004`；`drawTriangles` / `drawTrianglesInstanced` 同样
+  （`a compute program cannot be drawn -- call dispatch(program, ...)`）；`bindTexture` 对 compute 程序抛
+  `a compute program has no samplers -- bind storage images with bindStorageTexture`。
+- compute 程序里的 `sampler2D` 在 upload 时就被拒（`texture sampling is not supported in a compute shader`）；
+  未知的 storage image / buffer 名抛 `ArgumentError 2008`；显式 uniform block 在 compute 通道上被拒（根签名只有一个
+  CBV，留给 `$Globals`）；负的组数抛 `ArgumentError 2004`；dispatch 时没绑的 storage image / buffer 报出 u/t 槽号与名字。
+
+### 50.2 D3D12 臂（`vendor/stage3d_d3d.cc`）与三个坑
+
+- 新常量 `S3D_MAX_CIMG 4` / `S3D_MAX_CSBUF 4` / `S3D_MAX_CPROGS 16` / `S3D_CROOT_CB 0` / `S3D_CROOT_UAV 1` /
+  `S3D_CROOT_SRV 2` / `S3D_KIND_STORAGE_IMAGE 5` / `S3D_KIND_STORAGE_BUFFER 6`；`S3DCProg` LRU 16 格（key + FNV-1a
+  内容哈希，与图形阶段缓存同法）；`S3DStorageBuf` 只增不减的上传堆原始 SRV（旧资源 defer-release）。
+- **R135（设备被移除，已修）**：`CreateUnorderedAccessView(NULL, NULL, NULL, h)`（NULL 资源 + NULL 描述）与
+  非 `SHADER_VISIBLE` 堆上的 `GetGPUDescriptorHandleForHeapStart` 都会把设备打掉（`0x887a0001`，PSO 创建报
+  `0x887a0005`）。**描述符表的每个槽都必须有有效视图**：未用的 UAV 槽填一张懒建的 1×1 `rgba32f` `uavDummy`，
+  未用的 buffer 槽填常零 256 B 的 `zeroBuf`。
+- **R136（共享反射指针，已修）**：`c->nr` 是图形与 compute 共用的反射指针，图形 `s3d_use` 会覆盖它；`s3d_compute_use`
+  的快路径原本只在**程序切换**时恢复 `c->nr`，于是「先出现一次图形 draw，再写 compute uniform」得到
+  `compute uniform 'uSub' (slot 1): compute uniform: no compute program is live`。改为每次 use 都恢复
+  `c->nr = e->native`，且 `s3d_compute_uniform` 直接由 `c->computeLive` 取反射（不读 `c->nr`）。
+- 一次 dispatch 记录在**自己的批**里：先闭掉打开的图形批（前面的 draw 必须先提交），再把绑定的所有 storage image
+  转到 `UNORDERED_ACCESS`，`$Globals` 暂存进**片元 CB 环**（compute 只有一个阶段），一次写满 8 个描述符槽，
+  `SetComputeRootSignature` + CBV + 两张表 + `SetPipelineState` + `Dispatch`，再把 image 转回
+  `PIXEL_SHADER_RESOURCE`（保持「帧内纹理默认状态」的不变式）并解绑 compute 根签名。
+- 文本的 UAV 能力由 `D3D12_FEATURE_DATA_D3D12_OPTIONS.TypedUAVLoadAdditionalFormats` 查得并记在 `c->typedUavLoad`。
+- `ASC_COMPUTE_DEBUG=1`：每次 dispatch 后 `s3d_wait_idle` 并打 `S3DC dispatch %dx%dx%d removed=0x%08lx` +
+  InfoQueue 全量消息（调试期靠它定位 R135）。
+
+### 50.3 Metal / WebGL2 臂
+
+- **Metal（源码对齐，未实跑——R131 / D-7 不变）**：`S3DComputeProg`（`newComputePipelineStateWithFunction`）、
+  `newLibraryWithSource` + `compute_main`；纹理 usage 对非深度纹理加 `MTLTextureUsageShaderWrite`；同一个
+  `c->batch` 里开 `computeCommandEncoder`，`setBytes:` / `setBuffer:` / `setTexture:` 铺 32 槽后
+  `dispatchThreadgroups:threadsPerThreadgroup:`；`s3d_unbind_texture_everywhere` 与 `s3d_destroy` 同步清理。
+  **本机无 macOS 工具链，未编译未运行。**
+- **WebGL2（明确不支持，D260）**：六个符号齐备；`s3d_compute_available` 恒 0；`s3d_compute_use` / `uniform` /
+  `bind_storage_buffer` / `dispatch` 返回 0 并写「WebGL2 has no compute stage」；`as_shader_translate_compute_program`
+  在 `ASC_S3D_GLSL` 下直接报 `WebGL2 has no compute stage`，不调用只链接在原生侧的 `asc_shader_translate_compute`。
+  **本机无 emsdk，未编译未运行。**
+
+### 50.4 验收：`apps/compute-m43/`（D3D12 真机 A0–E8 全 PASS）
+
+- 文件骨架同 `tonemap-m41`（app.xml / build.sh / features= `native-shader` / extra-roots = `NativeShaderRenderer`）。
+- 读回沿用 32F + 两字节打包（`FS_PACK` 的 `uPair` 0/1/2 → `blitPack()` → `drawToBitmapData`，按 hi + lo/255 重建，
+  容差 1e-3）。
+- 检查组：**A** 能力查询 / upload（`localSize=4x4x1`）/ `imageStore` 逐通道读回（1.02, 0.55, 0.35 与 1.07, 0.57, 0.74）；
+  **B** `r32f` 读写链（6.5 → 6.75 → 7.0 → 11.0，含同一次 dispatch 内的写后读）；**C** 只读 storage buffer
+  （`layout(std430, binding = 0) readonly buffer Weights { vec4 w[16]; }`，读 `w[3*4+2]` 与 `w[0]`）；
+  **D** compute ↔ 图形双向交接（graphics→compute→graphics）；**E** 报错路径（useProgram 2004 / drawTriangles 2004 /
+  未知名字 2008 / sampler 在 upload 被拒 / 未绑存储图被拒并报出绑定名 / 负组数 2004 / `rgba32f` 读写被拒 /
+  一串报错之后通道仍能 dispatch，结果 = 8.0）。
+
+### 50.5 M5：`ocean-m34` 的 FFT 搬上 compute（opt-in）
+
+- `CS_FFT` = `assets/ocean/sim_fft.frag` 的同一段 Stockham 基 2 蝶形，写成 GLSL ES 3.00 compute：
+  `layout(local_size_x = 16, local_size_y = 16) in;`（**必须同时声明 `precision highp image2D;`**，否则 glslang 报
+  `'sampler/image' : type requires declaration of default precision qualifier`），`texelFetch → imageLoad`、
+  `out0/out1 → imageStore`、`gl_FragCoord.xy → gl_GlobalInvocationID.xy`，`uIn0/uIn1`（binding 0/1，readonly）与
+  `uOut0/uOut1`（binding 2/3，writeonly）四张 `rgba32f`，`uSub` / `uVertical` 为 int 标量 uniform。
+- `OceanM34`：默认仍走 render pass（`_useComputeFft = false`）；**按 C 键切换**（`Stage3DApp.keys.justPressed(67)`），
+  启动时打印 `compute FFT ready: local_size 16x16 (16^2 groups per stage); press C to toggle, default render pass`；
+  能力查询为 false 或 upload 失败时打印原因并留在 render pass（不静默）。
+- **A/B 自检**：取 cascade 0 的实时 `_fftA[0]`，把**整条 16 级**（2 轴 × 8 蝶形，ping-pong 两对临时目标）
+  render pass 链与 compute 链各算一遍，逐通道求 `max |a − b|`（`DIFF_FS` 写 `|a-b|*255` 夹到 1，8-bit 回读）→
+  **0.00e+0（逐 texel 相同）**。另把 `_useComputeFft` 临时改为 true 实跑：整帧全部自检读数与 render pass 运行**逐项相同**
+  （位移 −10.00..10.00 / mean 2.944、caustics mean 0.225、auto exposure 120.5 / 68.6 等），随后改回 false 复编。
+- `ocean-m34` 自检 **11/11 PASS**（原 10 项 + 新 A/B 1 项）。
+
+### 50.6 单测与未做
+
+- 新组 `native-shader/compute`（`test/unit/native-shader.ts`）：shim 的 kind 编号 / compute 入口 / `local_size[3]`、
+  AS3 面与六个 C 缝符号、门控（默认构建不发射任何 compute 体）、三条「compute 不是图形程序」的拒绝、三臂符号齐全、
+  `cs_5_1`、`uavDummy`、WebGL2 拒绝文本。`node --test --test-name-pattern='native-shader/' test/unit/native-shader.ts` → 7/7。
+- 未做（与 §49 的范围一致）：异步队列 / 间接派发 / subgroup / 计算阶段里的采样器 / 可写 storage buffer /
+  顶点片元阶段的 storage 读写；kit 未加高层 compute 类（按 §49.4 的约定，等第二个负载再抽）。
+- **R137**：`precision highp image2D;` 必须与 `precision highp float;` 一起写在 compute 源开头。
+- **R138**：`layout(rgba32f)` 的 image 必须 `readonly` 或 `writeonly`；读写只能 `r32f` / `r32i` / `r32ui`。
+- **D266**：compute 的 `$Globals` 复用片元 CB 环（compute 只有一个阶段），不新开 CB 区域。
+- **D267**：`ocean-m34` 的 compute FFT 是 **opt-in**（C 键）；默认产物与 M34 完全同构。

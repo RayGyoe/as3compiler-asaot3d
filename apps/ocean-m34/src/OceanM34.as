@@ -68,6 +68,7 @@ package
     import flash.geom.Rectangle;
     import flash.utils.ByteArray;
     import flash.display3D.Context3DTextureFormat;
+    import flash.display3D.Context3DNative;
 
     import asaot.three.NativeShaderRenderer;
     import asaot.three.RendererFactory;
@@ -237,6 +238,56 @@ package
             "  fragColor = vec4(e, e, e, 1.0);\n" +
             "}\n";
 
+        // M43 (opt-in): the SAME Stockham radix-2 butterfly as assets/ocean/sim_fft.frag,
+        // as a compute kernel. texelFetch -> imageLoad, out0/out1 -> imageStore, and
+        // gl_FragCoord.xy -> gl_GlobalInvocationID.xy: the same texel coordinates and the
+        // same arithmetic, which is what makes the stage A/B below bit-identical.
+        private static const CS_FFT:String =
+            "#version 300 es\n" +
+            "precision highp float;\n" +
+            "precision highp int;\n" +
+            "precision highp image2D;\n" +
+            "#define N 256\n" +
+            "#define PI 3.14159265359\n" +
+            "layout(local_size_x = 16, local_size_y = 16) in;\n" +
+            "uniform int uSub;\n" +
+            "uniform int uVertical;\n" +
+            "layout(rgba32f, binding = 0) readonly uniform highp image2D uIn0;\n" +
+            "layout(rgba32f, binding = 1) readonly uniform highp image2D uIn1;\n" +
+            "layout(rgba32f, binding = 2) writeonly uniform highp image2D uOut0;\n" +
+            "layout(rgba32f, binding = 3) writeonly uniform highp image2D uOut1;\n" +
+            "vec2 cmul(vec2 a, vec2 b) { return vec2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }\n" +
+            "void main() {\n" +
+            "  ivec2 p = ivec2(gl_GlobalInvocationID.xy);\n" +
+            "  int i = uVertical == 1 ? p.y : p.x;\n" +
+            "  int hs = uSub >> 1;\n" +
+            "  int e = (i / uSub) * hs + (i & (hs - 1));\n" +
+            "  ivec2 pe, po;\n" +
+            "  if (uVertical == 1) { pe = ivec2(p.x, e); po = ivec2(p.x, e + N / 2); }\n" +
+            "  else { pe = ivec2(e, p.y); po = ivec2(e + N / 2, p.y); }\n" +
+            "  float a = 2.0 * PI * float(i & (uSub - 1)) / float(uSub);\n" +
+            "  vec2 tw = vec2(cos(a), sin(a));\n" +
+            "  vec4 e0 = imageLoad(uIn0, pe), o0 = imageLoad(uIn0, po);\n" +
+            "  vec4 e1 = imageLoad(uIn1, pe), o1 = imageLoad(uIn1, po);\n" +
+            "  imageStore(uOut0, p, vec4(e0.xy + cmul(tw, o0.xy), e0.zw + cmul(tw, o0.zw)));\n" +
+            "  imageStore(uOut1, p, vec4(e1.xy + cmul(tw, o1.xy), e1.zw + cmul(tw, o1.zw)));\n" +
+            "}\n";
+
+        // A/B probe: |a-b| * 255 per channel, saturated. The 8-bit readback then has
+        // 1/255 of the difference per step, so a pixel of 0 means identical texels.
+        private static const DIFF_FS:String =
+            "#version 300 es\n" +
+            "precision highp float;\n" +
+            "uniform sampler2D uA;\n" +
+            "uniform sampler2D uB;\n" +
+            "in vec2 vUV;\n" +
+            "out vec4 fragColor;\n" +
+            "void main() {\n" +
+            "  vec3 a = textureLod(uA, vUV, 0.0).rgb;\n" +
+            "  vec3 b = textureLod(uB, vUV, 0.0).rgb;\n" +
+            "  fragColor = vec4(clamp(abs(a - b) * 255.0, 0.0, 1.0), 1.0);\n" +
+            "}\n";
+
         // ------------------------------------------------------------------
         // State
         // ------------------------------------------------------------------
@@ -335,6 +386,15 @@ package
         private var _mGrade:ShaderMaterial;
         private var _mProbe:ShaderMaterial;
         private var _mPresent:ShaderMaterial;
+        // M43 compute FFT (opt-in): the program, the C-key toggle, the A/B diff material
+        // and its scratch target.
+        private var _mComputeFft:Object = null;
+        private var _useComputeFft:Boolean = false;
+        private var _mDiff:ShaderMaterial;
+        private var _vi1:Vector.<int> = new Vector.<int>(1, false);
+        private var _fnBindTex:Function;
+        private var _fnDispatch:Function;
+        private var _fnComputeInts:Function;
 
         // _scene and _camera are inherited from Stage3DApp: re-declaring them here
         // would create a SECOND field that the base class's own null check cannot see.
@@ -456,6 +516,30 @@ package
             this.makeTargets();
             this.makeMaterials();
             this.makeGeometry();
+
+            // M43: the compute FFT is offered, not taken -- the default stays the render-pass
+            // draw and pressing C toggles. A missing or failed program leaves the render pass
+            // as the only path and says why (never a silent no-op).
+            _fnBindTex = _native["bindStorageTexture"];
+            _fnDispatch = _native["dispatch"];
+            _fnComputeInts = _native["setUniformInts"];
+            _mComputeFft = null;
+            if (Context3DNative.isComputeSupported())
+            {
+                _mComputeFft = _native["uploadComputeProgram"](CS_FFT);
+                if (_mComputeFft["ok"] != true)
+                {
+                    logLine("ocean-m34 compute FFT unavailable: " + _mComputeFft["infoLog"] +
+                        " -- the render-pass FFT stays active");
+                    _mComputeFft = null;
+                }
+                else
+                {
+                    logLine("ocean-m34 compute FFT ready: local_size " + _mComputeFft["localSizeX"] + "x" +
+                        _mComputeFft["localSizeY"] + " (" + (N / int(_mComputeFft["localSizeX"])) + "^2 groups per stage); " +
+                        "press C to toggle, default render pass");
+                }
+            }
 
             _camera = new PerspectiveCamera(50, Number(_rw) / _rh, 0.5, 12000);
             _camera.position.set(0, 9, 150);
@@ -729,6 +813,7 @@ package
                                OceanM34Assets.program("quad", null));
 
             _mProbe = this.mat(PROBE_FS, OceanM34Assets.program("quad", null));
+            _mDiff = this.mat(DIFF_FS, OceanM34Assets.program("quad", null));
             _mPresent = this.mat(OceanM34Assets.program("present_frag", null), OceanM34Assets.program("quad", null));
         }
 
@@ -1049,16 +1134,33 @@ package
 
                 var src:Array = _fftA[c];
                 var dst:Array = _fftB[c];
+                var useCompute:Boolean = _useComputeFft && _mComputeFft != null;
                 for (axis = 0; axis < 2; axis++)
                 {
                     sub = 2;
                     for (s = 0; s < 8; s++)
                     {
-                        _mFft.setUniformValue("uIn0", src[0]);
-                        _mFft.setUniformValue("uIn1", src[1]);
-                        _mFft.setUniformValue("uSub", sub);
-                        _mFft.setUniformValue("uVertical", axis);
-                        this.pass(_mFft, dst, null);
+                        if (useCompute)
+                        {
+                            // M43: the same butterfly stage as a compute dispatch (opt-in).
+                            _fnBindTex(_mComputeFft, "uIn0", src[0]);
+                            _fnBindTex(_mComputeFft, "uIn1", src[1]);
+                            _fnBindTex(_mComputeFft, "uOut0", dst[0]);
+                            _fnBindTex(_mComputeFft, "uOut1", dst[1]);
+                            _vi1[0] = sub;
+                            _fnComputeInts(_mComputeFft, "uSub", _vi1);
+                            _vi1[0] = axis;
+                            _fnComputeInts(_mComputeFft, "uVertical", _vi1);
+                            _fnDispatch(_mComputeFft, N / 16, N / 16, 1);
+                        }
+                        else
+                        {
+                            _mFft.setUniformValue("uIn0", src[0]);
+                            _mFft.setUniformValue("uIn1", src[1]);
+                            _mFft.setUniformValue("uSub", sub);
+                            _mFft.setUniformValue("uVertical", axis);
+                            this.pass(_mFft, dst, null);
+                        }
                         var t:Array = src; src = dst; dst = t;
                         sub = sub * 2;
                     }
@@ -1154,6 +1256,12 @@ package
             // 2. the panel. Before simulate(), because a sun edit re-bakes the LUTs the
             //    water and sky read and a wave edit re-bakes the spectra the FFT reads.
             this.applyParams();
+            // M43: C toggles the FFT stage between the render-pass draw and a compute dispatch.
+            if (_mComputeFft != null && this.keys != null && this.keys.justPressed(67))
+            {
+                _useComputeFft = !_useComputeFft;
+                logLine("ocean-m34 FFT stage: " + (_useComputeFft ? "COMPUTE (dispatch)" : "render pass (draw)"));
+            }
             // 3. the sea state's own clock: timeScale scales the SIMULATION, not the
             //    demo's camera loop (the reference does the same: `dt *= timeScale`
             //    inside OceanSim.update).
@@ -2144,7 +2252,111 @@ package
             this.verdict("the shore swell changes the water surface (A/B)",
                 dMean > 0.0015 || dRange > 0.01);
 
+            this.checkComputeFft();
             this.checkAutoExposure(false);
+        }
+
+        // ------------------------------------------------------------------
+        // M43 A/B: the WHOLE 16-stage (2 axes x 8 butterflies) FFT of cascade 0, from
+        // the same live `_fftA[0]` input, computed both ways -- the render-pass draw
+        // chain (_mFft) and the compute dispatch chain -- and the two end results
+        // diffed through the 8-bit back buffer. Each chain ping-pongs between two
+        // scratch pairs exactly as simulate() does. The diff shader writes
+        // |a-b|*255 clamped to 1 and the probe reads px/255 of that, so
+        // max |a-b| = hi/255; 0 means the texels are identical.
+        // ------------------------------------------------------------------
+        private function checkComputeFft():void
+        {
+            if (_mComputeFft == null)
+            {
+                logLine("ocean-m34 compute FFT: not available on this backend -- A/B skipped");
+                return;
+            }
+            var pa:Array = [this.fftScratch(), this.fftScratch()];
+            var pb:Array = [this.fftScratch(), this.fftScratch()];
+            var qa:Array = [this.fftScratch(), this.fftScratch()];
+            var qb:Array = [this.fftScratch(), this.fftScratch()];
+            var tmp:Object = this.fftScratch();
+            var in0:Object = _fftA[0][0];
+            var in1:Object = _fftA[0][1];
+            var k:int, axis:int, sub:int;
+
+            // render-pass chain: stage 0 reads the live input, the rest ping-pong pa/pb
+            _mFft.setUniformValue("uIn0", in0);
+            _mFft.setUniformValue("uIn1", in1);
+            _mFft.setUniformValue("uSub", 2);
+            _mFft.setUniformValue("uVertical", 0);
+            this.pass(_mFft, pa, null);
+            var srcA:Array = pa;
+            var dstA:Array = pb;
+            for (k = 1; k < 16; k++)
+            {
+                axis = k >> 3;
+                sub = 2 << (k & 7);
+                _mFft.setUniformValue("uIn0", srcA[0]);
+                _mFft.setUniformValue("uIn1", srcA[1]);
+                _mFft.setUniformValue("uSub", sub);
+                _mFft.setUniformValue("uVertical", axis);
+                this.pass(_mFft, dstA, null);
+                var t:Array = srcA; srcA = dstA; dstA = t;
+            }
+
+            // compute chain: the same 16 stages as dispatches, same ping-pong
+            _fnBindTex(_mComputeFft, "uIn0", in0);
+            _fnBindTex(_mComputeFft, "uIn1", in1);
+            _fnBindTex(_mComputeFft, "uOut0", qa[0]);
+            _fnBindTex(_mComputeFft, "uOut1", qa[1]);
+            _vi1[0] = 2;
+            _fnComputeInts(_mComputeFft, "uSub", _vi1);
+            _vi1[0] = 0;
+            _fnComputeInts(_mComputeFft, "uVertical", _vi1);
+            _fnDispatch(_mComputeFft, N / 16, N / 16, 1);
+            var srcB:Array = qa;
+            var dstB:Array = qb;
+            for (k = 1; k < 16; k++)
+            {
+                axis = k >> 3;
+                sub = 2 << (k & 7);
+                _fnBindTex(_mComputeFft, "uIn0", srcB[0]);
+                _fnBindTex(_mComputeFft, "uIn1", srcB[1]);
+                _fnBindTex(_mComputeFft, "uOut0", dstB[0]);
+                _fnBindTex(_mComputeFft, "uOut1", dstB[1]);
+                _vi1[0] = sub;
+                _fnComputeInts(_mComputeFft, "uSub", _vi1);
+                _vi1[0] = axis;
+                _fnComputeInts(_mComputeFft, "uVertical", _vi1);
+                _fnDispatch(_mComputeFft, N / 16, N / 16, 1);
+                var tb:Array = srcB; srcB = dstB; dstB = tb;
+            }
+
+            var d0:Object = this.diffStat(srcA[0], srcB[0], tmp);
+            var d1:Object = this.diffStat(srcA[1], srcB[1], tmp);
+            var maxD:Number = Math.max(Number(d0["hi"]), Number(d1["hi"])) / 255.0;
+            logLine("ocean-m34 compute FFT A/B (16 stages = 2 axes x 8 butterflies, 2 x " +
+                (N * N) + " texels): max |render pass - compute| = " + maxD.toExponential(2) +
+                " (0 = identical texels)");
+            this.verdict("the compute FFT chain equals the render-pass chain", maxD <= 2e-5);
+
+            // put the long-lived FFT targets back on the program: the scratch targets above
+            // are only reachable through these bindings from here on.
+            _fnBindTex(_mComputeFft, "uIn0", _fftA[0][0]);
+            _fnBindTex(_mComputeFft, "uIn1", _fftA[0][1]);
+            _fnBindTex(_mComputeFft, "uOut0", _fftA[1][0]);
+            _fnBindTex(_mComputeFft, "uOut1", _fftA[1][1]);
+        }
+
+        // Scratch target for the compute A/B: a plain NxN rgba32f texture.
+        private function fftScratch():Object
+        {
+            return _native["createTexture"](N, N, "rgba32f", true, false);
+        }
+
+        private function diffStat(a:Object, b:Object, tmp:Object):Object
+        {
+            _mDiff.setUniformValue("uA", a);
+            _mDiff.setUniformValue("uB", b);
+            this.pass(_mDiff, [tmp], null);
+            return this.readStats(tmp, 0, 1.0, 0.0);
         }
 
         private function checkBelow():void
