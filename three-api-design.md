@@ -412,6 +412,8 @@ bufferViews → accessors → primitives → meshes → nodes → scene），不
 - ~~`KHR_texture_transform`~~ → **已补齐**（L3/D166，§31.8）；`KHR_materials_*`（clearcoat/transmission/ior/…）、`EXT_mesh_gpu_instancing` 仍不落。
 - 透明：`alphaMode` 的 `transparent`/`opacity`/`depthWrite` 已按 API 形状写入材质，但 seam 的标准程序
   尚未做 alpha test/混合 pass，因此 **BLEND/MASK 的视觉结果与 OPAQUE 相同**（诚实声明，不静默）。
+  - **订正（M10，§15.2）**：AGAL 标准程序此后已落透明 pass（`AGALRenderer.as:822-827` / `:889-897`）与 `alphaTest`
+    （`:1687`），BLEND/MASK 不再与 OPAQUE 相同；仍开着的透明相关余项见 §45.4。
 
 ### 13.1 emissive / AO 采样槽（M8 后续补齐）
 
@@ -5078,3 +5080,84 @@ seam 侧（`NativeShaderRenderer.as`）：
 - **R131**：`layout(location = N)` 的自定义属性名必须能在 geometry 里按名找到（`_bindAttributes` 先查名），
   否则声明顺序兜底会把它错绑成 `color` 并静默读 0；**Metal / WebGL2 臂本轮只做了源码对齐，未实跑**
   （本机无 macOS 工具链、无 emsdk）。
+
+## 45. E 方向能力盘点：GPU 通用计算 / kit 实例化 API / 三端登记余项（2026-12-27，无代码改动）
+
+E 方向（引擎功能面增强）的第一轮先做**盘点**：不排期、不写代码，把「增强待做」表与本文各里程碑「明确不落」里
+还开着的项对着活树核一遍，给出**现状证据 / 成本 / 本机可验证性 / 建议顺序**。方法：对三臂后端、编译器前端、
+seam、kit 做全量正则扫描（`compute|dispatch|transform feedback|storage buffer|RWTexture|atomic`、
+`InstancedMesh|InstancedBuffer(Geometry|Attribute)`、`ToneMapping`），再回 §13 / §15.4 / §16.8 … §37.8 / §35.8
+逐条核对；凡是后来已经补上的旧口径，一并在 §45.4 订正。
+
+### 45.1 GPU 通用计算：引擎侧**零基础设施**（未排期；成本高；本机只能验 D3D12 一臂）
+
+| 面 | 现状（活树证据） |
+|---|---|
+| 交叉编译 | `as3compiler/vendor/shader_compiler.cc:160-161` 只建 `EShLangVertex` + `EShLangFragment` 两个 `TShader`，产物是 VS+FS 一对；`normalize_msl_param_refs` 与 HLSL `row_major` 补丁都按这对阶段写。compute 需要第三个入口（`glCompute` → MSL `kernel` / HLSL `cs_5_0`）与新的反射种类 |
+| AS3 面 | `Context3DNative` / `NativeProgram3D`（`as3compiler/src/emit.ts:29734` 起）只有 `vertexSource` / `fragmentSource`（`:29784`）；`as_s3d_native_*` 只有 `use / uniform / block / bind_texture / set_sampler_state / set_targets / layout` 七个助手，**没有** storage buffer / storage texture / atomic 的绑定面 |
+| D3D12 臂 | `vendor/stage3d_d3d.cc` 只有图形 PSO 路径：无 `Dispatch`、无 compute root signature、无 UAV 状态转换（`:4163` 只在一句注释里提到「mip 生成可选 compute pass」） |
+| Metal 臂 | `vendor/stage3d_glue.mm` 无 `computeCommandEncoder` / `newComputePipelineState`（0 命中） |
+| WebGL2 臂 | `vendor/stage3d_webgl.cc` 0 命中——**WebGL2 没有 compute shader**。若改走 transform feedback：WebGL2 支持，但 Metal / D3D12 没有同形写法，而且 `native-shader` 的「两端同一份 GLSL」契约会被打破 |
+
+**结论**：不建议本轮立项。动机是有的（ocean-m34 的 4 级 FFT 全靠渲染目标多趟 pass；D3D12 的 mip 生成是逐级
+render pass；粒子 / 模拟噪声也能用），但动它等于新开一条「compute 通道」（第三个着色器阶段、storage 绑定模型、
+三臂 dispatch、资源屏障），且本机无 macOS 工具链（Metal 只能源码对齐）、无 emsdk（web 臂不可跑）。
+真要做，先写设计文档（对标 `as3compiler/docs/zh-cn/native-shader-plan.md`）：从 `Context3DNative.createComputeProgram`
++ storage texture 写（一进一出两张 RGBA32F 就够 FFT 用），D3D12 验收、Metal 只对齐。
+
+### 45.2 kit 的实例化公共 API：引擎与 seam 已就绪，**缺的只有 kit 的公开类**（建议优先）
+
+| 层 | 现状 |
+|---|---|
+| 引擎 | 阶段 497 已落 E6 每流步长：`s3d_set_vertex_divisor`（三臂）、`Context3DNative.setVertexDivisor(index, divisor)`、`drawTrianglesInstanced(...)`（§44、`as3compiler/docs/zh-cn/native-shader.md` §6.24） |
+| seam | `BufferAttribute.divisor`（`kit/asaot/three/core/BufferAttribute.as:39`）；`NativeShaderRenderer._bindAttributes` 对 `divisor > 0` 的属性按名字绑流、置步长 1、以 `attr.count` 为实例数（`seam/asaot/three/NativeShaderRenderer.as:868-870`），`:236-238` 走 `drawTrianglesInstanced`。**只有 native 通道读它**，`AGALRenderer` 不看 |
+| kit | `objects/` 只有 `Bone / Group / LineSegments / Mesh / Skeleton / SkinnedMesh`；**没有** `InstancedBufferAttribute`、`InstancedBufferGeometry`、`InstancedMesh`。`ObjectLoader.as:13` 把 `InstancedMesh` 列为不支持；`GLTFLoader` 不认 `EXT_mesh_gpu_instancing`（§13 明确不落）。全仓 `.divisor` 只出现在 `apps/nyc-m36/src/city/{DynMesh,CityNative}.as` 与 seam——nyc 是直接用 seam 类手搭几何，没经过 kit 公共类 |
+| AGAL 路径 | Stage3D / AIR **没有**实例化 API ⇒ `AGALRenderer` 无法按每实例步长画，只能「CPU 展开成合并几何」（`kit/asaot/three/utils/BufferGeometryUtils.mergeGeometries` 已有）或明确拒绝 |
+
+需要拍板的两点：
+1. **AGAL 路径行为**：(a) 一次性诊断 + native-only；(b) 首次绘制时 CPU 烘成合并几何缓存（内存 = 实例数 × 顶点数，脏了重烘）。
+2. **每实例矩阵的属性形状**：引擎侧 `_formatOf` 只到 `FLOAT_4` ⇒ `mat4` 要拆成 4 个 `vec4` 属性（如 `iRow0..iRow3`，
+   或沿用 nyc 的 `iXform`/`iSize` 打包约定）；shader 侧 `mat4 m = mat4(iRow0, iRow1, iRow2, iRow3);`。
+
+建议范围（一轮可完）：`InstancedBufferAttribute`（继承 `BufferAttribute`，`meshPerAttribute`）、`InstancedBufferGeometry`
+（`instanceCount`）、`InstancedMesh`（`instanceMatrix`、`setMatrixAt`、`count`、`instanceMatrix.needsUpdate` → 拆 4 行写回
+`iRow0..3`）、`NativeShaderRenderer` 接受 instanced geometry（今天已能，只差公开类与命名约定）。验收：D3D12 native +
+`ASC_GPU_DUMP` 回读；`AGALRenderer` 行为按拍板结果写诊断或烘焙。
+
+### 45.3 色调映射族：AGAL 路径只有 No / Linear / ACES；native 通道没有共享实现（成本低-中，建议第二）
+
+| 现状 | 证据 |
+|---|---|
+| `AGALRenderer` 只有 `NoToneMapping(0) / LinearToneMapping(1) / ACESFilmicToneMapping(2)`；setter 把 `> 2` 归一成 No（`seam/asaot/three/AGALRenderer.as:1487-1503`）；片元片段由 `_toneSnippet` 生成（`:1633` 起），`_toneVec[0]` 存预缩放 exposure | §15.1 R14、§15.4「M10 明确不落」：Reinhard / Cineon / AgX / Neutral 登记未做 |
+| kit 没有 `Constants` 文件，ToneMapping 常量只在 `AGALRenderer` 静态常量上（three.js 在 `THREE` 命名空间） | kit 全量 grep `ToneMapping` 零命中 |
+| native 通道（`ShaderMaterial`）**不处理** tone mapping：作者自己写。nyc-m36 把 ACES 抄进 `apps/nyc-m36/src/city/CityNative.as:195-205`（`ACES_IN` / `ACES_OUT` / `acesFilmic`） | 抄一份要复一份；没有可共享的 GLSL 片段 |
+| 参考口径 | three.js r187 `tonemapping_pars_fragment.glsl.js`：Reinhard、Cineon、AgX（需 2×3 矩阵 + 曲线近似）、Neutral（Khronos PBR Neutral）；AGAL 指令预算 400（§15.4）容得下 |
+
+建议范围：AGAL 路径补 Reinhard / Cineon（纯公式；Reinhard 另有 white point 口径要与 exposure 对齐）＋ 按 three.js 源码逐行移植
+AgX / Neutral 并做 AGAL 常数表；native 通道加一份 kit 级 GLSL 片段常量（如 `ShaderChunks.TONEMAP_ACES` 等）供 `ShaderMaterial`
+拼字符串。验收：渐变球 / HDR 阶梯与公式（或 three.js 参考值）逐像素比对；native 通道 `ASC_GPU_DUMP`。
+
+### 45.4 登记余项里已经落地或已过时的口径（文档订正，不立项）
+
+- §13（M8 明确不落）末条写「seam 的标准程序尚未做 alpha test / 混合 pass，因此 BLEND/MASK 的视觉结果与 OPAQUE 相同」——
+  **已过时**：M10 落了透明 pass（`AGALRenderer.as:822-827` 拆表、`:889-897` 距离降序、`:2723-2732` 按 `material.blending` 设因子、不写深度）
+  与 `alphaTest`（`:1687` `alphaTestSnippet`，`kil` 四分量填 `a − alphaTest`）。§13 该条已加订正注。
+- §15.4「M10 明确不落」里：`renderOrder` / `groupOrder` 已在 M19（§24.4）；`blending` 多态已在 M19（§24.3，`AGALRenderer.as:4428-4457`，
+  CustomBlending 一次性诊断）。仍然开着的是：`ALPHA_TO_COVERAGE`（AGAL 无 `fwidth`）、透明材质的点光/聚光贡献（D50）、
+  `premultipliedAlpha`，以及 §45.3 的 Reinhard / Cineon / AgX / Neutral。
+- IBL：AGAL 路径用解析 `EnvBRDFApprox`，**不**采 DFG LUT（`AGALRenderer.as:38` / `:3767` 是决策不是欠账，保持不改）。
+
+### 45.5 其他仍开着的登记项（按「要不要做」粗分，不排期）
+
+**值得做、成本小**：`shadow.intensity`（§18.10：字段恒 1，`DirectionalLightShadow` 只有 `mapSize/bias/radius/normalBias/map/matrix`）。
+
+**要数据 / 大工程，先不动**：`PointLightShadow` / `SpotLightShadow`（采样槽不够，§18.10）；`SHADOWMAP_TYPE_VSM/PCF_SOFT`（400 指令 / 8 采样槽外，§18.10）；
+CSM；`colorWrite` / `stencilWrite` / `polygonOffset` / `alphaToCoverage` / `depthFunc`（§24.9：字段本就不存在，不会静默误导）；
+各向异性过滤、`MirroredRepeatWrapping` 退化（Stage3D 无状态，§22.8）；多 UV 集（§23.8）；线框 / 加色 pass 的雾（§25.9）；
+GPU 蒙皮 / GPU morph（§17.8，需相对常量寻址或 float 纹理，本后端没有）；hover 高亮与 `InstancedMesh/SkinnedMesh` 的 `raycast`（§19.7）；
+PMREM 语义的 CubeUV mip 链 / 真 LOD / 并行烘焙（§35.8：`PrefilterJob` 只分帧，128 px 单线程 4–17 ms）。
+加载器：Draco / meshopt / basisu / EXT_texture_webp / `EXT_mesh_gpu_instancing` / `KHR_materials_*`（§13）；`manager.abortController`（§31.7）；
+动画：`AdditiveAnimationBlendMode` / `warp` / `halt` / `Composite` / `uncache*`（§17.8）。
+
+**建议顺序**：① §45.2 kit 实例化公共 API（引擎/seam 已就绪、nyc 有现成参照、D3D12 可验）→ ② §45.3 色调映射族（AGAL + native 共享片段）→
+③ `shadow.intensity` 之类小项 → ④ GPU 通用计算先出设计文档再立项（Metal 只能源码对齐，web 臂不可跑）。
