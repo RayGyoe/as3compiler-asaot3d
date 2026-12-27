@@ -75,7 +75,7 @@ tools/publish-web.sh --no-build   # 推 gh-pages
 裁剪口径、四路验收信号与体积/发布细节见 [`docs/web-gallery.md`](docs/web-gallery.md)；`site/` 是
 构建产物（29 demo 时实测约 210 MB，随 demo 数增长），不入库。
 
-## 进度（PBR 收口 · D248–D249 ✅（IBL 间接项能量守恒 + 双路多散射）；M39 · 水下自动曝光调校 ✅；M38 · 海洋岸线波浪 ✅（shore map + swell）；M37 · 时间的尽头 ✅（原生通道 + HDR bloom）；M36 · NYC 中城 ✅（已切原生通道 + 原生阴影/反射）；M34 · Ultra-Water ✅；M30–M33 · 原生着色器通道 ✅）
+## 进度（M40 · kit 实例化公共 API ✅（`InstancedMesh` / `InstancedBufferAttribute` / `InstancedBufferGeometry`）；PBR 收口 · D248–D249 ✅（IBL 间接项能量守恒 + 双路多散射）；M39 · 水下自动曝光调校 ✅；M38 · 海洋岸线波浪 ✅（shore map + swell）；M37 · 时间的尽头 ✅（原生通道 + HDR bloom）；M36 · NYC 中城 ✅（已切原生通道 + 原生阴影/反射）；M34 · Ultra-Water ✅；M30–M33 · 原生着色器通道 ✅）
 
 | 里程碑 | 状态 |
 |---|---|
@@ -136,6 +136,7 @@ tools/publish-web.sh --no-build   # 推 gh-pages
 | 海洋岸线波浪（**M38**，2026-12-27） | ✅ `apps/ocean-m34/` 补上 §39.17 登记的岸线波浪（参照 `water/shoreMap.js`）：①**行程时间图**（D242/D243）——512²、跨度 1500 m（2.93 m/texel）的 8-bit 纹理，r/g 存 16-bit 行程时间、b 存深度，由 `seabedH` 找 228 个水陆邻接种子、Godunov 上风 fast sweeping 3 轮收敛（τ 最远 30.0 s），`BitmapData.setPixels` 打包上传（`flipY=false`/generateMipmaps=false/LinearFilter）；②**水面 shore 分支**（D244）——三列正弦涌浪 + Green 定律 shoaling `pow(10/max(h,0.35),0.25)` + 远端 fade + 破波上限 `0.62·h` + 岸带泡沫 + 破波白水光照，参数 `uShore/uShoreA/uShoreB`，面板新增 `shoreWaves` 复选框；③**同帧 A/B 自检**（D246）——`checkAbove` 内 Breakers 视图关/开岸线各读一次 `readStats`（`off mean 0.2981 [0..10.784]` vs `on 0.3708 [0..11.569]`，WebGL2 臂 0.3064/0.3555 也 PASS），8 条自检全 PASS；④**同轮修掉 D3D12 采样器表上限**（D245）——第 10 个片元采样器在 Windows 上被拒（`S3D_MAX_TEX` 8 vs Metal 16）导致水面 pass 整笔丢，编译器侧 `S3D_MAX_TEX 8→16`、`S3D_MAX_SMPLCFG 128→64` + `static_assert` 钉住 2048 描述符采样器堆（`as3compiler` 阶段四百九十二，`docs/zh-cn/native-shader.md` §6.19）；web 31/31 仍 PASS（`--only ocean-m34` 回归）。**未做**：水下段自动曝光调校（§39.17 另一条）。 |
 | 水下段自动曝光调校（**M39**，2026-12-27） | ✅ §39.17 最后一条「未做」收口，**根因不是测光**：auto 分支的测光因子 `key·2^-state` 已是绝对曝光，而 `drawPost` 又乘了固定路径的 `exposure × uwComp`（0.45 × 水下 0.55 = 0.2475），于是「key 0.18 水下近黑」其实是双重补偿——实测（固定 dt、帧 150 冻结）水面 60.8 对 103.0、水下 35.5 对 64.0。改法：`expoScale = auto ? p.exposure / OceanParams.FIXED_EXPOSURE : p.exposure`（新 `public static const FIXED_EXPOSURE = 0.45`）——auto 模式下 Exposure 滑杆是相对固定默认的补偿（0.45 = 中性），两模式都活，固定路径逐字未动；水下 look 0.55 留在 auto 路径（uw = 1.0 时 92.4 偏白）。新增两条自检 `checkAutoExposure(surface\|submerged)`（读回已 grade 的后缓冲，8 px 网格 luma；带 80..150 / 48..100，实测 108.1 / 66.5；验牙齿：改回旧写法 67.4 / 36.1 双红），总计 8 → **10 条自检全 PASS**；`probes/panel-params-m35` 加 3 钉（`FIXED_EXPOSURE` = 默认 exposure、`shoreWaves` 默认、describe 带 `shore=`/`auto=`），**105 项 ALL PASS**；web 臂回归 PASS。**没做**：与参照页并排比（参照已不在盘上）、巡航穿水面逐帧过渡、换 tone map（§42）。 |
 | PBR 收口（**D248–D249**，2026-12-27） | ✅ §34.5 三入口的收口：①直接漫反射的 `1 − F` **不是缺口**（r187 的 MeshStandardMaterial `specularColor` 恒 `0.04`，本来就是 `1 − F_004`）；②**D248** 间接漫反射（环境 + AmbientLight/probe，r187 两条 RE 共用）乘 `1 − single − multi`（`Fr = 0.04` 标量链，新 `indirectDiffuseEnergyBlock`，DFG 对从 stage 5.5 上移到 stage 5 顶）；③**D249** 多散射按 metalness 混两条路（新 `indirectMultiScatterBlock`，金属路 Fr 取反照率）。阴影 + tone + fog 变体 **310 → 342 / 400** 指令；探针 I1–I13（72 条 ALL PASS）；像素 A/B（`temp/probe-ibl`，只开 AmbientLight）153 → 151，预测 151.0；`walk-m26` D3D12 实跑正常。**未做**：R1a 贴图路径、`backgroundBlurriness` LOD（§43）。 |
+| 实例化公共 API（**M40**，2026-12-27） | ✅ §45.2 的建议落地（§46、D253–D255、R132）：kit 新增 `core/InstancedBufferAttribute`（`meshPerAttribute != 1` 抛 `ArgumentError`，恒 `divisor = 1`）、`core/InstancedBufferGeometry`（`instanceCount`，0 = 从属性派生）、`objects/InstancedMesh`（四条 `vec4` 列属性 `instanceMatrix0..3` + 可选 `instanceColor`，`setMatrixAt`/`getMatrixAt`/`setColorAt`/`getColorAt`，`count` 构造时定死、写它抛 `ArgumentError`）；seam：实例数取**每实例属性 count 的最小值**再被 `instanceCount` 压上限，AGAL 路径对 `InstancedMesh` + 非 `ShaderMaterial` **拒绝绘制并诊断**（绘制与阴影各一条，`_warnOnce`）；demo `apps/instancing-m40/` **18/18 PASS**（四个实例四处四色、`instanceCount = 2` 上限、矩阵/颜色往返、三种拒绝、3 行 `instanceColor` 缩到 3、AGAL 不画不抛），缺通道构建打印 `NO-CHANNEL` 退出 0 |
 
 > 数学库落地详情与每一条 three.js 出处见 `three-borrow-map.md` §1；API 形状见 `three-api-design.md`。
 
@@ -178,7 +179,7 @@ tools/publish-web.sh --no-build   # 推 gh-pages
 ./apps/<demo>/build.sh --run    # 构建后直接运行
 ```
 
-- 实现只有一份：`tools/build-demo.sh`。`apps/<demo>/build.sh` 是薄入口（现在 30 个 demo 各一份）。
+- 实现只有一份：`tools/build-demo.sh`。`apps/<demo>/build.sh` 是薄入口（现在 32 个 demo 各一份）。
 - **必须在仓库根跑**（相对资源路径与 `adl` 描述符解析都以此为基准）。
 - **额外源根写在 `apps/<demo>/class-paths`**（每行一个，相对仓库根，`#` 起注释；缺文件 = 没有额外源根）：
   构建脚本把同一份清单喂给两端（AOT `--as-class-path`，AIR `-source-path+=`），

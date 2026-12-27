@@ -149,6 +149,7 @@ package asaot.three
     import asaot.three.materials.MeshBasicMaterial;
     import asaot.three.materials.MeshStandardMaterial;
     import asaot.three.materials.ShaderMaterial;
+    import asaot.three.objects.InstancedMesh;
     import asaot.three.objects.LineSegments;
     import asaot.three.objects.Mesh;
     import asaot.three.scenes.Fog;
@@ -2071,7 +2072,21 @@ package asaot.three
                 // `if (object.castShadow)`). M7 drew every visible mesh, which
                 // made `castShadow` advisory and put receivers into the map
                 // themselves; M13 makes the flag authoritative.
-                if (mesh.visible && mesh.castShadow)
+                if (mesh is InstancedMesh)
+                {
+                    // M40: the AGAL shadow pass draws ONE mesh with the depth program
+                    // and has no instanced draw, so an InstancedMesh would cast the
+                    // shadow of a single un-transformed copy. Report once and skip; the
+                    // native shadow pass (nyc-m36's CityShadow) keeps its own casters.
+                    if (mesh.visible && mesh.castShadow)
+                    {
+                        this._warnOnce("instanced-shadow",
+                            "InstancedMesh '" + AGALRenderer.labelOf(mesh.material) + "' does not cast an AGAL " +
+                            "shadow (the AGAL shadow pass has no instanced draw); set castShadow = false or use " +
+                            "the native shadow pass");
+                    }
+                }
+                else if (mesh.visible && mesh.castShadow)
                 {
                     var geometry:BufferGeometry = mesh.geometry;
                     if (geometry != null)
@@ -3141,6 +3156,21 @@ package asaot.three
             if (position == null) return;
 
             var material:Material = mesh.material;
+
+            // M40 (kit instancing, three-api-design.md §46): an InstancedMesh needs
+            // the native channel's per-instance step rate. There is no instancing on
+            // the AGAL path at all (Stage3D has no such API), and drawing the base
+            // geometry once would be a silently wrong picture -- one quad where the
+            // caller placed a crowd. Report once and skip. (A ShaderMaterial goes on
+            // below: NativeShaderRenderer draws it instanced.)
+            if (mesh is InstancedMesh && !(material is ShaderMaterial))
+            {
+                this._warnOnce("instanced-agal",
+                    "InstancedMesh '" + AGALRenderer.labelOf(material) + "' needs a ShaderMaterial on the native " +
+                    "shader channel; the AGAL path cannot step a stream per instance, so it is not drawn " +
+                    "(drawing the base geometry once would show one instance as if it were the whole batch)");
+                return;
+            }
 
             // E6 (native shader.md §7.6): a ShaderMaterial is not expressible in
             // AGAL, so it is handed to the ONE extension point instead of being

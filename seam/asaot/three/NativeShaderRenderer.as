@@ -53,6 +53,7 @@ package asaot.three
     import asaot.three.cameras.Camera;
     import asaot.three.core.BufferAttribute;
     import asaot.three.core.BufferGeometry;
+    import asaot.three.core.InstancedBufferGeometry;
     import asaot.three.materials.ShaderMaterial;
     import asaot.three.math.Matrix4;
     import asaot.three.objects.Mesh;
@@ -867,7 +868,21 @@ package asaot.three
                 // for the draw.
                 var instanced:Boolean = (attr.divisor > 0);
                 this._setDivisor(slotI, instanced ? 1 : 0);
-                if (instanced) buffers["inst"] = attr.count;
+                // M40 (kit InstancedMesh): the draw runs as many instances as the
+                // SMALLEST per-instance attribute holds -- a short attribute must
+                // never be read past its end.
+                if (instanced && (int(buffers["inst"]) == 0 || attr.count < int(buffers["inst"])))
+                {
+                    buffers["inst"] = attr.count;
+                }
+            }
+            // InstancedBufferGeometry.instanceCount caps the draw (three.js: geometry
+            // .instanceCount, Infinity there, 0 here). It never raises the count above
+            // what the per-instance attributes hold.
+            if (int(buffers["inst"]) > 0 && geometry is InstancedBufferGeometry)
+            {
+                var cap:int = InstancedBufferGeometry(geometry).instanceCount;
+                if (cap > 0 && cap < int(buffers["inst"])) buffers["inst"] = cap;
             }
         }
 

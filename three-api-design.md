@@ -5159,5 +5159,80 @@ PMREM 语义的 CubeUV mip 链 / 真 LOD / 并行烘焙（§35.8：`PrefilterJob
 加载器：Draco / meshopt / basisu / EXT_texture_webp / `EXT_mesh_gpu_instancing` / `KHR_materials_*`（§13）；`manager.abortController`（§31.7）；
 动画：`AdditiveAnimationBlendMode` / `warp` / `halt` / `Composite` / `uncache*`（§17.8）。
 
-**建议顺序**：① §45.2 kit 实例化公共 API（引擎/seam 已就绪、nyc 有现成参照、D3D12 可验）→ ② §45.3 色调映射族（AGAL + native 共享片段）→
+**建议顺序**：① §45.2 kit 实例化公共 API（**已完成**，§46）→ ② §45.3 色调映射族（AGAL + native 共享片段）→
 ③ `shadow.intensity` 之类小项 → ④ GPU 通用计算先出设计文档再立项（Metal 只能源码对齐，web 臂不可跑）。
+## 46. kit 实例化公共 API（M40，`apps/instancing-m40/`，D253–D255、R132，2026-12-27）
+
+§45.2 的头号建议落地。§44（as3compiler 阶段四百九十七）已经把**每流步长**做进引擎三臂（`s3d_set_vertex_divisor` /
+`Context3DNative.setVertexDivisor` / `drawTrianglesInstanced`），seam 也早已读 `BufferAttribute.divisor`；缺的只是
+**kit 的公共形状**——在那之前唯一的调用方是 nyc-m36 手工拼 seam 缓冲（`DynMesh`，D252）。本轮补三个 kit 类
+（纯数据 / 几何 / 场景图，**不动引擎、不动 nyc**），并新增一个按**像素**验收的 demo。
+
+### 46.1 kit 三件（`kit/asaot/three/`）
+
+| 类 | 形状 | 说明 |
+|---|---|---|
+| `core/InstancedBufferAttribute` | `extends BufferAttribute`；ctor `(array, itemSize, normalized=false, meshPerAttribute=1)`；`meshPerAttribute:int = 1` | 构造时设 `divisor = 1`；`meshPerAttribute != 1` **抛 `ArgumentError`**（D253）；`copy`/`clone` 重新断言 `divisor = 1`（`BufferAttribute.copy` 不带 `divisor`） |
+| `core/InstancedBufferGeometry` | `extends BufferGeometry`；`instanceCount:int = 0` | `0` = 从每实例属性派生（three.js 用 `Infinity`，AS3 的 `int` 装不下）；`> 0` = 上限，只压不抬 |
+| `objects/InstancedMesh` | `extends Mesh`；ctor `(geometry, material, count)`；`count`、`isInstancedMesh`、`instanceMatrix0..3`、`instanceColor` | `count <= 0` **抛 `ArgumentError`**；构造即 `frustumCulled = false`（与 three.js 同：基几何包围球不代表实例在哪）；`_wrap` 把基几何的逐顶点属性**按引用**装进一个新的 `InstancedBufferGeometry`（含 `getIndex()` 与 `name`），所以同一个 `PlaneGeometry` 建两个 `InstancedMesh` 不会抢同一张属性表；四条列属性 `instanceMatrix0..3`（itemSize 4，`count*4` 个数）初值全为单位阵；`setMatrixAt/getMatrixAt` 按 `matrix.elements` **列主序**读写四列并同时 bump 四列的 `needsUpdate`；`setColorAt` 首次调用才建 `instanceColor`（itemSize 3，属性名 `"instanceColor"`）；下标越界（或未 `setColorAt` 就 `getColorAt`）抛 `ArgumentError` |
+
+着色器形状（D253）：矩阵是**四个 `vec4` 列属性**，不是一条 itemSize-16：
+
+```glsl
+layout(location = 1) in vec4 instanceMatrix0;   // …1..4
+layout(location = 5) in vec3 instanceColor;
+mat4 instanceMatrix = mat4(instanceMatrix0, instanceMatrix1, instanceMatrix2, instanceMatrix3);
+```
+
+没有 `instanceMatrix` 这一个属性可以打 `needsUpdate`——`setMatrixAt` 自己 bump 四列，调用方不需要手动脏标记。
+`layout(location = N)` 的号可以任意：seam 先**按名**解析自定义属性（R131），`instanceColor` 在 `instanceMatrix3`
+之后也可以。
+
+### 46.2 seam 侧（`NativeShaderRenderer.as` / `AGALRenderer.as`）
+
+- **实例数 = 所有每实例属性 `count` 的最小值**（`_bindAttributes` 里 `buffers["inst"]` 取小，不再取最后一个），
+  再被 `InstancedBufferGeometry.instanceCount`（> 0 时）压上限；只压不抬，绝不会读越短属性的末尾。
+- 绘制仍走 §44 的 `drawTrianglesInstanced`（`_fnDrawInst`），无新引擎 API。
+- **AGAL 路径拒绝**：`_renderMesh` 头部——`InstancedMesh` 且材质不是 `ShaderMaterial` ⇒ `_warnOnce("instanced-agal", …)` 后
+  `return`；AGAL 阴影巡游——`InstancedMesh` 且 `visible && castShadow` ⇒ `_warnOnce("instanced-shadow", …)` 后跳过。
+  `ShaderMaterial` + `InstancedMesh` 正常落到下方 `_drawShaderMaterial`（native 通道照常实例化绘制）。
+- 未做（保持登记）：`raycast`（§19.7）；AGAL 阴影投射（native 阴影走 nyc 自己的 `CityShadow`）。
+
+### 46.3 拍板
+
+- **D253**：每实例矩阵拆成**四条 `vec4` 列属性** `instanceMatrix0..3`（引擎最宽的顶点流格式是 `FLOAT_4`，
+  seam 一条属性一个流）；`meshPerAttribute != 1` 直接拒绝（D3D12 FL 11_0 的 `InstanceDataStepRate` 只能 0/1，
+  三臂的地板）；`instanceCount == 0` 表示「从属性派生」。
+- **D254**：实例数 = **min(每实例属性 count)**，再由 `geometry.instanceCount` 压上限（短属性绝不读越界）；
+  AGAL 路径对 `InstancedMesh` + 非 `ShaderMaterial` **拒绝绘制并一次性诊断**——两条备选都被否掉：照基几何画一次
+  = 静默错图（一批人只剩一个）；CPU 烘焙进合并几何 = §45.2 明确不要的「假实例化」。
+- **D255**：`InstancedMesh.count` **构造时定死**（three.js 允许运行期改 `count`）；**写 `mesh.count` 直接抛
+  `ArgumentError`**（静默不改才是错语义），要少画用 `InstancedBufferGeometry.instanceCount`，或把每实例属性数组改短
+  （实例数取 min 自然跟着变）。`instanceColor` 延迟创建（首次 `setColorAt`），不给每个实例白占内存。
+- **R132**：`ShaderMaterial` 的 **uniform 键集必须在第一次绘制之前就齐**——native 通道的计划缓存（`_planFor`）
+  记的是键表；一个先被场景巡游画过（当时只有半个键集）、之后才 `setUniformValue` 补键的材质，新键会被**静默丢掉**，
+  读回全黑。M40 的 demo 里 `_quad` 必须挂一个「空白材质」，读回材质 `_mRead` 只在**自己那次绘制之前**收齐
+  `uSrc`/`uTexel`。这条与 §40 的 plan-cache 契约同源，是 demo 层的坑（排查时先怀疑它，别怀疑 instancing 绑定）。
+
+### 46.4 demo 与证据（`apps/instancing-m40/`）
+
+128×64 `RGBA_HALF_FLOAT` 离屏目标，`OrthographicCamera(-4, 4, 2, -2, 0.1, 10)`（两轴都是 16 设备像素/世界单位），
+四条 0.5×0.5 四边形在 x = −3, −1, 1, 3，颜色红/绿/蓝/黄；像素中心 x = 16/48/80/112。**18/18 PASS**：
+
+- **A** 四个实例落在四处、四种颜色（A5：中间缝隙保持清屏色）。步长若恒 0，四个实例都会塌到一处。
+- **B** `instanceCount = 2` 只留前两个；改回 0 四个回来。
+- **C** `getMatrixAt` / `setMatrixAt` 往返、`getColorAt` 读回绿。
+- **D** `meshPerAttribute = 2`、`count = 0` 各抛 `ArgumentError`；构造后写 `mesh.count = 1` 也抛 `ArgumentError`（D255），读回仍是 4。
+- **E** `instanceColor` 改短到 3 行 ⇒ 画 3 个（第 4 个位置读黑）。**注意**：`new Vector.<Number>(9, true)` 是**全零**，
+  不重填前三行颜色就是「三个黑四边形」，与「没画」在像素上不可分——demo 里重填了 R/G/B 才验得出来。
+- **F** AGAL 路径：`InstancedMesh` + `MeshStandardMaterial` 不抛错、目标保持清屏色（不画基几何一次），
+  并打印一次 `AGALRenderer: InstancedMesh '(unnamed)' needs a ShaderMaterial on the native shader channel; …`。
+- 恒真项：`frustumCulled == false`、`instanceMatrix0.divisor == 1 && instanceColor.divisor == 1`。
+
+另验**缺通道构建**（去掉 `features`/`extra-roots` 编）：打印
+`instancing-m40 NO-CHANNEL: native channel=false native renderer=false (ShaderMaterial will refuse to draw)` +
+`instancing-m40 OK (channel absent, reported loudly)`，退出码 0。
+
+运行：`node ../as3compiler/src/index.ts --air-app apps/instancing-m40/InstancingM40-app.xml --main-class InstancingM40
+--as-class-path seam --as-class-path kit --features native-shader --extra-roots asaot.three.NativeShaderRenderer`
+（`./apps/instancing-m40/build.sh aot --run` 等价的直调形态），再 `apps/instancing-m40/InstancingM40.exe`。
