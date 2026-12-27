@@ -30,6 +30,12 @@ package asaot.three.lights
         // what removes acne on curved/low-poly surfaces without the constant
         // depth offset that bias applies (shadowmap_vertex.glsl.js:51).
         public var normalBias:Number;
+        // LightShadow.intensity (M42): a multiplier on how dark a shadowed
+        // texel gets. r187 mixes the shadow factor toward 1 by it
+        // (shadowmap_pars_fragment.glsl.js getShadow: `mix(1.0, shadow,
+        // shadowIntensity)`), so 0 = no shadow and 1 = full shadow; values
+        // outside 0..1 extrapolate exactly like three.js does.
+        public var intensity:Number;
         public var map:Texture;
         public var matrix:Matrix4;
 
@@ -42,6 +48,7 @@ package asaot.three.lights
             this.bias = 0;
             this.radius = 1;
             this.normalBias = 0;
+            this.intensity = 1;
             this.map = null;
             this.matrix = new Matrix4();
         }

@@ -980,8 +980,8 @@ A/B 证据（**同一相机、同一姿势**，用 `ANIMATE=false` 冻结转台�
 
 - `SHADOWMAP_TYPE_VSM` / `SHADOWMAP_TYPE_PCF_SOFT`（`shadowmap_pars_fragment.glsl.js:195/:262`）：
   VSM 需 float 目标存二阶矩，PSOF 需可分离的大核采样；都超出 400 指令/8 采样槽。
-- `shadow.intensity`（r187 的 `mix(1.0, shadow, shadowIntensity)`，`:190`）：字段恒 1，接的话每个
-  tap 多一条 lerp；真要弱阴影，现阶段用补光的 `intensity` 模拟。
+- ~~`shadow.intensity`~~（**M42 已落，§48**）：`DirectionalLightShadow.intensity`（默认 1）进 `fc9.w`，
+  与 `receiveShadow` 合并成一次向 1 的 lerp（净省一条，不是每 tap 一条）。
 - `object.customDepthMaterial` / `customDistanceMaterial`（`WebGLShadowMap.js:435`）。
 - 点光/聚光阴影（`PointLightShadow` 需 cube 阴影图、`SpotLightShadow` 需第二张 2D 图）：采样槽不够（D93）。
 - 级联阴影 CSM / `light.shadow.autoUpdate` / `needsUpdate` 手动刷新：每帧重建整张图，不缓存。
@@ -5152,7 +5152,7 @@ AgX / Neutral 并做 AGAL 常数表；native 通道加一份 kit 级 GLSL 片段
 
 ### 45.5 其他仍开着的登记项（按「要不要做」粗分，不排期）
 
-**值得做、成本小**：`shadow.intensity`（§18.10：字段恒 1，`DirectionalLightShadow` 只有 `mapSize/bias/radius/normalBias/map/matrix`）。
+**值得做、成本小**：~~`shadow.intensity`~~（**已完成**，§48）。
 
 **要数据 / 大工程，先不动**：`PointLightShadow` / `SpotLightShadow`（采样槽不够，§18.10）；`SHADOWMAP_TYPE_VSM/PCF_SOFT`（400 指令 / 8 采样槽外，§18.10）；
 CSM；`colorWrite` / `stencilWrite` / `polygonOffset` / `alphaToCoverage` / `depthFunc`（§24.9：字段本就不存在，不会静默误导）；
@@ -5163,7 +5163,7 @@ PMREM 语义的 CubeUV mip 链 / 真 LOD / 并行烘焙（§35.8：`PrefilterJob
 动画：`AdditiveAnimationBlendMode` / `warp` / `halt` / `Composite` / `uncache*`（§17.8）。
 
 **建议顺序**：① §45.2 kit 实例化公共 API（**已完成**，§46）→ ② §45.3 色调映射族（AGAL + native 共享片段）→
-③ `shadow.intensity` 之类小项 → ④ GPU 通用计算先出设计文档再立项（Metal 只能源码对齐，web 臂不可跑）。
+③ `shadow.intensity` 之类小项（**已完成**，§48）→ ④ GPU 通用计算先出设计文档再立项（Metal 只能源码对齐，web 臂不可跑）。
 ## 46. kit 实例化公共 API（M40，`apps/instancing-m40/`，D253–D255、R132，2026-12-27）
 
 §45.2 的头号建议落地。§44（as3compiler 阶段四百九十七）已经把**每流步长**做进引擎三臂（`s3d_set_vertex_divisor` /
@@ -5327,3 +5327,49 @@ neutralToneMapSnippet(colorReg, t0, t1, t2)`，公开静态，探针可以装配
 - **D256**：常量编号对齐 three.js r187（0/1/2/3/4/6/7），5（Custom）诊断后归一到 No。**D257**：新算子常量占
   fc43..fc62、按算子只上传用到的向量、AgX 用 Horner、Neutral 无分支且除数夹底。**D258**：native 通道共享
   `ToneMappingChunks.PARS` 但**不自动注入**（作者显式调用 + 设 `toneMappingExposure`）。
+## 48. E③ `shadow.intensity`（M42，`apps/shadow-intensity-m42/`，D259、R134，2026-12-27）
+
+§45.5「值得做、成本小」的唯一一项。之前 `DirectionalLightShadow` 只有 `mapSize/bias/radius/normalBias/map/matrix`；
+r187 的 `LightShadow.intensity`（默认 1）在 `shadowmap_pars_fragment.glsl.js getShadow()` 末尾是
+`return mix( 1.0, shadow, shadowIntensity );`——0 = 无阴影，1 = 全阴影，与我们的因子（1 亮 / 0 暗）同向。
+
+### 48.1 实现
+
+- **kit**：`DirectionalLightShadow.intensity:Number`，默认 1（可写；不夹取，越界按 r187 外推）。
+- **AGAL 常量**：`fc9.w` 原本空着，现在装 `shadow.intensity`（`_fragConst[39]`，没有阴影光时写 1，乘了等于没乘）。
+  每个 draw 随 `fc0..fc13` 一起传，**不改程序变体**（intensity 是运行时常量，与 `radius`/`bias` 同类）。
+- **snippet**：`shadowFactorBlock` 末尾原本是两次 lerp（先在视锥内把因子混向 1，再按 `receiveShadow` 混一次）。
+  因为 `receiveShadow` 恰好是 0/1，两个权重落在同一个 lerp 上：
+  `factor = 1 + (sum/taps − 1)·inFrustum·intensity·receiveShadow`——`intensity = 0` 与 `receiveShadow = false`
+  都回到 1，`intensity > 1` 照 r187 外推（可能压过 0，最终由 `sat` 夹住）。指令数因此**少了一条**：
+  块 76 → **75** 行（6/tap + 21 fixed，M13 是 22 fixed）。
+- 实际最重变体读数：panel-m24（dirs=1, shadows=1, fog=1, tone=4）**337 → 336/400**（比 §47 记录的还少一条）；
+  shadow-m13（dirs=2, shadows=1, tone=0）366/400；本 demo（dirs=1, shadows=1, tone=0）306/400。
+
+### 48.2 demo 与证据（`apps/shadow-intensity-m42/`，10/10 PASS）
+
+俯视正交相机（−8..8 × −6..6）对 40×40 地面，一块 5×5 悬空顶棚投影到左下方，`AmbientLight(0x6a7284, 0.4)`
++ 唯一投影 `DirectionalLight(0xffffff, 3.0)`（位置 `(3,10,0)`，`bias −0.001`、`normalBias 0.02`、shadow camera ±12）。
+取样：L = 画面右缘（0.88W, 0.5H）的地面；S = intensity=1 时全帧最暗的像素（阴影内部，坐标只扫一次，之后各档读同一像素）。
+
+| 检查 | 内容 | 读数 |
+|---|---|---|
+| C1–C2 | `intensity` 默认 1、可写 | — |
+| C3 | 块的强度权重只出现一次（`fc9.wwww`） | — |
+| C4 | 块指令数 = 6/tap + 21 | 75 |
+| S1 | intensity 1 时 S 明显暗于 L | lum 20.7 vs 154.3（S 在 (84,132)） |
+| S2 | intensity 0 时 S == L | 149,155,163 两边相同 |
+| S3 | intensity 0.5 时 S 的**线性**通道在 0 与 1 的中点（sRGB EOTF 还原后） | worst 0.0011 ≤ 0.02 |
+| S4 | intensity 1 且 `receiveShadow = false` 时 S == L | 149,155,163 两边相同 |
+| S5 | intensity 1.5 比 1 更暗（权重不夹在 1） | (0,0,0) ≤ (17,21,28) |
+| S6 | 恢复 intensity 1 后 S 逐字节回到 S1 | 17,21,28 |
+
+- **探针** `probes/shadow-smoke-m13/`：47 → **50 项 ALL PASS**（新增 A9 默认 1 / A10 可写 / D14 强度权重在块里；
+  D8 行数 76 → 75；D10 真汇编 84 条不变，因为 `fc24.xy` 的 hoist 照旧）。
+- **回归**：panel-m24 重编实跑（`336/400` 于 shadows=1 fog=1 tone=4，`tone=ACES (4)` 不变）、shadow-m13 重编实跑
+  （`366/400`，帧 1 渲染正常）、nyc-m36 重编实跑（CityShadow / CityReflection 正常，无错）。
+- **R134**：新建的 `AGALRenderer` 在带阴影场景里**第一帧**返回未点亮的像素（demo 实测第一帧整片地面为暗色，
+  第二帧起正常；把因子临时换成常量 1 第一帧依旧暗，说明与本项改动无关）。采样型探针/demo 在测量前先空跑一帧。
+- **D259**：`shadow.intensity` 进 `fc9.w`，不新增程序变体；强度与 `receiveShadow` 共用一次向 1 的 lerp
+  （`receiveShadow ∈ {0,1}`，两者可乘），因此净省一条指令。
+

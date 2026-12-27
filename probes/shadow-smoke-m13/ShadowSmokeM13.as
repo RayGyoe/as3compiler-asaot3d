@@ -84,6 +84,11 @@ check("A6 radius/normalBias are writable", near(tunable.radius, 3.5) && near(tun
 var dl:DirectionalLight = new DirectionalLight(0xffffff, 1);
 check("A7 DirectionalLight.shadow carries radius", near(dl.shadow.radius, 1));
 check("A8 DirectionalLight.shadow carries normalBias", near(dl.shadow.normalBias, 0));
+// M42: LightShadow.intensity (r187 `mix(1.0, shadow, shadowIntensity)`).
+check("A9 shadow.intensity default 1", near(s.intensity, 1));
+var tunableI:DirectionalLightShadow = new DirectionalLightShadow();
+tunableI.intensity = 0.35;
+check("A10 shadow.intensity is writable", near(tunableI.intensity, 0.35) && near(dl.shadow.intensity, 1));
 
 // ---------------------------------------------------------------------------
 // B. Renderer caps.
@@ -153,10 +158,14 @@ check("D11 every tap unpacks the packed depth (dp3)", countOf(block, "dp3 ") == 
 check("D12 unpack uses fc" + AGALRenderer.DEPTH_UNPACK_CONST,
       countOf(block, "fc" + AGALRenderer.DEPTH_UNPACK_CONST) == AGALRenderer.PCF_TAPS);
 check("D13 the receiveShadow gate is in the block", countOf(block, "v5") == 1);
+// M42: intensity and the receiveShadow gate share one lerp toward 1.
+check("D14 the shadow intensity weight is in the block (fc9.w)", countOf(block, "fc9.wwww") == 1);
 
 var lines:int = countOf(block, "\n");
-check("D8 snippet is exactly 6 instructions per tap + 22 fixed (" + lines + ")",
-      lines == AGALRenderer.PCF_TAPS * 6 + 22);
+// 22 fixed through M13; M42 folds the intensity lerp into the receiveShadow
+// lerp, so one fixed instruction went away (21).
+check("D8 snippet is exactly 6 instructions per tap + 21 fixed (" + lines + ")",
+      lines == AGALRenderer.PCF_TAPS * 6 + 21);
 
 // Assemble it for real: the runtime rejects read-before-write and unknown
 // opcodes, so a successful translate is the structural proof.
@@ -187,8 +196,8 @@ var nInstr:int = (asm.agalcode.length - 7) / 24;
 // temporary ONCE, so the nine `mul o.xy, fc24.xy, off.xy` taps become legal
 // single-constant instructions instead of nine illegal two-constant ones (AIR
 // rejects the raw form with #3625). Measured: 85.
-check("D10 assembled program is 7 + taps*6 + 22 + 1, plus one hoisted constant move ("
-      + nInstr + ")", nInstr == 7 + AGALRenderer.PCF_TAPS * 6 + 22 + 1 + 1);
+check("D10 assembled program is 7 + taps*6 + 21 + 1, plus one hoisted constant move ("
+      + nInstr + ")", nInstr == 7 + AGALRenderer.PCF_TAPS * 6 + 21 + 1 + 1);
 
 // ---------------------------------------------------------------------------
 // E. Kernel constants.

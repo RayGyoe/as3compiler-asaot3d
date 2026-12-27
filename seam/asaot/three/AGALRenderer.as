@@ -4039,9 +4039,12 @@ package asaot.three
             this._fragConst[36] = shadow0 != null ? shadow0.bias : 0;
             // fc9.y/fc9.z = 0/1: the bounds the shadow in-frustum test compares
             // against (shadowmap_pars_fragment.glsl.js getShadow()).
+            // fc9.w = DirectionalLightShadow.intensity (M42): r187 mixes the
+            // shadow factor toward 1 by it (`mix(1.0, shadow, shadowIntensity)`).
+            // 1 when there is no shadow light, so the multiply is a no-op.
             this._fragConst[37] = 0;
             this._fragConst[38] = 1;
-            this._fragConst[39] = 0;
+            this._fragConst[39] = shadow0 != null ? shadow0.intensity : 1;
 
             // fc10 = (envMapIntensity, 1/21, irradianceEnvIntensity, 0). M9. Zero
             // when the draw has no environment map, which is what makes the
@@ -5132,7 +5135,6 @@ package asaot.three
             var fragment:AGALMiniAssembler = new AGALMiniAssembler();
             fragment.assemble(Context3DProgramType.FRAGMENT, fragSrc, AGAL_VERSION);
 
-            if (this._toneMapping == 7) trace("[DBG-FRAG] " + fragSrc.replace(/\n/g, " | "));
             var program:Program3D = this._context.createProgram();
             program.upload(vertex.agalcode, fragment.agalcode);
             this._noteStreams(program, vertexSrc, fragSrc);
@@ -5356,7 +5358,7 @@ package asaot.three
         // never existed and produce the classic "shadow bleeds across a depth
         // discontinuity" artifact.
         //
-        // `bias` = fc9 (light 0) / fc25 (light 1): (bias, 0, 1, 0). `kernel` =
+        // `bias` = fc9 (light 0) / fc25 (light 1): (bias, 0, 1, intensity). `kernel` =
         // fc24 / fc26: (radius/mapW, radius/mapH, 1/taps, 0). Both are uploaded
         // per draw because radius and mapSize are per-light runtime values.
         public static function shadowFactorBlock(coord:String, bias:String, kernel:String,
@@ -5401,19 +5403,22 @@ package asaot.three
                     'add ' + a + '.x, ' + a + '.x, ' + t + '.x\n';
             }
 
+            // M42: the final factor is 1 + (factor - 1) * inFrustum * intensity *
+            // receiveShadow -- ONE lerp toward 1 for both weights. Both are
+            // weights in [0,1] on the same lerp (receiveShadow is exactly 0 or 1),
+            // so intensity 0 and receiveShadow = false both return 1, and the
+            // pair costs one instruction LESS than the two chained lerps did.
+            // (r187 shadowmap_pars_fragment.glsl.js getShadow: `mix(1.0, shadow,
+            // shadowIntensity)`; per-object gating is a separate term there.)
             return s +
                 'mul ' + a + '.x, ' + a + '.x, ' + kernel + '.zzzz\n' +
                 'sub ' + a + '.x, ' + a + '.x, ' + bias + '.zzzz\n' +
                 // Outside the shadow camera's frustum the factor stays 1.
                 'mul ' + a + '.x, ' + a + '.x, ' + m + '.xxxx\n' +
+                'mul ' + a + '.x, ' + a + '.x, ' + bias + '.wwww\n' +
+                'mul ' + a + '.x, ' + a + '.x, ' + recv + '.xxxx\n' +
                 'add ' + a + '.x, ' + a + '.x, ' + bias + '.zzzz\n' +
-                'mov ' + c + '.w, ' + a + '.x\n' +
-                // receiveShadow gate: a receiver with receiveShadow = false must
-                // look unshadowed, so the factor is mixed toward 1
-                // (light.shadowIntensity = 0 in three.js terms, per object).
-                'sub ' + c + '.w, ' + c + '.w, ' + bias + '.zzzz\n' +
-                'mul ' + c + '.w, ' + c + '.w, ' + recv + '.xxxx\n' +
-                'add ' + c + '.w, ' + c + '.w, ' + bias + '.zzzz\n';
+                'mov ' + c + '.w, ' + a + '.x\n';
         }
 
         // M13 second directional light: the same direct diffuse + specular block
