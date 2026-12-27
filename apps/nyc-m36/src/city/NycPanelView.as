@@ -123,6 +123,18 @@ package city
                     checkbox({ key: "shadow", label: "Sun shadows",
                                checked: s.shadows,
                                onChange: function (v:Boolean):void { s.shadows = v; cb(Dirty.ALL); } }),
+                    select({ key: "tone", value: NycPanelState.toneLabel(s.toneMode),
+                             options: NycPanelState.TONE_LABELS, width: PANEL_W - 2 * PANEL_PAD,
+                             onSelect: function (i:int):void { s.toneMode = NycPanelState.TONE_VALUES[i]; cb(Dirty.ALL); } }),
+
+                    // ---- audio -----------------------------------------------
+                    text("AUDIO", { text: { fontSize: 9, fontWeight: "bold", color: 0x5C6779 } }),
+                    checkbox({ key: "amb", label: "Ambience (S)",
+                               checked: s.soundOn,
+                               onChange: function (v:Boolean):void { s.soundOn = v; cb(Dirty.ALL); } }),
+                    slider("Volume " + int(s.soundVol * 100) + "%", { key: "vol",
+                        value: s.soundVol,
+                        onChange: function (v:Number):void { s.soundVol = v; cb(Dirty.ALL); } }),
 
                     // ---- camera ----------------------------------------------
                     text("CAMERA", { text: { fontSize: 9, fontWeight: "bold", color: 0x5C6779 } }),

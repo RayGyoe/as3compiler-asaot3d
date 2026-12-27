@@ -5575,3 +5575,58 @@ WebGL2 明确不支持、验收 demo，以及第一个真实负载（`ocean-m34`
 - 回归（重编重跑）：`unit: vector/*` 3/3、`examples/vector-coerce.as` 45 行全 true；tonemap-m41 23/23、
   shadow-intensity-m42 10/10、compute-m43 21/21、instancing-m40 18/18、ocean-m34 11/11。
 
+## 52. nyc-m36 第九批：合成环境声 + 原生色调映射统一到 `ToneMappingChunks`（D272–D274、R140–R141，2026-12-28）
+
+第八批收尾的待办队列里，这一轮做两项：**音效**（第四批评估里一直标「不做」的功能项）与**原生通道的色调映射
+统一**（把 `CityNative.FS` 手抄的 ACES 换回 kit 的共用算子，并把算子做成面板可选项）。
+
+### 52.1 环境声：代码合成 + 模型唯一真值（D272、R140）
+
+- **D272（`apps/nyc-m36/src/city/CitySound.as`）**：ambience 完全在 AS3 里合成，没有素材文件（brief 里没有音频素材，
+  也不引入下载物）。4.0 s 立体声 22050 Hz **float32** PCM 写入 `ByteArray` 后交给 `Sound.loadPCMFromByteArray`
+  （`format="float"`、`stereo=true`、`rate=RATE`），一次 `play(0, 2147483647, SoundTransform)` 循环：
+  - 棕噪声车流底噪（两条独立 LCG 噪声流，左右解相关）+ 白噪声减低通的通气嘶声（0.25 Hz LFO 压幅度）
+    + 每循环 4 次过车（低通噪声 × 高斯包络 + 声像横扫）+ 52/78 Hz 嗡声（4 s 内整数周期，天然周期对齐）；
+  - 接缝用 **0.2 s 重叠交叉淡入**（`XFADE = 4410`）：循环取 `N + XFADE` 帧，头 `XFADE` 帧与尾叠化
+    （离线原型实测接缝步长 0.037，循环内最大相邻样本差 0.127；峰值 0.708 / rms 0.1996）；
+  - 噪声用 LCG（`_seed = 0x2f6e2b1`）而非 `Math.random`，离线原型与运行时逐样本一致；
+  - **没有声卡不是错误**：`Sound.play()` 返 null 时 `available=false`、`on` 保持 false；`NycM36.applyPanel`
+    把模型 `s.soundOn` 写回 false 并 `logLine("NycM36 ambience off -- no audio device")` —— 不伪造声道；
+  - 开关**默认 off**（不给用户冷不丁循环播放的文档外声音）；模型 `NycPanelState.soundOn/soundVol=0.55`
+    + 面板 AUDIO 组（`Ambience (S)` 复选 + 音量滑杆）+ `S` 键都只写模型，`applyPanel → CitySound.setVolume/setOn`
+    是**唯一写点**（与时刻/阴影/反射同一套 write-through 形态）。
+- **R140（`loadPCMFromByteArray` 读 ByteArray 的当前 position）**：合成完 `pcm` 的指针已在末尾，
+  不 `pcm.position = 0` 就会「加载成功但全静音」。本轮实测第一版正是全静音：日志 `ambience on (55%)`、
+  `SoundChannel.position` 一直 0；加 `pcm.position = 0` 后 position 正常 0 → ~3 900 ms 循环、
+  `SoundChannel_get_leftPeak` 0.09–0.31。构建层无需额外开关：`--air-app` 的 `detectAudio` 见 `flash.media`
+  自动加 `vendor/audio_glue.c` + `-D ASC_HAVE_AUDIO=1`（`src/air-app.ts:213`，v0.4.69 起既有能力）。
+
+### 52.2 原生色调映射统一：一份 PARS、一个 uniform 分支（D273、D274、R141）
+
+- **D273（`CityNative.FS` 改用 `ToneMappingChunks.PARS`）**：原生片元里手抄的 `ACES_IN/ACES_OUT/acesFilmic`
+  + 私有 `uExposure` 删掉，改用 kit 的 `ToneMappingChunks.PARS`（r187 `tonemapping_pars_fragment.glsl.js` 的翻译，
+  AGAL 侧 M41 实现的就是同一组算子）；曝光 uniform 直接用 PARS 自己的 `toneMappingExposure`，并把
+  `CityNativeSet.sync` 里原来的 `exposure / 0.6` 改回**直接传** `renderer.toneMappingExposure`（r187 的 ACES
+  自己在算子内 `/0.6`，其余算子只乘一次；原本的 `/0.6` 正是为了补手抄 ACES 没有的那一步）。
+  算子选择走 **uniform 分支** `uToneMode`（0/1/2/3/4/6/7 与 AGALRenderer / ToneMappingChunks 同号）而不是换 shader
+  重编：nyc 一帧 51 个原生材质，换源码就要重编 51 个 program，切一次面板几秒；uniform 分支零成本。
+  `NoToneMapping(0)`/未知值直接返回原色（后面的 `linearToSrgb` 自己 clamp），unlit 通道仍然**不**做 tone map（设计不变）。
+- **D274（面板选项 + `T` 键 + HUD）**：`NycPanelState.TONE_VALUES = [4, 6, 7, 2, 3, 1]`、
+  `TONE_LABELS = ["ACES","AgX","Neutral","Reinhard","Cineon","Linear"]`（r187 没有 5，select 回调给的是**下标**，
+  与 panel-m24 同形态）、`toneMode:int = 4`（默认 ACES，灯光按它调的）；面板 ATMOSPHERE 组在 `Sun shadows` 下加
+  select；`T` 循环算子（只写模型）；`applyPanel` 一处写 `_native.toneMode` 与 `renderer.toneMapping`（AGAL 侧同号，
+  残留 AGAL draw 不会不一致）；HUD 第 4 行加 `tone ACES`，键位提示第二行尾部加 `T tone`（加在第一行会顶到
+  HUD 右缘被截断，实测第一版 `T t` 被切）。
+- **R141（`ASC_GPU_DUMP` 含 asaotui 面板层）**：dump 读的是整个 back buffer，asaotui 与 Stage3D 共用它，所以
+  2079×1235 的 dump 里 x ≥ ~1670（物理像素）是**面板**而不是 3D。对 3D 做 A/B 要剔除该列段：本轮 ACES 改造前后
+  3D 区 **97.45 % 像素只差 1 个码值**（矩阵乘 / 编译器的 FMA 舍入），差异 >2 的 2.53 % 全在面板列段（新增了 tone select）。
+
+### 52.3 结果
+
+- 构建 `temp/nyc-build-tone2.log`（exit 0）；`ASC_GPU_DUMP` 于第 500 帧（按键注入后）均值（x<1670 列段）：
+  ACES rgb (53.1, 64.7, 76.1)、AgX (67.2, 79.0, 89.1)、Neutral (40.1, 55.4, 67.6)；日志依次
+  `tone mapping ACES (4)` / `AgX (6)` / `Neutral (7)` / `Reinhard (2)`；截图 `temp/nyc-tone-v2-a.png`（ACES，
+  面板 select + HUD `tone ACES`）与 `nyc-tone-v2-b.png`（Reinhard）。
+- 音效：`temp/nyc-snd-v4-b.png` 面板 AUDIO 组 + HUD `sound on 55%`；`temp/nyc-snd-verify.cjs` 注入 `S` 后日志
+  `NycM36 ambience on (55%)`，临时探针读到 `SoundChannel.position` 循环递增、左右峰值非零（探针已撤）。
+

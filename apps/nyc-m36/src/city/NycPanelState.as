@@ -27,6 +27,22 @@ package city
             "6  Central Park south"
         ];
 
+        // Tone-mapping operators the panel offers. The select hands back an INDEX,
+        // so the list of r187 values is kept next to the labels (the same reason
+        // panel-m24 has TONE_VALUES / TONE_LABELS: 5 is skipped in r187). Default is
+        // ACES filmic, the look the lighting rig was tuned with.
+        public static const TONE_VALUES:Array = [4, 6, 7, 2, 3, 1];
+        public static const TONE_LABELS:Array = ["ACES", "AgX", "Neutral", "Reinhard", "Cineon", "Linear"];
+
+        public static function toneLabel(mode:int):String
+        {
+            for (var i:int = 0; i < TONE_VALUES.length; i++)
+            {
+                if (TONE_VALUES[i] == mode) return TONE_LABELS[i];
+            }
+            return "None";
+        }
+
         public var hour:Number = 15.5;
         public var glow:Number = 1.0;        // multiplies the window/lamp emissive
         public var traffic:Number = 1.0;     // 0..1 of the 900 cars actually drawn
@@ -40,6 +56,12 @@ package city
         // stays false so AGALRenderer's broken-on-D3D12 shadow prepass never runs).
         // Editing SkyRig's `sun.castShadow` alone does nothing.
         public var shadows:Boolean = true;
+        // Ambience (CitySound): a synthesized 4 s city bed. OFF by default --
+        // an unsolicited looping sound at launch is not something a demo should do,
+        // and the S key / panel checkbox is the one way to turn it on.
+        public var toneMode:int = 4;         // r187 operator: 4 ACES (default)
+        public var soundOn:Boolean = false;
+        public var soundVol:Number = 0.55;   // 0..1 channel volume
         public var view:int = 0;
         // Bumped by `view` and `reset` so the app knows to re-run the camera rig
         // even when the select is re-picked with the same index (the one gesture a
@@ -70,6 +92,9 @@ package city
             fogOn = true;
             fogScale = 1.0;
             shadows = true;
+            toneMode = 4;
+            soundOn = false;
+            soundVol = 0.55;
             view = 0;
             viewRequest++;
         }

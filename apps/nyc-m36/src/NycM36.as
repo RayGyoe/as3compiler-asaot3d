@@ -16,7 +16,10 @@
 //   * cars and pedestrians are merged DYNAMIC buffers rewritten in place every
 //     frame, not 150 draw calls with per-object matrices. See DynMesh, Traffic,
 //     Crowd.
-//   * NOT ported, deliberately: audio, SSR/bloom, the full 37 k-building island
+//   * audio: a synthesized 4 s ambience loop (CitySound, flash.media
+//     Sound.loadPCMFromByteArray), not a WAV/MP3 asset and not the reference's
+//     full engine.
+//   * NOT ported, deliberately: SSR/bloom, the full 37 k-building island
 //     (the fixture is the midtown window tools/gen-nyc.cjs clips), and per-lamp
 //     lighting (the standard program sums only two directional lights).
 //
@@ -35,6 +38,8 @@
 //                     rendered by CityShadow and sampled in CityNative.FS)
 //   C                 third-person chase camera on the nearest car (C releases)
 //   M                 toggle the minimap (bottom-left plan of the fixture)
+//   S                 toggle the synthesized ambience bed (off by default)
+//   T                 cycle the tone-mapping operator (ACES / AgX / Neutral / ...)
 //   H                 toggle the HUD
 //
 // Build/run from asaot3d/:
@@ -77,6 +82,7 @@ package
     import city.CityNativeSet;
     import city.CityReflection;
     import city.CityShadow;
+    import city.CitySound;
     import city.CityTextures;
     import city.Crowd;
     import city.NycPanelState;
@@ -134,6 +140,12 @@ package
         // into a half-res colour target the asphalt samples in screen space. R toggles.
         private var _reflection:CityReflection = null;
         private var _reflectionOn:Boolean = true;
+        // Ambience (S): CitySound synthesizes a 4 s loop at first play. The MODEL
+        // (NycPanelState.soundOn/soundVol) is the only input; applyPanel() writes
+        // it through, so key and panel cannot disagree.
+        private var _sound:CitySound = null;
+        private var _appliedSoundOn:Boolean = false;
+        private var _appliedSoundVol:Number = 0.55;
         private var _traffic:Traffic;
         private var _crowd:Crowd;
         private var _controls:OrbitControls;
@@ -163,6 +175,7 @@ package
         private var _appliedView:int = -1;
         private var _appliedViewReq:int = -1;
         private var _appliedHour:Number = -999;
+        private var _appliedToneMode:int = -1;
 
         // First-person walk (F): eye height and a building-collision test, off by
         // default because the six presets are the documented way to see the city.
@@ -213,6 +226,7 @@ package
             buildSkyDome();
             buildHud();
             buildPanel();
+            _sound = new CitySound();
 
             _scene.background = new Color(_sky.skyHorizonHex);
 
@@ -314,14 +328,17 @@ package
             s += "calls " + frameDrawCalls() + "   tris " + frameTriangles()
                  + "   " + round1(fps) + " fps\n";
             s += "shadows " + (_shadowsOn ? "on (native)" : "off")
-                 + "   reflection " + (_reflectionOn ? "on" : "off") + "\n";
+                 + "   reflection " + (_reflectionOn ? "on" : "off")
+                 + "   tone " + NycPanelState.toneLabel(_panelState != null ? _panelState.toneMode : 4)
+                 + "   sound " + ((_sound != null && _sound.on)
+                     ? "on " + Math.round(_sound.volume * 100) + "%" : "off") + "\n";
             if (_chase && _traffic != null && _chaseCar >= 0 && _chaseCar < _traffic.carCount())
             {
                 s += "chase car #" + _chaseCar + "   " + Math.round(_traffic.carSpeed(_chaseCar) * 3.6)
                      + " km/h   (C releases)\n";
             }
-            s += "1-6 presets  [ ] hour  N night  L glow  G shadows  R reflect  H hud\n";
-            s += "C chase  M map  F walk  |  drag orbit  wheel dolly  WASD fly  Q/E down-up";
+            s += "1-6 presets  [ ] hour  N night  L glow  G shadows  R reflect  H hud  S sound\n";
+            s += "C chase  M map  F walk  |  drag orbit  wheel dolly  WASD fly  Q/E down-up  T tone";
             return s;
         }
 
@@ -582,6 +599,30 @@ package
                     _controls.target.y = EYE_Y;
                 }
                 logLine("NycM36 walk mode " + (_walk ? "on (4.2 m/s, building collision)" : "off"));
+            }
+            if (keys.justPressed(Keyboard.T))
+            {
+                // Cycle the tone-mapping operator (the same list the panel select offers).
+                // Writes the MODEL only; applyPanel() writes uToneMode / renderer.toneMapping.
+                if (_panelState != null)
+                {
+                    var ti:int = NycPanelState.TONE_VALUES.indexOf(_panelState.toneMode);
+                    var tn:int = (ti < 0) ? 0 : (ti + 1) % NycPanelState.TONE_VALUES.length;
+                    _panelState.toneMode = NycPanelState.TONE_VALUES[tn];
+                    if (_ui != null) _ui.invalidate(Dirty.ALL);
+                }
+            }
+            if (keys.justPressed(Keyboard.S))
+            {
+                if (_panelState != null)
+                {
+                    _panelState.soundOn = !_panelState.soundOn;
+                    if (_ui != null) _ui.invalidate(Dirty.ALL);
+                }
+                else if (_sound != null)
+                {
+                    _sound.setOn(!_sound.on);
+                }
             }
             if (keys.justPressed(Keyboard.H))
             {
@@ -983,6 +1024,44 @@ package
                 {
                     _shadowsOn = s.shadows;
                     logLine("NycM36 shadows " + (_shadowsOn ? "on (native R32F map)" : "off"));
+                }
+            }
+            if (_native != null && s.toneMode != _appliedToneMode)
+            {
+                _appliedToneMode = s.toneMode;
+                // One operator value across both channels (r187 numbering): the
+                // native city shader reads uToneMode, and the AGAL renderer gets the
+                // same number so a leftover AGAL draw can never disagree.
+                _native.toneMode = s.toneMode;
+                renderer.toneMapping = s.toneMode;
+                logLine("NycM36 tone mapping " + NycPanelState.toneLabel(s.toneMode) + " (" + s.toneMode + ")");
+            }
+            if (_sound != null)
+            {
+                if (s.soundVol != _appliedSoundVol)
+                {
+                    _appliedSoundVol = s.soundVol;
+                    _sound.setVolume(s.soundVol);
+                }
+                if (s.soundOn != _appliedSoundOn)
+                {
+                    _appliedSoundOn = s.soundOn;
+                    _sound.setOn(s.soundOn);
+                    if (s.soundOn && !_sound.on)
+                    {
+                        // Sound.play() returned null: AIR's no-sound-card answer
+                        // (or a build with no audio backend). Put the model back so
+                        // the checkbox does not claim a sound that is not playing.
+                        s.soundOn = false;
+                        _appliedSoundOn = false;
+                        if (_ui != null) _ui.invalidate(Dirty.ALL);
+                        logLine("NycM36 ambience off -- no audio device");
+                    }
+                    else
+                    {
+                        logLine("NycM36 ambience " + (_sound.on
+                            ? "on (" + Math.round(_sound.volume * 100) + "%)" : "off"));
+                    }
                 }
             }
             if (s.view != _appliedView || s.viewRequest != _appliedViewReq)

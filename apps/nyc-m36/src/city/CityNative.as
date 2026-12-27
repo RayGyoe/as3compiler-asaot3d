@@ -29,6 +29,15 @@
 // tone mapped then encoded, which is what AGAL's tail does and what makes the two
 // backends comparable frame for frame.
 //
+// TONE MAPPING comes from the KIT, not from a local copy: `ToneMappingChunks.PARS`
+// is the r187 `tonemapping_pars_fragment.glsl.js` translation that the AGAL path
+// (M41) also implements, so the two channels now run the SAME operators. The
+// operator is selected at run time through `uToneMode` (a uniform branch over the
+// functions PARS already defines) instead of rebuilding 51 programs on every
+// panel change; `toneMappingExposure` is PARS's own uniform name. The old local
+// ACES copy + `uExposure` are gone -- the effective transform is unchanged,
+// because the old code pre-divided the exposure by 0.6 exactly as r187's ACES does.
+//
 // WHAT IS DELIBERATELY NOT HERE YET: the shadow term (the D3D12 shadow map reads
 // back fully occluded -- see this app's README) and the normal map / AO / roughness
 // map slots (the city has no such textures). Both are additive terms at the end of
@@ -40,6 +49,7 @@ package city
     import asaot.three.materials.MeshBasicMaterial;
     import asaot.three.materials.MeshStandardMaterial;
     import asaot.three.materials.ShaderMaterial;
+    import asaot.three.materials.ToneMappingChunks;
     import asaot.three.objects.Mesh;
     import asaot.three.textures.Texture;
 
@@ -170,7 +180,7 @@ package city
             "uniform vec3 uFogColor;\n" +
             "uniform float uFogNear;\n" +
             "uniform float uFogFar;\n" +
-            "uniform float uExposure;\n" +
+            "uniform int uToneMode;\n" +
             // Planar reflection of the scene across the road plane (CityReflection
             // renders a mirror camera into uReflectionMap). Sampled in screen space
             // and blended in DISPLAY space so the reflection -- already tone-mapped
@@ -192,17 +202,20 @@ package city
             "  c = clamp(c, 0.0, 1.0);\n" +
             "  return clamp(pow(c, vec3(1.0 / 2.4)) * 1.055 - 0.055, 0.0, 1.0);\n" +
             "}\n" +
-            "const mat3 ACES_IN = mat3(0.59719, 0.07600, 0.02840,\n" +
-            "                          0.35458, 0.90834, 0.13383,\n" +
-            "                          0.04823, 0.01566, 0.83777);\n" +
-            "const mat3 ACES_OUT = mat3(1.60475, -0.10208, -0.00327,\n" +
-            "                          -0.53108, 1.10813, -0.07276,\n" +
-            "                          -0.07367, -0.00605, 1.07602);\n" +
-            "vec3 acesFilmic(vec3 c) {\n" +
-            "  c = ACES_IN * c;\n" +
-            "  vec3 a = c * (c + 0.0245786) - 0.000090537;\n" +
-            "  vec3 b = c * (0.983729 * c + 0.4329510) + 0.238081;\n" +
-            "  return clamp(ACES_OUT * (a / b), 0.0, 1.0);\n" +
+            // The shared r187 operator family (kit). PARS declares toneMappingExposure
+            // and defines Linear / Reinhard / Cineon / ACESFilmic / AgX / Neutral.
+            ToneMappingChunks.PARS +
+            // Uniform-branch dispatcher: one compiled program serves every operator,
+            // so switching the panel select costs nothing (no 51-program recompile).
+            // The numbers are AGALRenderer's / ToneMappingChunks' r187 constants.
+            "vec3 toneMapColor(vec3 c) {\n" +
+            "  if (uToneMode == 1) return LinearToneMapping(c);\n" +
+            "  if (uToneMode == 2) return ReinhardToneMapping(c);\n" +
+            "  if (uToneMode == 3) return CineonToneMapping(c);\n" +
+            "  if (uToneMode == 4) return ACESFilmicToneMapping(c);\n" +
+            "  if (uToneMode == 6) return AgXToneMapping(c);\n" +
+            "  if (uToneMode == 7) return NeutralToneMapping(c);\n" +
+            "  return c;\n" +
             "}\n" +
             "float D_GGX(float NoH, float a) {\n" +
             "  float c = (NoH * a * a - NoH) * NoH + 1.0;\n" +
@@ -342,7 +355,7 @@ package city
             "    float f = smoothstep(uFogNear, uFogFar, vDepth);\n" +
             "    color = mix(color, uFogColor, f);\n" +
             "  }\n" +
-            "  color = acesFilmic(color * uExposure);\n" +
+            "  color = toneMapColor(color);\n" +
             "  vec3 outSrgb = linearToSrgb(color);\n" +
             "  if (uHasReflection != 0) {\n" +
             "    vec2 suv = gl_FragCoord.xy / uResolution;\n" +

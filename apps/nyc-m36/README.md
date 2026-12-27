@@ -281,6 +281,15 @@ HUD 文本（每 12 帧刷新一次，约 2.3 obj/帧）按设计留着：29 MB 
 `temp/nyc-gc-fix3.log`（32 s `ASC_FRAME_STATS`）与 `temp/nyc-gcalloc-fix4.log`（`GCTYPES`/`GCALLOC` 计数），
 设计侧记录在 `three-api-design.md` §51（D268–D271、R139）。
 
+### 第九批：音效 + 色调映射统一（2026-12-28）
+
+第八批收尾后的待办队列前两项：一直标「不做」的**音效**，以及把原生片元手抄的 ACES 换回 kit 共用算子并做成可选。
+
+| 项 | 改了什么 | 实测 / 结果 |
+|---|---|---|
+| **音效（`S`）** | 新文件 `src/city/CitySound.as`：**纯代码合成** 4.0 s 立体声 22050 Hz float32 循环（棕噪声车流 + 0.25 Hz LFO 嘶声 + 每循环 4 次过车声像 + 52/78 Hz 嗡声，0.2 s 重叠交叉淡入接缝），`Sound.loadPCMFromByteArray` 载入后 `play(0, LOOPS, ...)`；默认 **off**，面板 AUDIO 组 `Ambience (S)` + 音量滑杆，`S` 键同写模型；无声卡时 `play()` 返 null ⇒ 模型写回 false + 日志 `ambience off -- no audio device`。`--air-app` 见 `flash.media` 自动接 `vendor/audio_glue.c` + `ASC_HAVE_AUDIO=1` | 日志 `NycM36 ambience on (55%)`，`SoundChannel.position` 0→~3 900 ms 循环、左右峰值 0.09–0.31（临时探针读数，已撤）；**踩坑**：`loadPCMFromByteArray` 读 ByteArray 的**当前** position，不先 `position = 0` 就静音（R140） |
+| **色调映射统一** | `CityNative.FS` 删掉手抄的 `ACES_IN/ACES_OUT/acesFilmic` 与 `uExposure`，改用 kit `ToneMappingChunks.PARS`（r187 算子族，AGAL 侧 M41 同一组）；算子由 `uToneMode` uniform 分支选择（不重编 51 个 program），曝光直接传 `toneMappingExposure`；面板 ATMOSPHERE 组新增算子 select（ACES / AgX / Neutral / Reinhard / Cineon / Linear），`T` 键循环，HUD 加 `tone ACES` | ACES 默认画面与改前 3D 区 **97.45 % 像素只差 1 码值**（其余差异在面板列段，R141）；切换算子日志 `tone mapping ACES (4)` → `AgX (6)` → `Neutral (7)` → `Reinhard (2)`，第 500 帧 dump 均值 rgb ACES (53.1,64.7,76.1) / AgX (67.2,79.0,89.1) / Neutral (40.1,55.4,67.6)；截图 `temp/nyc-tone-v2-a.png`（ACES）、`temp/nyc-tone-v2-b.png`（Reinhard） |
+
 ## 键位
 
 | 键 | 作用 |
@@ -292,6 +301,8 @@ HUD 文本（每 12 帧刷新一次，约 2.3 obj/帧）按设计留着：29 MB 
 | `R` | 切湿路平面反射（默认开） |
 | `L` | 发光强度 |
 | `H` | HUD |
+| `S` | 环境声（合成 ambience，**默认关**；无声卡时日志写明并复位） |
+| `T` | 循环色调映射算子（ACES / AgX / Neutral / Reinhard / Cineon / Linear） |
 | `C` | 第三人称跟车（最近的车，再按释放并回到进入前的机位） |
 | `M` | 迷你地图（左下角 fixture 平面图） |
 | `F` | 步行模式（1.7 m 视高、4.2 m/s、按建筑轮廓做碰撞与贴墙滑） |
@@ -425,6 +436,7 @@ src/city/CityNative.as   原生通道的 GLSL ES 3.00（VS/FS）+ 材质镜像�
 src/city/CityNativeSet.as  原件 ↔ 镜像的逐帧同步（字段 → uniform，原地 put3 不分配）
 src/city/CityShadow.as   原生阴影 pass：R32F 2048 深度 RT，solid/cutout 两个深度材质
 src/city/CityReflection.as  湿路平面反射：右手镜像相机 → 半分辨率 RGBA8 RT
+src/city/CitySound.as  合成环境声（4 s 循环 / loadPCMFromByteArray / 无声卡如实报）
 src/city/City.as       材质与夜景状态机 / blocked() 碰撞查询
 src/city/SkyRig.as     真实太阳位置 → 光/雾/夜色；天穹球
 src/city/Traffic.as    2100 辆 × 8–14 m/s，按车道总长等距撒点 + 车底暗带

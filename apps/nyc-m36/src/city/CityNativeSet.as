@@ -61,6 +61,12 @@ package city
         public var shadowNormalBias:Number = 0.45;
         public var shadowTexel:Number = 1.0 / 2048;
 
+        // The tone-mapping operator (r187 numbering -- AGALRenderer /
+        // ToneMappingChunks: 0 No, 1 Linear, 2 Reinhard, 3 Cineon, 4 ACES, 6 AgX,
+        // 7 Neutral). CityNative.FS selects it with a uniform branch, so changing
+        // it costs one uniform write per frame, not a program recompile.
+        public var toneMode:int = 4;
+
         // Planar reflection (CityReflection): only the asphalt plane samples a
         // mirror-camera render of the scene; every other lit mirror keeps
         // uHasReflection = 0. The map and resolution are written by
@@ -133,7 +139,8 @@ package city
                 uFogColor:        { value: [0, 0, 0] },
                 uFogNear:         { value: 1 },
                 uFogFar:          { value: 1000 },
-                uExposure:        { value: 1 },
+                toneMappingExposure: { value: 1 },
+                uToneMode:        { value: 4 },
                 uEnvMap:          { value: null },
                 uHasEnv:          { value: 0 },
                 uEnvIntensity:    { value: 0 },
@@ -256,9 +263,10 @@ package city
 
         // Copy the source materials and the lighting rig into every mirror.
         //
-        // `exposure` is the RENDERER's toneMappingExposure: ACES pre-scales by 1/0.6
-        // inside the operator (r187), so the uniform carries exposure/0.6 and the
-        // shader multiplies once.
+        // `exposure` is the RENDERER's toneMappingExposure and is passed STRAIGHT to
+        // the kit `toneMappingExposure` uniform: every r187 operator in
+        // ToneMappingChunks.PARS applies the exposure itself (ACES with its 1/0.6,
+        // the others with a plain multiply), which is what the AGAL path does too.
         //
         // CALLED PER FRAME, so it allocates nothing: a uniform's value array is
         // rewritten in place. The fog range chases the camera (`SkyRig.setFocus`
@@ -319,7 +327,7 @@ package city
                     fogNear = fog.near; fogFar = fog.far;
                 }
             }
-            var ex:Number = exposure / 0.6;
+            var ex:Number = exposure;
 
             for (var i:int = 0; i < n; i++)
             {
@@ -366,7 +374,8 @@ package city
                 put3(u, "uFogColor", fogR, fogG, fogB);
                 u["uFogNear"].value = fogNear;
                 u["uFogFar"].value = fogFar;
-                u["uExposure"].value = ex;
+                u["toneMappingExposure"].value = ex;
+                u["uToneMode"].value = toneMode;
             }
 
             // Unlit mirrors: colour, map, opacity, fog and the same exposure. No light
@@ -386,9 +395,10 @@ package city
                 put3(bu, "uFogColor", fogR, fogG, fogB);
                 bu["uFogNear"].value = fogNear;
                 bu["uFogFar"].value = fogFar;
-                // No uExposure here: the unlit shader does not declare one (a
-                // uniform the compiler drops cannot be set -- as_shader_set_uniform_vec
-                // would throw ArgumentError 2008 on every frame).
+                // No tone-mapping uniforms here: the unlit shader declares neither
+                // toneMappingExposure nor uToneMode (the unlit pass is deliberately not
+                // tone mapped). A uniform the compiler drops cannot be set --
+                // as_shader_set_uniform_vec would throw ArgumentError 2008 on every frame).
             }
         }
 
