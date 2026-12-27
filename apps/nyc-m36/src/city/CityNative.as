@@ -194,6 +194,15 @@ package city
             // target. Wet asphalt is NOT a mirror: the micro-roughness stretches a
             // reflection along the view direction, which on screen is vertical.
             "uniform float uReflectBlur;\n" +
+            // Curtain-wall reflection probe (CityProbe): four 90-degree horizontal
+            // faces rendered from an anchor near the camera. A glass wall reflects the
+            // buildings across the street, not just the sky the env probe can give.
+            "uniform sampler2D uProbePx;\n" +
+            "uniform sampler2D uProbeNx;\n" +
+            "uniform sampler2D uProbePz;\n" +
+            "uniform sampler2D uProbeNz;\n" +
+            "uniform int uHasProbe;\n" +
+            "uniform float uProbeStrength;\n" +
             "out vec4 fragColor;\n" +
             "const float PI = 3.141592653589793;\n" +
             "vec3 srgbToLinear(vec3 c) {\n" +
@@ -307,6 +316,39 @@ package city
             "  c += texture(uReflectionMap, suv - vec2(0.0, spread * 2.0)).rgb * 0.1;\n" +
             "  return c;\n" +
             "}\n" +
+            // Curtain-wall reflection probe (CityProbe). Four 90-degree horizontal
+            // faces rendered from an anchor near the camera. Each face is an ordinary
+            // perspective image, so direction -> uv is a perspective divide, not an
+            // angle: for the +-X pair uv.x = 0.5 + 0.5*R.z/R.x, for the +-Z pair
+            // uv.x = 0.5 - 0.5*R.x/R.z, and uv.y = 0.5 + 0.5*R.y/|axis| (the right
+            // vectors are +Z, -Z, -X, +X -- what lookAt with up +Y produces).
+            // The faces cover +-45 deg of elevation; above that the lookup fades to
+            // the sky dome (high reflection vectors should see sky only anyway).
+            // The colours are DISPLAY-encoded: the probe pass ran the same tone map
+            // and sRGB tail, so main() blends them next to the road reflection.
+            "vec3 probeColor(vec3 R) {\n" +
+            "  float ax = abs(R.x);\n" +
+            "  float az = abs(R.z);\n" +
+            "  vec3 c;\n" +
+            "  if (ax >= az) {\n" +
+            "    vec2 uv = vec2(0.5 + 0.5 * R.z / R.x, 0.5 + 0.5 * R.y / ax);\n" +
+            "    if (R.x > 0.0) c = texture(uProbePx, uv).rgb;\n" +
+            "    else c = texture(uProbeNx, uv).rgb;\n" +
+            "  } else {\n" +
+            "    vec2 uv2 = vec2(0.5 - 0.5 * R.x / R.z, 0.5 + 0.5 * R.y / az);\n" +
+            "    if (R.z > 0.0) c = texture(uProbePz, uv2).rgb;\n" +
+            "    else c = texture(uProbeNz, uv2).rgb;\n" +
+            "  }\n" +
+            "  float el = R.y / max(length(R), 1e-5);\n" +
+            "  float wSky = smoothstep(0.42, 0.66, el);\n" +
+            "  if (uHasEnv != 0) {\n" +
+            "    if (wSky > 0.0) {\n" +
+            "      vec2 euv = vec2(atan(R.z, R.x) / (2.0 * PI) + 0.5, acos(clamp(R.y, -1.0, 1.0)) / PI);\n" +
+            "      c = mix(c, texture(uEnvMap, euv).rgb, wSky);\n" +
+            "    }\n" +
+            "  }\n" +
+            "  return c;\n" +
+            "}\n" +
             "void main() {\n" +
             "  vec3 texel = vec3(1.0);\n" +
             "  float alpha = uOpacity;\n" +
@@ -371,6 +413,16 @@ package city
             "    float wet = wetNoise(vWorld.xz * 0.16) * 0.62 + wetNoise(vWorld.xz * 0.85) * 0.38;\n" +
             "    wet = mix(0.30, 1.0, smoothstep(0.34, 0.72, wet));\n" +
             "    outSrgb = mix(outSrgb, reflSrgb, clamp(fres * uReflectStrength * wet, 0.0, 0.85));\n" +
+            "  }\n" +
+            // Curtain-wall reflection: same display-space blend as the road, with
+            // glass's own Fresnel (f0 0.06 -- coated glazing reflects more than bare
+            // glass's 0.04, so the reflection reads at normal incidence too).
+            "  if (uHasProbe != 0) {\n" +
+            "    vec3 PR = reflect(-V, N);\n" +
+            "    vec3 pc = probeColor(PR);\n" +
+            "    float pNoV = max(dot(N, V), 0.0);\n" +
+            "    float pfres = F_Schlick(vec3(0.06), pNoV).r;\n" +
+            "    outSrgb = mix(outSrgb, pc, clamp(pfres * uProbeStrength, 0.0, 0.9));\n" +
             "  }\n" +
             "  fragColor = vec4(outSrgb, alpha);\n" +
             "}\n";

@@ -804,6 +804,9 @@ package city
                 // The glass bucket gets its sheen from roughness instead (0.30), which
                 // is what CityNativeSet.envIntensity keys off.
                 material.metalness = 0.0;
+                // Name the curtain-wall bucket: CityNativeSet reads it to give
+                // exactly this material the reflection probe (uHasProbe).
+                material.name = (j == GLASS) ? "glass" : "facade" + j;
                 var kind:int = (j == GLASS) ? CityTextures.GLASS : CityTextures.MASONRY;
                 material.map = CityTextures.facade(kind, false, j);
                 material.emissiveMap = CityTextures.facade(kind, true, j);

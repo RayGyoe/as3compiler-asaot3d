@@ -306,6 +306,16 @@ M42 给 AGAL 侧加的 `DirectionalLightShadow.intensity` 原生通道还没接�
 |---|---|---|
 | **井盖** | `CityGeo.addDisc(x, z, radius, y, sides)`：贴地 n 边形圆盘（中心 + 边上两点一三角，法线 +y，从 +y 看逆时针）；`CityBuilder.buildManholes` 沿每条 avenue / street segment 走 LCG（`0x1d872b41`），横向偏移在车道内（半宽 − 1.1 m），纵向 36–50 m / 90–150 m，跳过路口斑马线与交叉大道（`nearCrossStreet` / `nearAvenueLine`）；半径 0.40 m、16 边、y = 0.03；铸铁 `0x30343a` roughness 0.74 metalness 0.25 | 691 + 425 = **1,116 个 / 53,568 顶点 = 1 个静态网格**（46 → 47），材质 51 → 52；洋红探针确认落在路面（预设 4，`temp/nyc-mhp4.png`），还原后街面近景可见深色圆盘（`temp/nyc-mh4-crop.png`）；60 fps 不变 |
 
+### 第十二批：幕墙真反射（第四批评估 #7，2026-12-28）
+
+第四批差距表第 7 项：参考图里玻璃幕墙映出对面的楼和天空、带竖向渐变，我们只有烘焙的天空渐变（环境探针里没有楼）。
+
+| 项 | 改了什么 | 实测 / 结果 |
+|---|---|---|
+| **幕墙反射探针 `CityProbe`** | 新文件 `src/city/CityProbe.as`：相机附近（y = 8 m）一台 90° 方形相机朝 +X/−X/+Z/−Z 各渲进 256×256 RGBA8 RT；`CityBuilder` 给幕墙桶命名 `"glass"`，`CityNativeSet` 只给该材质开 `uHasProbe`；`CityNative.FS` 新增 `probeColor(R)`（按象限选面 + 透视除法取 uv，仰角 25°–41° 渐变回天穹 equirect），显示空间 Fresnel（f0 0.06）混入，metalness 仍为 0；锚点移动 > 45 m 或时刻变化 > 0.5 h 才刷新，**每帧一张面**、4 帧一轮，静态镜头零开销 | 预设 2 上半画面 **50 % 像素差 > 2 码值**（均值 7.2，256 与 128 px 面只差 0.2）：左侧玻璃塔映出对面楼面与黄/绿广告牌（`temp/po2-mid.png` 对 `temp/np2-mid.png`、`temp/pq2-mid.png`）；预设 1 / 5 的玻璃楼同样有变化；静态 512 帧窗口 `over17ms 86–89`、`gcmax 0.00`、对象数恒定（`temp/nyc-probe-stats.log`） |
+
+**坑（R143）**：四个面在**同一帧**渲完会撞上 D3D12 一帧 512 次常量上传的上限（`stage3d_d3d: constant regions exhausted (512 uploads in one frame)`，后面的 draw 可能读旧常量）⇒ 改成每帧一张面；另外时刻变化要加 0.5 h 滞回，不然拖滑块时每帧都重置刷新。A/B 对照用 `temp/toggle-probe.cjs` 临时把 `CityProbe.ok` 置 false 重新构建。
+
 ## 键位
 
 | 键 | 作用 |
@@ -452,6 +462,7 @@ src/city/CityNative.as   原生通道的 GLSL ES 3.00（VS/FS）+ 材质镜像�
 src/city/CityNativeSet.as  原件 ↔ 镜像的逐帧同步（字段 → uniform，原地 put3 不分配）
 src/city/CityShadow.as   原生阴影 pass：R32F 2048 深度 RT，solid/cutout 两个深度材质
 src/city/CityReflection.as  湿路平面反射：右手镜像相机 → 半分辨率 RGBA8 RT
+ src/city/CityProbe.as       幕墙反射探针：4 个 90° 水平面 256×256 → 玻璃按 reflect(-V,N) 取
 src/city/CitySound.as  合成环境声（4 s 循环 / loadPCMFromByteArray / 无声卡如实报）
 src/city/City.as       材质与夜景状态机 / blocked() 碰撞查询
 src/city/SkyRig.as     真实太阳位置 → 光/雾/夜色；天穹球

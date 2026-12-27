@@ -31,6 +31,10 @@ package city
         // mirrored. Public because the demo logs the count.
         public var materials:Vector.<ShaderMaterial> = new Vector.<ShaderMaterial>();
         private var _sources:Vector.<MeshStandardMaterial> = new Vector.<MeshStandardMaterial>();
+        // Parallel to `materials`: true for the curtain-wall bucket ("glass"). Only
+        // those get the reflection probe; every other lit surface sees a wall-class
+        // sheen it has no business carrying.
+        private var _glass:Vector.<Boolean> = new Vector.<Boolean>();
 
         // ONE MIRROR PER SOURCE MATERIAL, not per mesh. The city happens to give every
         // mesh its own material, so this never mattered there -- but Traffic and Crowd
@@ -63,6 +67,15 @@ package city
         // DirectionalLightShadow.intensity (M42): the app copies it from the light
         // every frame; the shader mixes the PCF term toward 1 by it.
         public var shadowIntensity:Number = 1;
+        // Curtain-wall reflection probe (CityProbe): four 256 px faces at an anchor
+        // near the camera. probeOn gates the glass materials' uHasProbe; the probe
+        // pass itself turns it off so glass does not sample the target it writes.
+        public var probePx:TextureBase = null;
+        public var probeNx:TextureBase = null;
+        public var probePz:TextureBase = null;
+        public var probeNz:TextureBase = null;
+        public var probeOn:Boolean = false;
+        public var probeStrength:Number = 1.0;
 
         // The tone-mapping operator (r187 numbering -- AGALRenderer /
         // ToneMappingChunks: 0 No, 1 Linear, 2 Reinhard, 3 Cineon, 4 ACES, 6 AgX,
@@ -144,6 +157,12 @@ package city
                 uFogFar:          { value: 1000 },
                 toneMappingExposure: { value: 1 },
                 uToneMode:        { value: 4 },
+                uProbePx:         { value: null },
+                uProbeNx:         { value: null },
+                uProbePz:         { value: null },
+                uProbeNz:         { value: null },
+                uHasProbe:        { value: 0 },
+                uProbeStrength:   { value: 1 },
                 uEnvMap:          { value: null },
                 uHasEnv:          { value: 0 },
                 uEnvIntensity:    { value: 0 },
@@ -175,10 +194,17 @@ package city
             // The reflection target is a colour image: bilinear is right (it is
             // already a blurry half-res mirror render, not a depth lookup).
             samplers["uReflectionMap"] = "clamp/linear/none";
+            // The reflection probe faces: colour images, clamp-wrapped and bilinear
+            // (a reflection on glass is soft; there is no texel-exact edge to keep).
+            samplers["uProbePx"] = "clamp/linear/none";
+            samplers["uProbeNx"] = "clamp/linear/none";
+            samplers["uProbePz"] = "clamp/linear/none";
+            samplers["uProbeNz"] = "clamp/linear/none";
             m.samplers = samplers;
 
             materials.push(m);
             _sources.push(std);
+            _glass.push(std.name == "glass");
             _byStd[std] = m;
             // The asphalt plane is the one surface that mirrors the scene.
             if (std.name == "asphalt") _road = m;
@@ -202,6 +228,20 @@ package city
             var res:Vector.<Number> = u["uResolution"].value as Vector.<Number>;
             res[0] = w;
             res[1] = h;
+        }
+
+        // Toggle the reflection probe for the duration of the probe pass itself,
+        // the same way setRoadReflection(on=false) keeps the road from reading the
+        // target it writes. Writes the uniform values directly: the probe pass
+        // renders BETWEEN two syncs, so a flag alone would only take effect next frame.
+        public function setProbeEnabled(on:Boolean):void
+        {
+            probeOn = on;
+            var n:int = _glass.length;
+            for (var i:int = 0; i < n; i++)
+            {
+                if (_glass[i]) materials[i].uniforms["uHasProbe"].value = on ? 1 : 0;
+            }
         }
 
         // Build the native mirror of one UNLIT material. Same contract as mirror():
@@ -381,6 +421,12 @@ package city
                 u["uFogFar"].value = fogFar;
                 u["toneMappingExposure"].value = ex;
                 u["uToneMode"].value = toneMode;
+                u["uProbePx"].value = probePx;
+                u["uProbeNx"].value = probeNx;
+                u["uProbePz"].value = probePz;
+                u["uProbeNz"].value = probeNz;
+                u["uProbeStrength"].value = probeStrength;
+                u["uHasProbe"].value = (probeOn && _glass[i]) ? 1 : 0;
             }
 
             // Unlit mirrors: colour, map, opacity, fog and the same exposure. No light

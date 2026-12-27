@@ -5660,3 +5660,34 @@ WebGL2 明确不支持、验收 demo，以及第一个真实负载（`ocean-m34`
   压成亚像素、最近的一只在相机身后（0 个洋红像素）；转预设 4（Bryant Park）后洋红探针在车右侧路面命中
   （`temp/nyc-mhp4.png`），还原铸铁色后 `temp/nyc-mh4-crop.png` 可见深色圆盘。
 
+
+### 52.6 幕墙真反射：四面 2D 反射探针（D277、R143）
+
+第四批评估 #7：参考图里玻璃幕墙映出对面的楼与天空，有清楚的竖向渐变；我们的幕墙只有烘焙的天空渐变
+（环境探针是 equirect 天穹图，里面没有楼）。这一批给「幕墙」这一个桶加了一张真正的场景反射。
+
+- **D277（`CityProbe.as` + `CityNative.FS`/`CityNativeSet.as` + `CityBuilder.as`）**：在相机附近（y = 8 m）放一台
+  90° 方形相机，朝 **+X / −X / +Z / −Z** 四个方向各渲一次到 256×256 RGBA8 RT（`createTexture(w,h,"bgra",true,false)`
+  + `setRenderToTexture(t, true)`，和 `CityReflection` 同一条通道）。**为什么是四个 2D 面而不是 cubemap**：
+  AIR 的 Cubemap 采样不在原生 GLSL 通路上，`setRenderToTexture` 也只能整张 Texture 当目标（面 / 子矩形要
+  surfaceSelector 或 viewport，D3D12 seam 没有暴露），四个独立方靶是今天能落的最小形态。幕墙材质由
+  `CityBuilder` 命名 `"glass"`（`CityNativeSet` 记 `_glass` 平行表），只有它拿到 `uHasProbe` 与四个采样器。
+  `CityNative.FS` 新增 `probeColor(R)`：按象限选面 + **透视除法**取 uv（±X 面 `u = 0.5+0.5·Rz/Rx`、±Z 面
+  `u = 0.5−0.5·Rx/Rz`、`v = 0.5+0.5·Ry/|axis|` —— 四个前向在 up=+Y 的 lookAt 下右向量分别是 +Z/−Z/−X/+X）；
+  面只覆盖 ±45°，仰角 `el` 在 0.42–0.66（25°–41°）之间 `smoothstep` 回天穹 equirect。混入在**显示空间**
+  （探针 pass 跑过同一套色调映射与 sRGB 尾），Fresnel f0 = 0.06（镀膜玻璃高于裸玻璃 0.04），`metalness` 仍为 0。
+  **何时渲**：锚点移动 > 45 m 或时刻变化 > 0.5 h（滞回）才开始一轮，**每帧只渲一张面**，4 帧完成；镜头不动、
+  天不变时零开销。探针 pass 里 `setProbeEnabled(false)` + `setRoadReflection(null,0,0,false)`（同 `CityReflection`
+  的防自读做法），渲完立刻恢复，`sync()` 在探针之后跑，把 `uHasProbe` 交回主 pass。
+- **R143（D3D12 常量环一帧 512 次上传）**：最初一轮把四张面在**同一帧**渲完，多出约 200 次 draw 的常量上传，
+  日志立刻出现 `stage3d_d3d: constant regions exhausted (512 uploads in one frame) -- reusing the first region;
+  the draws after this one may read stale constants`（后面的 draw 可能读到旧常量）。改成每帧一张面后消失。
+  同一批还把面从 128 px 提到 **256 px**（128 px 时对面楼的倒影只剩几个纹素，看起来像污渍），并给时刻变化
+  加 0.5 h 滞回（否则拖滑块时每帧都重置刷新，始终停在面 0 且每帧多付一次场景遍历）。
+- 实测（A/B：临时把 `CityProbe` 的 `ok` 置 false 构建的对照 exe，`temp/toggle-probe.cjs`）：预设 2（时代广场）
+  上半画面（y < 700）**50.0 % 像素差 > 2 码值、均值 7.2**（128 px 面 50.0 %/7.20，256 px 面 49.4 %/7.18，
+  128 与 256 之间只差 0.2 码值）；左侧玻璃塔映出对面楼面与黄/绿广告牌（`temp/po2-mid.png` 对 `temp/np2-mid.png`、
+  `temp/pq2-mid.png`）。预设 1 的右侧玻璃塔、预设 5 航拍的玻璃楼同样出现变化；预设 4（Bryant Park）差异集中在
+  行人 / 车等动态物体上。稳态 512 帧窗口 `over17ms 86–89`、`gcmax 0.00`、对象数恒定、无 R143 警告
+  （`temp/nyc-probe-stats.log`：`[CityProbe] 4-face reflection probe 256x256 per face`，共 1 行，说明只建一次）。
+

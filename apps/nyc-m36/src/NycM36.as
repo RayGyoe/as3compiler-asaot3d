@@ -80,6 +80,7 @@ package
     import city.CityData;
     import city.CityNative;
     import city.CityNativeSet;
+    import city.CityProbe;
     import city.CityReflection;
     import city.CityShadow;
     import city.CitySound;
@@ -141,6 +142,18 @@ package
         // into a half-res colour target the asphalt samples in screen space. R toggles.
         private var _reflection:CityReflection = null;
         private var _reflectionOn:Boolean = true;
+        // Curtain-wall reflection probe (CityProbe): four 256 px faces around an
+        // anchor near the camera, re-rendered only when the anchor moves > 45 m or
+        // the sky changed by > 0.5 h. The glass bucket samples them along
+        // reflect(-V, N).
+        private var _probe:CityProbe = null;
+        private var _probeX:Number = 1e9;
+        private var _probeZ:Number = 1e9;
+        private var _probeHour:Number = -999;
+        // Refresh cursor: one face per frame across four frames (a whole probe in
+        // one frame exhausts the D3D12 constant ring -- measured).
+        private var _probeFace:int = 0;
+        private var _probeDirty:Boolean = false;
         // Ambience (S): CitySound synthesizes a 4 s loop at first play. The MODEL
         // (NycPanelState.soundOn/soundVol) is the only input; applyPanel() writes
         // it through, so key and panel cannot disagree.
@@ -390,6 +403,17 @@ package
             var nr:NativeShaderRenderer = renderer as NativeShaderRenderer;
             if (nr != null) _shadow = new CityShadow(nr, _context);
             if (nr != null) _reflection = new CityReflection(nr, _context);
+            if (nr != null)
+            {
+                _probe = new CityProbe(nr, _context);
+                if (_probe.ok && _native != null)
+                {
+                    _native.probePx = _probe.facePx;
+                    _native.probeNx = _probe.faceNx;
+                    _native.probePz = _probe.facePz;
+                    _native.probeNz = _probe.faceNz;
+                }
+            }
 
             setHour(_clockHour);
             applyPreset(0);
@@ -527,6 +551,38 @@ package
                     _native.shadowNormalBias = _sky.sun.shadow.normalBias;
                     _native.shadowIntensity = _sky.sun.shadow.intensity;
                     _native.shadowTexel = _shadow.texel;
+                }
+                // Curtain-wall reflection probe: 4 horizontal faces at an anchor that
+                // follows the camera. Re-rendered only when the anchor moved more than
+                // 45 m or the hour (sky) changed -- each face is a full scene walk, so
+                // this must not run every frame. Before sync() so the re-armed probe
+                // flag reaches the uniforms the main pass uses.
+                if (_probe != null && _probe.ok)
+                {
+                    var ppx:Number = _camera.position.x;
+                    var ppz:Number = _camera.position.z;
+                    // Hour hysteresis: a refresh takes four frames, so restarting
+                    // on every slider tick would keep the probe on face 0 forever
+                    // (and pay the extra scene walk every frame of the drag).
+                    if (Math.abs(_clockHour - _probeHour) > 0.5
+                        || Math.abs(ppx - _probeX) > 45 || Math.abs(ppz - _probeZ) > 45)
+                    {
+                        _probeHour = _clockHour;
+                        _probeX = ppx;
+                        _probeZ = ppz;
+                        _probeFace = 0;
+                        _probeDirty = true;
+                    }
+                    if (_probeDirty)
+                    {
+                        _probe.renderFace(_scene, _native, _probeX, 8.0, _probeZ, _probeFace);
+                        _probeFace++;
+                        if (_probeFace >= CityProbe.COUNT)
+                        {
+                            _probeFace = 0;
+                            _probeDirty = false;
+                        }
+                    }
                 }
                 _native.sync(_sky, renderer.toneMappingExposure);
                 // Planar reflection: a mirror-camera pass into a half-res colour
