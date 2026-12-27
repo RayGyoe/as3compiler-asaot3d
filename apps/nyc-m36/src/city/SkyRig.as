@@ -179,7 +179,9 @@ package city
             // ---- sun
             if (altitudeDeg > 0)
             {
-                sunHex = CityTextures.mixColor(0xffa04a, 0xfff6e8, Math.min(1, altitudeDeg / 22));
+                // Gap batch P0-D: a touch warmer than 0xfff6e8 (the reference's day
+                // light is a warm key, not white) -- still fades to near-white high up.
+                sunHex = CityTextures.mixColor(0xffa04a, 0xffefd2, Math.min(1, altitudeDeg / 22));
                 // 3.10 clipped every sun-facing wall to white (a midtown palisade read
                 // as one pale mass from the ESB deck): with no shadow term the direct
                 // light is the ONLY thing separating faces, so it has to stay inside
@@ -296,19 +298,23 @@ package city
                 // camera looking up, a sky with nothing in it reads as a screenshot
                 // of a shader. Three incommensurate sines keep the bands from
                 // repeating in a visible rhythm.
-                if (nightFactor < 0.98 && t < 0.50)
+                if (nightFactor < 0.98 && t < 0.52)
                 {
                     var cw:Number = Math.sin(i * 0.131) * 0.5 + Math.sin(i * 0.047 + 1.7) * 0.32
                                   + Math.sin(i * 0.311 + 4.1) * 0.18;
                     cw = (cw + 1) * 0.5;
-                    if (cw > 0.62)
+                    if (cw > 0.60)
                     {
                         // Fade out at the zenith and again as the sky meets the
                         // buildings: a band that reaches the horizon looks like a
-                        // painted stripe on the glass.
-                        var fade:Number = Math.min(1, t / 0.10) * Math.min(1, (0.50 - t) / 0.14);
-                        var amount:Number = Math.min(1, (cw - 0.62) / 0.30) * 0.55 * fade * (1 - nightFactor);
-                        col = CityTextures.mixColor(col, 0xeef2f5, amount);
+                        // painted stripe on the glass. Gap batch P0-D: the fade used
+                        // to close by t=0.50 with a 0.14-wide ramp, so from a street
+                        // camera (t ~ 0.44-0.49) the sky was a clean gradient -- the
+                        // band now runs to 0.52 with a tighter ramp and a stronger
+                        // peak so cirrus actually shows at the horizon.
+                        var fade:Number = Math.min(1, t / 0.10) * Math.min(1, (0.52 - t) / 0.07);
+                        var amount:Number = Math.min(1, (cw - 0.60) / 0.30) * 0.62 * fade * (1 - nightFactor);
+                        col = CityTextures.mixColor(col, 0xeef2f7, amount);
                     }
                 }
                 bmp.fillRect(new Rectangle(0, i, bmp.width, 1), col);

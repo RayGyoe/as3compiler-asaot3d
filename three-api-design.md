@@ -5044,3 +5044,37 @@ WebGL2 直通编译的是**作者的** GLSL ES 3.00——写给 Metal/D3D12 的�
   demo 各一眼）；`drawToBitmapData` 与窗口一起颠倒时，读回对比永远看不出问题（与 §39.9 R83 同源）。
   看到「要不要翻 v」的问题，先分清是**纹理行序**（应用层，如 endtime 数字 billboard 的 `1.0-vUV.y`）还是
   **裁剪空间朝向**（引擎层）——后者在应用里补会把 Metal/D3D12 弄反。
+
+## 44. 每实例步长（`BufferAttribute.divisor`）+ `DynMesh` 实例化（D251–D252、R131，2026-12-27）
+
+「动态几何每帧整体重上传」是 nyc-m36 的最后一条大热点：2100 辆车 + 1260 个行人每帧把 48 万个盒子角点写进
+`Vector.<Number>` 再走 `uploadFromVector`。先量再改——`s3d_bind_vertex_words` 里把创建与 `memcpy` 分开计时：
+稳态每 1200 次绑定 4.4–4.6 ms 全是 `memcpy`、创建 0.00 ms ⇒ 数据量要降，不是槽轮转（上一轮 2–3 槽轮转因此
+`DEVICE_HUNG`，已放弃）。引擎侧（as3compiler 阶段四百九十七，`docs/zh-cn/native-shader.md` §6.24）加了
+**每流步长**：`s3d_set_vertex_divisor(ctx, stream, divisor)`（三臂）、`Context3DNative.setVertexDivisor(index, divisor)`、
+`Context3DNative.drawTrianglesInstanced(program, ibo, firstIndex, numTriangles, numInstances)`。
+
+seam 侧（`NativeShaderRenderer.as`）：
+
+- `BufferAttribute` 新增 `public var divisor:int = 0`——0 = 每顶点（Stage3D 默认），> 0 = 每实例。对应 three.js
+  的 `InstancedBufferAttribute` / `meshPerAttribute`；**只有 native 通道读它**，AGAL 路径不看。
+- `_bindAttributes`：`divisor > 0` 的属性按 per-instance 绑流（`_setDivisor(slot, 1)`，只在状态变化时调一次
+  `setVertexDivisor`），其 `count` 记为 `buffers["inst"]`；`_drawShaderMaterial` 有实例数时走
+  `drawTrianglesInstanced`。
+- **不在 `ALIASES` 里的属性名先按名字在 geometry 里查**，再退回声明顺序（`BY_LOCATION`）。原来位置 3 的名字会被
+  当成 `color`，geometry 没有就告警并留空 → 着色器读到 0，所有实例塌到原点。
+- 迁移表 `_divState` 是 **static**：divisor 是上下文状态，一个上下文喂三个 renderer（基础 / 阴影 / 倒影）；
+  按 renderer 各自记账会漏掉另一趟留下的 1。
+
+演示侧（nyc-m36）：`DynMesh` 改为实例化盒批——几何是一个 24 顶点单位盒（常量，不随帧变），每帧只写每实例
+`iXform = (cx, cy, cz, yaw)`、`iSize = (sx, sy, sz, 0)` 两行；`reset / box / boxAt / commit` 与槽语义不变，
+`Traffic.as` / `Crowd.as` 未动。新顶点阶段 `CityNative.VS_INSTANCED`（`layout(location = 3/4)`），片元阶段与
+`CityNative.FS` 相同；`CityNativeSet.mirror(std, instanced)` 选 VS，`CityNative.addTree` 按 geometry 是否带
+`iXform` 判断。实测 p95 32 → 17–18 ms、over17ms（每 512 帧窗）74–94 → 24–25。
+
+- **D251**：每实例数据走独立属性（`BufferAttribute.divisor = 1`），属性 `count` 即实例数；实例数的乘数交给引擎的
+  `drawTrianglesInstanced`，不在 seam 里展开循环也不在应用里复制槽数组。
+- **D252**：`DynMesh` 保持旧的盒批 API，但内部是「一个单位盒 + 每实例两行」；未写的槽 `commit()` 把 `iSize` 清 0。
+- **R131**：`layout(location = N)` 的自定义属性名必须能在 geometry 里按名找到（`_bindAttributes` 先查名），
+  否则声明顺序兜底会把它错绑成 `color` 并静默读 0；**Metal / WebGL2 臂本轮只做了源码对齐，未实跑**
+  （本机无 macOS 工具链、无 emsdk）。

@@ -118,6 +118,16 @@ package asaot.three
         private var _fnUploadProgram:Function = null;
         private var _fnBindTexture:Function = null;
         private var _fnDrawTriangles:Function = null;
+        // E6 instancing: drawTrianglesInstanced + setVertexDivisor, frozen the same way.
+        private var _fnDrawInst:Function = null;
+        private var _fnSetDivisor:Function = null;
+        // Step rate currently installed on each stream (0 = per vertex, 1 = per
+        // instance). STATIC on purpose: the divisor is GPU-context state and one
+        // context feeds three renderers (base, shadow, reflection). A per-renderer
+        // table would think slot 3 is still 0 while the other pass left it at 1,
+        // and skip the reset -- the next colour stream at slot 3 would then advance
+        // once per INSTANCE.
+        private static var _divState:Array = [0, 0, 0, 0, 0, 0, 0, 0];
         private var _fnSetSamplerState:Function = null;
         private var _fnU1f:Function = null;
         private var _fnU2f:Function = null;
@@ -159,6 +169,8 @@ package asaot.three
             _fnUploadProgram = _native["uploadProgram"];
             _fnBindTexture = _native["bindTexture"];
             _fnDrawTriangles = _native["drawTriangles"];
+            _fnDrawInst = _native["drawTrianglesInstanced"];
+            _fnSetDivisor = _native["setVertexDivisor"];
             _fnSetSamplerState = _native["setSamplerStateAtStage"];
             _fnU1f = _native["setUniform1f"];
             _fnU2f = _native["setUniform2f"];
@@ -218,7 +230,12 @@ package asaot.three
             if (buffers == null) return;                     // geometry without position
 
             this._bindAttributes(entry, buffers, mesh);
-            _fnDrawTriangles(program, buffers["ibo"], 0, -1);
+            // E6 instancing: _bindAttributes sets buffers["inst"] to the instance
+            // count when the geometry carries a per-instance attribute
+            // (BufferAttribute.divisor > 0), 0 otherwise.
+            var inst:int = int(buffers["inst"]);
+            if (inst > 0) _fnDrawInst(program, buffers["ibo"], 0, -1, inst);
+            else _fnDrawTriangles(program, buffers["ibo"], 0, -1);
         }
 
         // ------------------------------------------------------------------
@@ -801,6 +818,7 @@ package asaot.three
 
         private function _bindAttributes(entry:Object, buffers:Object, mesh:Mesh):void
         {
+            buffers["inst"] = 0;
             var attrs:Object = entry["attrs"];
             if (attrs == null) return;
             var geometry:BufferGeometry = mesh.geometry;
@@ -808,6 +826,13 @@ package asaot.three
             {
                 var name:String = String(attrs[slot]);
                 var target:String = ALIASES[name];
+                // E6 instancing: an author attribute the geometry itself carries (for
+                // example the per-instance "iXform" of an instanced box batch) binds
+                // by NAME. It must be tested before the declaration-order fallback:
+                // location 3 would otherwise be read as "color", warned about, and
+                // left unbound (the shader then reads zeros and every instance
+                // collapses onto the origin).
+                if (target == null && geometry.getAttribute(name) != null) target = name;
                 if (target == null)
                 {
                     var byLoc:int = int(slot);
@@ -819,10 +844,12 @@ package asaot.three
                         "(expected position/normal/uv/color); it stays unbound and reads zeros");
                     continue;
                 }
+                var slotI:int = int(slot);
                 if (target == "position")
                 {
                     var p:BufferAttribute = geometry.getAttribute("position");
-                    _context.setVertexBufferAt(int(slot), buffers["vbo"], 0, this._formatOf(p.itemSize));
+                    _context.setVertexBufferAt(slotI, buffers["vbo"], 0, this._formatOf(p.itemSize));
+                    this._setDivisor(slotI, 0);
                     continue;
                 }
                 var attr:BufferAttribute = geometry.getAttribute(target);
@@ -833,8 +860,25 @@ package asaot.three
                     continue;
                 }
                 var buf:VertexBuffer3D = this._ensureAttributeBuffer(geometry, target, attr);
-                _context.setVertexBufferAt(int(slot), buf, 0, this._formatOf(attr.itemSize));
+                _context.setVertexBufferAt(slotI, buf, 0, this._formatOf(attr.itemSize));
+                // PER-INSTANCE when the attribute carries a step rate (BufferAttribute
+                // .divisor, the three.js InstancedBufferAttribute role): the stream
+                // advances once per instance and its row count IS the instance count
+                // for the draw.
+                var instanced:Boolean = (attr.divisor > 0);
+                this._setDivisor(slotI, instanced ? 1 : 0);
+                if (instanced) buffers["inst"] = attr.count;
             }
+        }
+
+        // E6 instancing: install a stream's step rate, skipping the native call when
+        // that stream already carries it (the table is static -- see _divState).
+        private function _setDivisor(slot:int, divisor:int):void
+        {
+            if (slot < 0 || slot > 7) return;
+            if (_divState[slot] == divisor) return;
+            _divState[slot] = divisor;
+            _fnSetDivisor(slot, divisor);
         }
 
         // One extra stream buffer per (geometry, attribute) pair. The base class

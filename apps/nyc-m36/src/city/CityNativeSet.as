@@ -85,14 +85,16 @@ package city
         // Build the native mirror of one lit material. `null` only when the source
         // is missing, which cannot happen from install() but keeps the call site
         // total.
-        public function mirror(std:MeshStandardMaterial):ShaderMaterial
+        public function mirror(std:MeshStandardMaterial, instanced:Boolean = false):ShaderMaterial
         {
             if (std == null) return null;
             var had:ShaderMaterial = _byStd[std] as ShaderMaterial;
             if (had != null) return had;
             var m:ShaderMaterial = new ShaderMaterial();
             m.name = std.name;
-            m.vertexShader = CityNative.VS;
+            // E6 instancing: DynMesh repeats one unit box per instance and feeds the
+            // transform through the per-instance streams (iXform / iSize).
+            m.vertexShader = instanced ? CityNative.VS_INSTANCED : CityNative.VS;
             m.fragmentShader = CityNative.FS;
             // Raster state is the source's: side (a leaf quad is DoubleSide), blend,
             // depth. `_applyMaterialState` in the base renderer reads these for a

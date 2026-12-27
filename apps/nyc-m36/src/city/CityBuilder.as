@@ -50,7 +50,11 @@ package city
         // read as one pale mass and the generated window texture lost its contrast.
         // These are ~0.72x the old values, which keeps the hue (warm prewar, cool
         // curtain-wall) while leaving headroom for the light to shape a face.
-        private static const BUCKET_COLORS:Array = [0xa8876a, 0xbdb6a8, 0xb0a897, 0xa8b6c2];
+        // Gap batch P0-C: the masonry TILE now carries its own hue (red brick /
+        // pale stone / brown brick, see CityTextures.facadeTile tone), so those
+        // three tints are near-white and only nudge the tone; the glass tint is
+        // unchanged.
+        private static const BUCKET_COLORS:Array = [0xf2e8e2, 0xf2efe6, 0xe9e4dc, 0xa8b6c2];
         // GLASS drops from 0.42 to 0.30. At 0.17 with metalness 0.85 the towers went
         // pale: a single unblurred env sample has no roughness to fall back on, so the
         // sheen has to come from a lower weight rather than from mip selection.
@@ -172,7 +176,10 @@ package city
             if (geo.isEmpty) return;
 
             var material:MeshStandardMaterial = new MeshStandardMaterial();
-            material.color.setHex(0xffffff);
+            // Gap batch P0-A: the pavement still measured ~1.2x the reference after
+            // the light-balance pass; 0xd6d3cc (0.84) lands it just under 0.85x of
+            // the old value without turning the concrete into asphalt.
+            material.color.setHex(0xd6d3cc);
             material.roughness = 0.95;
             material.map = CityTextures.sidewalk();
             material.emissive.setHex(0x212429);
@@ -241,7 +248,7 @@ package city
             // 0x8e8a80, not the paving's white: the curb saw the sun head-on and the
             // white texture turned the 13 cm face into a bright band brighter than
             // the pavement it edges.
-            material.color.setHex(0x8e8a80);
+            material.color.setHex(0x6e6a62);
             material.roughness = 0.98;
             material.map = CityTextures.sidewalk();
             material.side = MeshStandardMaterial.DoubleSide;
@@ -656,8 +663,8 @@ package city
                 // is what CityNativeSet.envIntensity keys off.
                 material.metalness = 0.0;
                 var kind:int = (j == GLASS) ? CityTextures.GLASS : CityTextures.MASONRY;
-                material.map = CityTextures.facade(kind, false);
-                material.emissiveMap = CityTextures.facade(kind, true);
+                material.map = CityTextures.facade(kind, false, j);
+                material.emissiveMap = CityTextures.facade(kind, true, j);
                 material.emissive.setHex(0xffe6c0);
                 material.emissiveIntensity = 0;
                 _city.facades.push(material);

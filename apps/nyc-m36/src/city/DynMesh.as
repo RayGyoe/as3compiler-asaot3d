@@ -1,21 +1,28 @@
-// DynMesh -- a fixed-capacity mesh whose vertices are REWRITTEN every frame.
+// DynMesh -- a fixed-capacity batch of yaw-rotated boxes, drawn INSTANCED.
 //
-// The kit re-uploads a vertex buffer whenever a BufferAttribute's version
-// changes (AGALRenderer's per-mesh resources cache), so an animated batch only
-// has to overwrite the float arrays and bump `needsUpdate`. Two consequences
-// shape this class:
+// WHAT IT IS NOW (E6 instancing, 阶段 497). It used to bake every box into a
+// per-vertex array (24 vertices x 3 floats of position + normal, rewritten in
+// full every frame by Traffic and Crowd) and re-upload the whole array three
+// times a frame (base, shadow and reflection passes). Measured on nyc-m36 that
+// was ~4.5 ms/frame of pure memcpy plus ~4 ms of CPU box construction.
 //
-//   1. the vertex and index COUNT never changes -- the index buffer is built
-//      once, in the constructor, and never touched again. That is why capacity
-//      is fixed and slots that are not in use must be collapsed to a degenerate
-//      (all-zero) box rather than simply "not emitted".
-//   2. everything is written by INDEX into pre-sized vectors. No push(), no
-//      allocation, no garbage: 45 cars are 45 slots every frame, and the only
-//      per-frame cost is 24 vertices * 45 boxes of float writes.
+// Now the GEOMETRY is a single unit box (24 vertices, 36 indices) that never
+// changes, and the per-frame data is one row per box:
 //
-// Winding: the six face corner orders in UNIT_FACES are CCW seen from outside
-// the box (verified against cross products, see the table's comments) so the
-// city's single-sided materials cull correctly.
+//   iXform = (cx, cy, cz, yaw)      iSize = (sx, sy, sz, 0)
+//
+// Both are ordinary BufferAttributes with `divisor = 1` (one row per instance;
+// see BufferAttribute and NativeShaderRenderer), bound to streams 3 and 4 of an
+// INSTANCED vertex shader (CityNative.VS_INSTANCED) that scales the unit box by
+// iSize and rotates it by iYaw before the model-view transform. A frame of the
+// whole fleet is ~2100 rows x 2 attributes instead of ~50k vertices x 2, and
+// nothing recomputes a rotated corner on the CPU.
+//
+// The public API is deliberately unchanged (reset / box / boxAt / commit), so
+// Traffic and Crowd did not have to move a single line: the slot index, the
+// semantics of a slot and the "unused slots are degenerate" rule are the same.
+// A slot nobody wrote collapses to a zero-area box (size 0) so it rasterises
+// nothing.
 package city
 {
     import asaot.three.core.BufferAttribute;
@@ -47,62 +54,76 @@ package city
         public var mesh:Mesh;
         public var slots:int;
 
-        private var _pos:Vector.<Number>;
-        private var _nrm:Vector.<Number>;
-        private var _uv:Vector.<Number>;
-        private var _posAttr:BufferAttribute;
-        private var _nrmAttr:BufferAttribute;
+        // One row per slot: cx, cy, cz, yaw | sx, sy, sz, 0.
+        private var _xform:Vector.<Number>;
+        private var _size:Vector.<Number>;
+        private var _xAttr:BufferAttribute;
+        private var _sAttr:BufferAttribute;
         private var _cursor:int = 0;
         // High-water mark of slots written, so commit() only has to blank the tail
         // that no writer touched. Two writers use two different conventions (append
         // in order, or scatter by slot index), and both have to end up with the same
         // "unused slots are degenerate" invariant.
         private var _used:int = 0;
+        // Instances drawn = capacity. Unused rows are collapsed to size 0 (a
+        // zero-area box), the same rule the old per-vertex batch used for blank
+        // slots: fixed instance count, nothing to resize on the GPU.
+        private var _instances:int;
 
         public function DynMesh(slots:int, material:Material, name:String)
         {
             this.slots = slots;
-            var verts:int = slots * VERTS_PER_BOX;
-            _pos = new Vector.<Number>(verts * 3, true);
-            _nrm = new Vector.<Number>(verts * 3, true);
-            _uv = new Vector.<Number>(verts * 2, true);
+            _instances = slots;
+            _xform = new Vector.<Number>(slots * 4, true);
+            _size = new Vector.<Number>(slots * 4, true);
 
-            var indices:Vector.<Number> = new Vector.<Number>(slots * INDICES_PER_BOX, true);
-            var s:int;
+            var verts:int = VERTS_PER_BOX;
+            var pos:Vector.<Number> = new Vector.<Number>(verts * 3, true);
+            var nrm:Vector.<Number> = new Vector.<Number>(verts * 3, true);
+            var uv:Vector.<Number> = new Vector.<Number>(verts * 2, true);
             var f:int;
-            var w:int = 0;
-            for (s = 0; s < slots; s++)
+            var k:int;
+            for (f = 0; f < 6; f++)
             {
-                var base:int = s * VERTS_PER_BOX;
-                for (f = 0; f < 6; f++)
+                var o:int = f * 15;
+                for (k = 0; k < 4; k++)
                 {
-                    var b:int = base + f * 4;
-                    indices[w] = b;
-                    indices[w + 1] = b + 1;
-                    indices[w + 2] = b + 2;
-                    indices[w + 3] = b;
-                    indices[w + 4] = b + 2;
-                    indices[w + 5] = b + 3;
-                    w += 6;
+                    var p:int = o + 3 + k * 3;
+                    var vi:int = (f * 4 + k) * 3;
+                    pos[vi] = UNIT_FACES[p] * 0.5;
+                    pos[vi + 1] = UNIT_FACES[p + 1] * 0.5;
+                    pos[vi + 2] = UNIT_FACES[p + 2] * 0.5;
+                    nrm[vi] = UNIT_FACES[o];
+                    nrm[vi + 1] = UNIT_FACES[o + 1];
+                    nrm[vi + 2] = UNIT_FACES[o + 2];
                 }
             }
 
-            _posAttr = new BufferAttribute(_pos, 3);
-            _nrmAttr = new BufferAttribute(_nrm, 3);
-            var uvAttr:BufferAttribute = new BufferAttribute(_uv, 2);
-            // uv is authored once and never changes, so it keeps version 0 and is
-            // uploaded exactly once.
-            var i:int;
-            for (i = 0; i < verts; i++)
+            var indices:Vector.<Number> = new Vector.<Number>(INDICES_PER_BOX, true);
+            var w:int = 0;
+            for (f = 0; f < 6; f++)
             {
-                _uv[i * 2] = 0;
-                _uv[i * 2 + 1] = 0;
+                var b:int = f * 4;
+                indices[w] = b;
+                indices[w + 1] = b + 1;
+                indices[w + 2] = b + 2;
+                indices[w + 3] = b;
+                indices[w + 4] = b + 2;
+                indices[w + 5] = b + 3;
+                w += 6;
             }
 
+            _xAttr = new BufferAttribute(_xform, 4);
+            _xAttr.divisor = 1;
+            _sAttr = new BufferAttribute(_size, 4);
+            _sAttr.divisor = 1;
+
             var geo:BufferGeometry = new BufferGeometry();
-            geo.setAttribute("position", _posAttr);
-            geo.setAttribute("normal", _nrmAttr);
-            geo.setAttribute("uv", uvAttr);
+            geo.setAttribute("position", new BufferAttribute(pos, 3));
+            geo.setAttribute("normal", new BufferAttribute(nrm, 3));
+            geo.setAttribute("uv", new BufferAttribute(uv, 2));
+            geo.setAttribute("iXform", _xAttr);
+            geo.setAttribute("iSize", _sAttr);
             geo.setIndex(new BufferAttribute(indices, 1));
 
             mesh = new Mesh(geo, material);
@@ -137,53 +158,26 @@ package city
         {
             if (slot < 0 || slot >= slots) return;
             if (slot + 1 > _used) _used = slot + 1;
-            var hx:Number = sx * 0.5;
-            var hy:Number = sy * 0.5;
-            var hz:Number = sz * 0.5;
-            var c:Number = Math.cos(yaw);
-            var s:Number = Math.sin(yaw);
-
-            var vbase:int = slot * VERTS_PER_BOX;
-            var f:int;
-            var k:int;
-            for (f = 0; f < 6; f++)
-            {
-                var o:int = f * 15;
-                var lnx:Number = UNIT_FACES[o];
-                var lny:Number = UNIT_FACES[o + 1];
-                var lnz:Number = UNIT_FACES[o + 2];
-                var nx:Number = lnx * c + lnz * s;
-                var nz:Number = -lnx * s + lnz * c;
-                for (k = 0; k < 4; k++)
-                {
-                    var p:int = o + 3 + k * 3;
-                    var lx:Number = UNIT_FACES[p] * hx;
-                    var ly:Number = UNIT_FACES[p + 1] * hy;
-                    var lz:Number = UNIT_FACES[p + 2] * hz;
-                    var vi:int = (vbase + f * 4 + k) * 3;
-                    _pos[vi] = cx + lx * c + lz * s;
-                    _pos[vi + 1] = cy + ly;
-                    _pos[vi + 2] = cz - lx * s + lz * c;
-                    _nrm[vi] = nx;
-                    _nrm[vi + 1] = lny;
-                    _nrm[vi + 2] = nz;
-                }
-            }
+            var i:int = slot * 4;
+            _xform[i] = cx;
+            _xform[i + 1] = cy;
+            _xform[i + 2] = cz;
+            _xform[i + 3] = yaw;
+            _size[i] = sx;
+            _size[i + 1] = sy;
+            _size[i + 2] = sz;
+            _size[i + 3] = 0;
         }
 
-        // Collapse the slots nobody wrote this frame to zero-area boxes and publish.
+        // Collapse the slots nobody wrote this frame to zero-size boxes and publish
+        // the two instance streams.
         public function commit():void
         {
+            var to:int = slots * 4;
             var i:int;
-            var from:int = _used * VERTS_PER_BOX * 3;
-            var to:int = _pos.length;
-            for (i = from; i < to; i++)
-            {
-                _pos[i] = 0;
-                _nrm[i] = 0;
-            }
-            _posAttr.needsUpdate = true;
-            _nrmAttr.needsUpdate = true;
+            for (i = _used * 4; i < to; i++) _size[i] = 0;
+            _xAttr.needsUpdate = true;
+            _sAttr.needsUpdate = true;
         }
     }
 }

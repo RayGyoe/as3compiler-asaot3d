@@ -86,6 +86,45 @@ package city
             "  gl_Position = projectionMatrix * mv;\n" +
             "}\n";
 
+        // INSTANCED vertex stage (E6 instancing, 阶段 497): the same lit vertex stage
+        // for a batch that repeats ONE unit box per instance -- Traffic and Crowd.
+        // Streams 3 and 4 are the per-instance rows (BufferAttribute.divisor = 1):
+        //   iXform = (cx, cy, cz, yaw)   iSize = (sx, sy, sz, 0)
+        // Scale by iSize, rotate by yaw around Y, translate -- exactly the arithmetic
+        // the old DynMesh did per vertex on the CPU, now once per instance on the GPU.
+        // Rotation matches the CPU version's frame (+x east, +z south, yaw about +y):
+        //   x' = cx + lx*cos + lz*sin      z' = cz - lx*sin + lz*cos
+        // The fragment stage is IDENTICAL to FS: vWorld/vNormal/vUV/vDepth are the
+        // same varyings, so shading, fog and the shadow lookup need no variant.
+        public static const VS_INSTANCED:String =
+            "#version 300 es\n" +
+            "layout(location = 0) in vec3 aPos;\n" +
+            "layout(location = 1) in vec3 aNormal;\n" +
+            "layout(location = 2) in vec2 aUV;\n" +
+            "layout(location = 3) in vec4 iXform;\n" +
+            "layout(location = 4) in vec4 iSize;\n" +
+            "uniform mat4 modelMatrix;\n" +
+            "uniform mat4 modelViewMatrix;\n" +
+            "uniform mat4 projectionMatrix;\n" +
+            "out vec3 vWorld;\n" +
+            "out vec3 vNormal;\n" +
+            "out vec2 vUV;\n" +
+            "out float vDepth;\n" +
+            "void main() {\n" +
+            "  float c = cos(iXform.w);\n" +
+            "  float s = sin(iXform.w);\n" +
+            "  vec3 lp = aPos * iSize.xyz;\n" +
+            "  vec3 wp = vec3(iXform.x + lp.x * c + lp.z * s, iXform.y + lp.y, iXform.z - lp.x * s + lp.z * c);\n" +
+            "  vec4 world = modelMatrix * vec4(wp, 1.0);\n" +
+            "  vWorld = world.xyz;\n" +
+            "  vec3 ln = vec3(aNormal.x * c + aNormal.z * s, aNormal.y, -aNormal.x * s + aNormal.z * c);\n" +
+            "  vNormal = mat3(modelMatrix) * ln;\n" +
+            "  vUV = aUV;\n" +
+            "  vec4 mv = modelViewMatrix * vec4(wp, 1.0);\n" +
+            "  vDepth = -mv.z;\n" +
+            "  gl_Position = projectionMatrix * mv;\n" +
+            "}\n";
+
         // Fragment stage. The term order is three.js's, not an optimiser's:
         // base colour -> direct (sun + fill) -> indirect (ambient) -> emissive ->
         // fog -> tone map -> encode. Fog is mixed in LINEAR space before the tone
@@ -416,7 +455,10 @@ package city
                 var std:MeshStandardMaterial = mesh.material as MeshStandardMaterial;
                 if (std != null)
                 {
-                    var mirror:ShaderMaterial = set.mirror(std);
+                    // E6 instancing: a geometry carrying the per-instance streams
+                    // (DynMesh's unit-box batch) needs the instanced vertex stage.
+                    var instanced:Boolean = (mesh.geometry != null && mesh.geometry.getAttribute("iXform") != null);
+                    var mirror:ShaderMaterial = set.mirror(std, instanced);
                     if (mirror != null) mesh.material = mirror;
                     return;
                 }

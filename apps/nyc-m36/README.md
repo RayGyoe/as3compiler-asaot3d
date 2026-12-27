@@ -196,6 +196,27 @@ D3D12 上 `s3d_create` 让 `nativeNColor` 停在 0，而本 demo 走
 （`VertexBuffer3D_uploadFromVector` 2.9–3.1 ms / 帧，`PROBE7v`）——所以 P0-B 之前先把这条解决
 （见 `TODO.md` 阶段四百九十六的遗留项），否则帧率会再掉 1–2 ms。
 
+### 观感缺口：第五批落地 P0-A/C/D + 动态几何改实例化（2026-12-27）
+
+第四批评估的 P0 里先落了**不新增 draw** 的三项（A / C / D），同时把「动态几何每帧整体重上传」这条遗留项从根上
+解决（引擎侧 E6 实例化 + D3D12 阶段编译内容缓存，见 `as3compiler/docs/zh-cn/native-shader.md` §6.24 与
+`three-api-design.md` §44）。同机位 A/B：`ASC_GPU_DUMP` 回读 `temp/gap-street.bmp`（修前）→ `temp/gap-street2.bmp`
+（P0 之后）→ `temp/inst-street.bmp`（实例化之后）。
+
+| 项 | 改了什么 | 实测 / 结果 |
+|---|---|---|
+| **P0-C 立面色板** | `CityTextures.facadeTile(kind, night, tone)` 三套砖色（红砖 `0xa9624f` / 米石 `0xbfb29c` / 棕砖 `0x9d8b76`）；非玻璃的白天分支画砖缝：每 8 px 一道灰浆线、16 px 一砖块带逐块色差、奇数行错半块 + 1 px 竖缝；层间腰线改用 `wall` 的 1.10× / 0.74×。`CityBuilder.BUCKET_COLORS` 前三个改为近白（`0xf2e8e2` / `0xf2efe6` / `0xe9e4dc`）——**色相交给贴图**，玻璃桶不变。夜景（`night = true`）路径完全不变，`setNight` 的发光只吃夜色贴图 | 街面回读：近处米石大楼出现石缝；中远景 3 栋红砖楼 + 1 栋棕砖楼可辨（以前全城一个灰米色） |
+| **P0-C 底商** | `storefrontTile` 白天「营业」那一跨从三块蓝矩形重画成房间：窗框暗边、室内、后墙、3 层货架（每层 5 件商品）、右侧门、玻璃斜反光条纹 | 回读可见货架与门 |
+| **P0-A 人行道 / 路缘** | 人行道材质色 `0xffffff → 0xd6d3cc`（0.84×）；路缘 `0x8e8a80 → 0x6e6a62` | 同机位采样（12×12 均值）：人行道 (58,70,82) → (49,59,68)；沥青、天空像素不变。路面标线 / 斑马线原已存在（`buildStreetPaint`），本轮未动 |
+| **P0-D 光色 / 云** | `SkyRig`：白天日光 `0xfff6e8 → 0xffefd2`（略暖）；卷云淡出从 `t < 0.50 / (0.50−t)/0.14` 改为 `t < 0.52 / (0.52−t)/0.07`、峰值 0.55 → 0.62——街面机位（t ≈ 0.44–0.49）原来看不到云带。雾色未改（仍随 `skyHorizonHex`） | 街面这条缝里天空只露 ~35 px 宽，仍是渐变；要复查云带用航拍机位 |
+| **动态几何 → 实例化** | `DynMesh` 改成实例化盒批：几何是一个 24 顶点单位盒，每帧只上传每实例 `iXform=(cx,cy,cz,yaw)` / `iSize=(sx,sy,sz,0)` 两行（`BufferAttribute.divisor = 1`）；新顶点阶段 `CityNative.VS_INSTANCED`，片元阶段不变；`Traffic.as` / `Crowd.as` 一行未改 | `ASC_FRAME_STATS` 多窗口：p50 17 / **p95 17–18**（修前 32）/ p99 20–25（修前 36）ms；over17ms **24–25 / 512**（修前 74–94）；GC 对象 30 s 内 1.24 M → 1.63 M（修前 1.96 M → 2.93 M）；启动到 frame 12 3.97 → 1.69 s |
+
+**P0-B（车形）现在可以做**：实例化之后车辆批次的顶点数**恒定**（一个单位盒 × 实例数），加座舱 / 风挡 / 车轮不
+增加每帧上传量；可以给 `DynMesh` 加第二种单位几何（按 `iSize.w` 或另一个每实例打包字段选形状），或在 `VS_INSTANCED`
+里按 `iSize.w` 做形状分支 —— 留到下一批。
+
+**仍开着的性能项**：GC 切片单帧 21–42 ms（over17ms 的主要来源）、`CityShadow._drawCasters` 1.0–5.5 ms 随围栏时机波动。
+
 ## 键位
 
 | 键 | 作用 |

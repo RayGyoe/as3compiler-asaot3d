@@ -30,6 +30,13 @@ package asaot.three.core
         // Bumped every time `needsUpdate` is set true; the seam layer caches this to
         // detect when the GPU buffer is stale.
         public var version:int = 0;
+
+        // Per-instance step rate (three.js: InstancedBufferAttribute / `meshPerAttribute`).
+        // 0 = one row per vertex (the Stage3D default); 1 = one row per INSTANCE.
+        // Consumed by NativeShaderRenderer, which binds the attribute's stream with
+        // Context3DNative.setVertexDivisor(slot, divisor) and uses the attribute's
+        // count as the draw's instance count. Nothing on the AGAL path reads it.
+        public var divisor:int = 0;
         private var _needsUpdate:Boolean = false;
 
         public function BufferAttribute(array:Vector.<Number>, itemSize:int, normalized:Boolean = false)

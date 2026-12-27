@@ -51,7 +51,7 @@ package city
         // px/m: on a building 10 m away every window edge landed on a half texel
         // and the whole facade turned into a checkerboard. 256 doubles the texel
         // density for 4 extra 512 KB bitmaps -- the cheapest visual fix in the file.
-        public static function facadeTile(kind:int, night:Boolean):BitmapData
+        public static function facadeTile(kind:int, night:Boolean, tone:int = 0):BitmapData
         {
             var w:int = 256;
             var h:int = 512;
@@ -65,9 +65,22 @@ package city
 
             // Wall base. Night leaves everything black except the windows, so
             // emissiveIntensity is the only knob that changes at dusk.
+            //
+            // TONE (gap batch P0-C): the masonry tile used to be one pale stone
+            // tile tinted per bucket, so a whole avenue read as the same beige
+            // mass. The reference's streets are a mix of red brick, pale stone
+            // and brown brick; the hue belongs in the TILE (with its own mortar),
+            // and the bucket tint stays near white (see CityBuilder.BUCKET_COLORS).
+            var wall:uint = 0xcfc8bc;
+            if (kind != GLASS)
+            {
+                if (tone == 1) wall = 0xbfb29c;        // pale stone / limestone
+                else if (tone == 2) wall = 0x9d8b76;   // brown brick
+                else wall = 0xa9624f;                  // red brick
+            }
             if (night) bmp.fillRect(new Rectangle(0, 0, w, h), 0x000000);
             else if (kind == GLASS) bmp.fillRect(new Rectangle(0, 0, w, h), 0x9aa7b0);
-            else bmp.fillRect(new Rectangle(0, 0, w, h), 0xcfc8bc);
+            else bmp.fillRect(new Rectangle(0, 0, w, h), wall);
 
             var i:int;
             var j:int;
@@ -77,16 +90,28 @@ package city
             // exactly what made the first pass read as a checkerboard.
             if (!night && kind != GLASS)
             {
+                // Courses of brick: a mortar line every 8 px (a tile is 14 m tall,
+                // so 8 px is ~0.2 m -- a course), each course split into 16 px
+                // blocks (two bricks, ~0.9 m) with a per-block tint and a 1 px
+                // head joint; odd courses are staggered by 8 px. At a street
+                // camera this reads as brick texture rather than as flat paint.
                 var cy:int;
+                var course:int = 0;
                 for (cy = 0; cy < h; cy += 8)
                 {
-                    bmp.fillRect(new Rectangle(0, cy, w, 1), scaleColor(0xcfc8bc, 0.94));
+                    bmp.fillRect(new Rectangle(0, cy, w, 1), scaleColor(wall, 0.78));
                     var cx2:int;
-                    for (cx2 = 0; cx2 < w; cx2 += 16)
+                    var off2:int = (course & 1) * 8;
+                    for (cx2 = -off2; cx2 < w; cx2 += 16)
                     {
-                        var kb:Number = 0.95 + r() * 0.10;
-                        if (kb < 1.0) bmp.fillRect(new Rectangle(cx2, cy + 1, 16, 7), scaleColor(0xcfc8bc, kb));
+                        var kb:Number = 0.90 + r() * 0.18;
+                        var bx0:int = cx2 < 0 ? 0 : cx2;
+                        var bw0:int = cx2 + 16 > w ? w - bx0 : 16;
+                        if (bw0 <= 0) continue;
+                        bmp.fillRect(new Rectangle(bx0, cy + 1, bw0, 7), scaleColor(wall, kb));
+                        if (cx2 >= 0) bmp.fillRect(new Rectangle(cx2, cy + 1, 1, 7), scaleColor(wall, 0.86));
                     }
+                    course++;
                 }
             }
 
@@ -104,8 +129,8 @@ package city
                     }
                     else
                     {
-                        bmp.fillRect(new Rectangle(0, bandY, w, 4), 0xdcd5c8);
-                        bmp.fillRect(new Rectangle(0, bandY + 4, w, 2), 0xa79e91);
+                        bmp.fillRect(new Rectangle(0, bandY, w, 4), scaleColor(wall, 1.10));
+                        bmp.fillRect(new Rectangle(0, bandY + 4, w, 2), scaleColor(wall, 0.74));
                     }
                 }
             }
@@ -217,9 +242,9 @@ package city
             return (r << 16) | (g << 8) | b;
         }
 
-        public static function facade(kind:int, night:Boolean):Texture
+        public static function facade(kind:int, night:Boolean, tone:int = 0):Texture
         {
-            var tex:Texture = new Texture(facadeTile(kind, night));
+            var tex:Texture = new Texture(facadeTile(kind, night, tone));
             tex.wrapS = Texture.RepeatWrapping;
             tex.wrapT = Texture.RepeatWrapping;
             tex.magFilter = Texture.LinearFilter;
@@ -314,11 +339,37 @@ package city
                 {
                     if (open)
                     {
-                        // Daylight shop window: cool glass, warm interior behind it.
-                        bmp.fillRect(new Rectangle(bx, glassTop, bayW, glassH), 0x5b6b78);
-                        bmp.fillRect(new Rectangle(bx + 2, glassTop + 6, bayW - 4, glassH - 14), 0x81919c);
-                        bmp.fillRect(new Rectangle(bx + int(8 + r() * 40), glassTop + 14,
-                                                   int(24 + r() * 30), int(glassH * 0.45)), 0x93836a);
+                        // Daylight shop window (gap batch P0-C): a ROOM behind glass.
+                        // The old bay was three flat blue rectangles; the reference's
+                        // shops read as lit interiors -- back wall, shelves with
+                        // goods, a doorway, and a sheen on the glass.
+                        bmp.fillRect(new Rectangle(bx, glassTop, bayW, glassH), 0x39454f);        // frame shadow
+                        bmp.fillRect(new Rectangle(bx + 3, glassTop + 4, bayW - 6, glassH - 8), 0x2b3036); // room
+                        bmp.fillRect(new Rectangle(bx + 6, glassTop + 10, bayW - 12, int(glassH * 0.44)), 0x6f6250); // back wall
+                        var goods:Array = [0xb9a37e, 0x8d6f5a, 0xc9c2a8, 0x7a8a92];
+                        var sh:int;
+                        for (sh = 0; sh < 3; sh++)
+                        {
+                            var shy:int = glassTop + 14 + sh * int(glassH * 0.26);
+                            bmp.fillRect(new Rectangle(bx + 8, shy, bayW - 16, 3), 0x9c8d72);
+                            var it:int;
+                            for (it = 0; it < 5; it++)
+                            {
+                                var ix:int = bx + 10 + it * int((bayW - 24) / 5);
+                                bmp.fillRect(new Rectangle(ix, shy - 5, 5, 5), uint(goods[(it + sh) % 4]));
+                            }
+                        }
+                        // doorway at the right edge of the bay
+                        bmp.fillRect(new Rectangle(bx + bayW - 30, glassTop + int(glassH * 0.16), 22, glassH - int(glassH * 0.16) - 6), 0x1c2023);
+                        bmp.fillRect(new Rectangle(bx + bayW - 29, glassTop + int(glassH * 0.18), 20, 3), 0x8f8a7c);
+                        // glass sheen: diagonal streaks across the pane
+                        var q:int;
+                        for (q = 2; q < glassH - 4; q += 2)
+                        {
+                            var gx:int = bx + 6 + ((q * 3) % (bayW - 30));
+                            bmp.fillRect(new Rectangle(gx, glassTop + q, 5, 1), 0x8ea2b0);
+                        }
+                        bmp.fillRect(new Rectangle(bx + 4, glassTop + 2, bayW - 8, 2), 0x8a99a6);
                     }
                     else
                     {
