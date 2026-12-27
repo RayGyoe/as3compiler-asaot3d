@@ -131,6 +131,10 @@ package asaot.three
         // is reused later in the frame by the AGAL path, and a native draw that
         // scribbled on it would corrupt the next standard draw.
         private var _modelViewM:Matrix4 = null;
+        // Scratch vec3 for cameraPosition. The old path built a fresh [x,y,z] array AND a
+        // Vector.<Number> (through _toNumbers) per draw -- two GC allocations per mesh per
+        // frame for a uniform almost every lit shader declares.
+        private var _camPosV:Vector.<Number> = null;
 
         public function NativeShaderRenderer(context:Context3D)
         {
@@ -149,6 +153,7 @@ package asaot.three
             _textures = new Dictionary();
             _warned = new Dictionary();
             _modelViewM = new Matrix4();
+            _camPosV = new Vector.<Number>(3, false);
             _samplerInstalled = {};
             _fnUseProgram = _native["useProgram"];
             _fnUploadProgram = _native["uploadProgram"];
@@ -201,11 +206,12 @@ package asaot.three
             if (entry == null || entry["dead"] == true) return;   // reported once already
 
             var program:Object = entry["program"];
+            var plan:Object = this._planFor(entry, material);
             _fnUseProgram(program);
             this._applySamplerStates(entry, material);
 
-            this._uploadAutoUniforms(entry, mesh, program);
-            this._uploadAuthorUniforms(entry, material, program);
+            this._uploadAutoUniforms(plan, mesh, program);
+            this._uploadAuthorUniforms(plan, program);
             this._uploadBlocks(entry, program);
 
             var buffers:Object = this._ensureBuffers(mesh);
@@ -337,7 +343,8 @@ package asaot.three
                 version: material.version,
                 uniforms: {},
                 blocks: {},
-                attributes: []
+                attributes: [],
+                plan: null
             };
             _programs[material] = entry;
 
@@ -436,21 +443,143 @@ package asaot.three
         // ------------------------------------------------------------------
         // Uniforms
         // ------------------------------------------------------------------
-        private function _uploadAutoUniforms(entry:Object, mesh:Mesh, program:Object):void
+        // ------------------------------------------------------------------
+        // Per-material draw plan
+        // ------------------------------------------------------------------
+        // WHAT THIS AVOIDS. _uploadAuthorUniforms / _uploadAutoUniforms used to
+        // resolve every uniform by NAME on every draw: a for..in over
+        // material.uniforms (the key coerced to a fresh string each time), two
+        // AUTO_UNIFORMS.indexOf scans, entry["uniforms"][name] / entry["textures"][name]
+        // / spec["baseType"] / spec["components"] / spec["size"] -- measured at 22 us
+        // (author) + 7 us (auto) per mesh, i.e. ~3.6 ms of a 15.9 ms frame across the
+        // 125 native draws nyc-m36 issues per frame (PROBE3, D3D12, QPC clock).
+        // NONE of it changes between frames: the declared SHAPE comes from the
+        // program's reflection (fixed once compiled) and the VALUE is read out of the
+        // same box object every frame. So the resolution runs once per material and
+        // the hot path is a flat loop over parallel arrays with an int kind.
+        //
+        // CONTRACT: the KEY SET of material.uniforms must not change in place. Assign
+        // a new uniforms object or bump material.version when it does -- both are
+        // detected by _planFor and rebuild the plan. Mutating a key's `.value`
+        // (what every demo does) is read every frame and needs nothing.
+        private static const UK_MISSING:int = 0;    // not declared: warn once, skip
+        private static const UK_SAMPLER:int = 1;    // texture unit -> bindTexture
+        private static const UK_INTS:int = 2;       // int/uint/bool -> setUniformInts
+        private static const UK_MAT4:int = 3;       // 16 words -> setUniformMatrix4
+        private static const UK_FLOATS:int = 4;     // >4 words -> setUniformFloats
+        private static const UK_VEC:int = 5;        // 1..4 words -> setUniform1f..4f
+
+        private function _planFor(entry:Object, material:ShaderMaterial):Object
+        {
+            var plan:Object = entry["plan"];
+            if (plan == null || plan["table"] != material.uniforms || plan["version"] != material.version)
+                plan = this._buildPlan(entry, material);
+            return plan;
+        }
+
+        private function _buildPlan(entry:Object, material:ShaderMaterial):Object
+        {
+            var specTable:Object = entry["uniforms"];
+            var texTable:Object = entry["textures"];
+            var table:Object = material.uniforms;
+            var kinds:Vector.<int> = new Vector.<int>(0, false);
+            var names:Array = [];
+            var boxes:Array = [];
+            if (table != null)
+            {
+                for (var name:String in table)
+                {
+                    if (AUTO_UNIFORMS.indexOf(name) >= 0) continue;   // the auto value wins
+                    var box:* = table[name];
+                    if (box == null) continue;
+                    var kind:int;
+                    var spec:Object = specTable != null ? specTable[name] : null;
+                    if (spec != null)
+                    {
+                        var baseType:int = int(spec["baseType"]);
+                        var want:int = int(spec["components"]) * int(spec["size"]);
+                        if (baseType != 0) kind = UK_INTS;
+                        else if (want == 16) kind = UK_MAT4;
+                        else if (want > 4) kind = UK_FLOATS;
+                        else kind = UK_VEC;
+                    }
+                    else if (texTable != null && texTable[name] != null) kind = UK_SAMPLER;
+                    else kind = UK_MISSING;
+                    kinds.push(kind);
+                    names.push(name);
+                    boxes.push(box);
+                }
+            }
+            var plan:Object = {
+                table: table,
+                version: material.version,
+                kinds: kinds,
+                names: names,
+                boxes: boxes,
+                n: kinds.length,
+                aProj: 0, aView: 0, aModel: 0, aMV: 0, aCam: 0
+            };
+            if (specTable != null)
+            {
+                plan["aProj"] = this._autoKind(specTable, "projectionMatrix");
+                plan["aView"] = this._autoKind(specTable, "viewMatrix");
+                plan["aModel"] = this._autoKind(specTable, "modelMatrix");
+                plan["aMV"] = this._autoKind(specTable, "modelViewMatrix");
+                plan["aCam"] = this._autoKind(specTable, "cameraPosition");
+            }
+            entry["plan"] = plan;
+            return plan;
+        }
+
+        // 0 = the program does not declare it (skip the upload entirely -- this is also
+        // what lets the unlit materials drop the modelViewMatrix multiply), otherwise
+        // the same UK_* kind the author path uses.
+        private function _autoKind(specTable:Object, name:String):int
+        {
+            var spec:Object = specTable[name];
+            if (spec == null) return 0;
+            var baseType:int = int(spec["baseType"]);
+            var want:int = int(spec["components"]) * int(spec["size"]);
+            if (baseType != 0) return UK_INTS;
+            if (want == 16) return UK_MAT4;
+            if (want > 4) return UK_FLOATS;
+            return UK_VEC;
+        }
+
+        private function _uploadAutoUniforms(plan:Object, mesh:Mesh, program:Object):void
         {
             var camera:Camera = this._camera;
             if (camera == null) return;
 
-            this._setMatrixIfDeclared(entry, program, "projectionMatrix", camera.projectionMatrix.elements);
-            this._setMatrixIfDeclared(entry, program, "viewMatrix", camera.matrixWorldInverse.elements);
-            this._setMatrixIfDeclared(entry, program, "modelMatrix", mesh.matrixWorld.elements);
+            var k:int = int(plan["aProj"]);
+            if (k != 0) this._uploadAutoVec(program, "projectionMatrix", k, camera.projectionMatrix.elements);
+            k = int(plan["aView"]);
+            if (k != 0) this._uploadAutoVec(program, "viewMatrix", k, camera.matrixWorldInverse.elements);
+            k = int(plan["aModel"]);
+            if (k != 0) this._uploadAutoVec(program, "modelMatrix", k, mesh.matrixWorld.elements);
+            k = int(plan["aMV"]);
+            if (k != 0)
+            {
+                var mv:Matrix4 = this._modelViewM;
+                mv.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld);
+                this._uploadAutoVec(program, "modelViewMatrix", k, mv.elements);
+            }
+            k = int(plan["aCam"]);
+            if (k != 0)
+            {
+                var e:Vector.<Number> = camera.matrixWorld.elements;
+                var cp:Vector.<Number> = this._camPosV;
+                cp[0] = e[12]; cp[1] = e[13]; cp[2] = e[14];
+                this._uploadPlanned(program, "cameraPosition", k, cp);
+            }
+        }
 
-            var mv:Matrix4 = this._modelViewM;
-            mv.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld);
-            this._setMatrixIfDeclared(entry, program, "modelViewMatrix", mv.elements);
-
-            var e:Vector.<Number> = camera.matrixWorld.elements;
-            this._setUniformIfDeclared(entry, program, "cameraPosition", [e[12], e[13], e[14]]);
+        // A matrix auto uniform is a mat4 in every shader that declares it; anything
+        // else a shader might declare it as takes the generic dispatch.
+        private function _uploadAutoVec(program:Object, name:String, kind:int, data:Vector.<Number>):void
+        {
+            if (kind == UK_MAT4) { _fnUMatrix4(program, name, data); return; }
+            this._uploadPlanned(program, name, kind, data);
         }
 
         // Uniform BLOCKS (`layout(std140) uniform Block { ... }`) are material state that
@@ -479,110 +608,63 @@ package asaot.three
             }
         }
 
-        private function _uploadAuthorUniforms(entry:Object, material:ShaderMaterial, program:Object):void
+        private function _uploadAuthorUniforms(plan:Object, program:Object):void
         {
-            var table:Object = material.uniforms;
-            if (table == null) return;
-            for (var name:String in table)
+            var n:int = int(plan["n"]);
+            if (n == 0) return;
+            var kinds:Vector.<int> = Vector.<int>(plan["kinds"]);
+            var names:Array = plan["names"] as Array;
+            var boxes:Array = plan["boxes"] as Array;
+            for (var i:int = 0; i < n; i++)
             {
-                if (AUTO_UNIFORMS.indexOf(name) >= 0) continue;   // the auto value wins
-                var slot:* = table[name];
-                if (slot == null) continue;
-                var value:* = slot.value;
+                var box:* = boxes[i];
+                if (box == null) continue;
+                var value:* = box.value;
                 if (value == null) continue;
-                this._setUniformIfDeclared(entry, program, name, value);
+                var nm:String = names[i];
+                this._uploadPlanned(program, nm, int(kinds[i]), value);
             }
         }
 
-        private function _setMatrixIfDeclared(entry:Object, program:Object, name:String, data:Vector.<Number>):void
+        // One uniform, dispatched by the REFLECTED shape that _buildPlan resolved:
+        //   UK_SAMPLER -> bindTexture (Texture uploads through _ensureTexture)
+        //   UK_INTS    -> setUniformInts   (a float would be reinterpreted as a bit pattern)
+        //   UK_MAT4    -> setUniformMatrix4
+        //   UK_FLOATS  -> setUniformFloats (a vec4[2] is one 8-word payload)
+        //   UK_VEC     -> setUniform1f..4f by the VALUE's own length (a vec3 handed to a
+        //                 vec4 uniform still goes out as 3f, exactly as before)
+        // A name the program does not declare is dropped here: an author-visible typo is
+        // reported once by _warn and never reaches the backend's #2008.
+        private function _uploadPlanned(program:Object, name:String, kind:int, value:*):void
         {
-            this._setUniformIfDeclared(entry, program, name, data);
-        }
-
-        // Dispatch by the REFLECTED shape, not by the AS3 value alone. The reflection
-        // table now carries `components` (scalars per element), `size` (array length)
-        // and `baseType` (float/int/uint/bool), which is exactly what is needed to
-        // choose both the entry point and the bit pattern:
-        //
-        //   int/uint/bool  -> setUniformInts    (a float would be reinterpreted)
-        //   float, >4 words-> setUniformFloats  (a vec4[2] is one 8-word payload)
-        //   float, 1..4    -> setUniform1f..4f
-        //
-        // A name the program does not declare is dropped HERE (the shader does not
-        // need it); an author-visible mistake is caught by the backend's #2008 only
-        // when the program does declare it, so a typo inside material.uniforms is
-        // reported by the first draw, not swallowed.
-        private function _setUniformIfDeclared(entry:Object, program:Object, name:String, value:*):void
-        {
-            var spec:Object = (entry != null && entry["uniforms"] != null) ? entry["uniforms"][name] : null;
-            // Samplers live in their own table (that is where the sampler UNIT is kept),
-            // so "not in `uniforms`" does NOT mean "not declared". Testing only `uniforms`
-            // dropped every texture the material carried -- the bind never happened and
-            // the sample read an unbound unit, which is black, not an error.
-            var units:Object = (entry != null && entry["textures"] != null) ? entry["textures"] : null;
-            var isSampler:Boolean = (spec == null && units != null && units[name] != null);
-            if (spec == null && !isSampler)
+            if (kind == UK_SAMPLER)
             {
-                // The program does not declare it. For an AUTO uniform that is normal
-                // (the shader uses none of them); for an author uniform it is almost
-                // always a typo, and the backend would answer #2008 -- which is right
-                // for a hand-written call and wrong to throw from inside a frame.
-                if (AUTO_UNIFORMS.indexOf(name) < 0)
+                if (value is Texture)
                 {
-                    this._warn("u2:" + name, "material.uniforms carries '" + name +
-                        "' but the program does not declare it (typo, or a uniform another " +
-                        "program of this material uses); it is not uploaded");
+                    var tex:TextureBase = this._ensureTexture(Texture(value));
+                    if (tex != null) _fnBindTexture(program, name, tex);
+                }
+                else if (value is TextureBase)
+                {
+                    _fnBindTexture(program, name, TextureBase(value));
+                }
+                else
+                {
+                    this._warn("s:" + name, "shader sampler '" + name +
+                        "' was given a non-texture value; the unit stays unbound");
                 }
                 return;
             }
-
-            if (value is Texture)
+            if (kind == UK_MISSING)
             {
-                var tex:TextureBase = this._ensureTexture(Texture(value));
-                if (tex != null) _fnBindTexture(program, name, tex);
-                return;
-            }
-            // A render target created by Context3DNative.createTexture IS already a
-            // flash Texture, so there is nothing to upload: bind it as-is. Without
-            // this branch an offscreen pass could not read what the previous pass
-            // wrote, which is the whole shape of an FFT ocean.
-            if (value is TextureBase)
-            {
-                _fnBindTexture(program, name, TextureBase(value));
-                return;
-            }
-
-            if (spec == null)
-            {
-                // declared as a sampler but handed something that is not a texture
-                this._warn("s:" + name, "shader sampler '" + name +
-                    "' was given a non-texture value; the unit stays unbound");
-                return;
-            }
-
-            var baseType:int = int(spec["baseType"]);
-            var want:int = int(spec["components"]) * int(spec["size"]);
-            if (value is Vector.<Number> || value is Array)
-            {
-                var v:Vector.<Number> = (value is Vector.<Number>) ? Vector.<Number>(value) : this._toNumbers(value);
-                if (baseType != 0)
-                {
-                    _fnUInts(program, name, this._toInts(v));
-                    return;
-                }
-                if (want == 16) { _fnUMatrix4(program, name, v); return; }
-                if (want > 4 || v.length > 4) { _fnUFloats(program, name, v); return; }
-                if (v.length == 4) { _fnU4f(program, name, v[0], v[1], v[2], v[3]); return; }
-                if (v.length == 3) { _fnU3f(program, name, v[0], v[1], v[2]); return; }
-                if (v.length == 2) { _fnU2f(program, name, v[0], v[1]); return; }
-                if (v.length == 1) { _fnU1f(program, name, v[0]); return; }
-                this._warn("u:" + name, "ShaderMaterial uniform '" + name + "' has " + v.length +
-                    " components; the native channel takes 1, 2, 3, 4 or 16");
+                this._warn("u2:" + name, "material.uniforms carries '" + name +
+                    "' but the program does not declare it (typo, or a uniform another " +
+                    "program of this material uses); it is not uploaded");
                 return;
             }
             if (value is Number || value is Boolean || value is int || value is uint)
             {
-                if (baseType != 0)
+                if (kind == UK_INTS)
                 {
                     var iv:Vector.<int> = new Vector.<int>(1, false);
                     iv[0] = int(Number(value));
@@ -592,8 +674,24 @@ package asaot.three
                 _fnU1f(program, name, value ? Number(value) : 0);
                 return;
             }
-            // A type the channel cannot express (Object, String...). Report once:
-            // silently skipping this is how "my uniform is always 0" starts.
+            if (value is Vector.<Number> || value is Array)
+            {
+                var v:Vector.<Number> = (value is Vector.<Number>) ? Vector.<Number>(value) : this._toNumbers(value);
+                if (kind == UK_INTS)
+                {
+                    _fnUInts(program, name, this._toInts(v));
+                    return;
+                }
+                if (kind == UK_MAT4) { _fnUMatrix4(program, name, v); return; }
+                if (kind == UK_FLOATS || v.length > 4) { _fnUFloats(program, name, v); return; }
+                if (v.length == 4) { _fnU4f(program, name, v[0], v[1], v[2], v[3]); return; }
+                if (v.length == 3) { _fnU3f(program, name, v[0], v[1], v[2]); return; }
+                if (v.length == 2) { _fnU2f(program, name, v[0], v[1]); return; }
+                if (v.length == 1) { _fnU1f(program, name, v[0]); return; }
+                this._warn("u:" + name, "ShaderMaterial uniform '" + name + "' has " + v.length +
+                    " components; the native channel takes 1, 2, 3, 4 or 16");
+                return;
+            }
             this._warn("t:" + name, "ShaderMaterial uniform '" + name +
                 "' is not a Number/Vector/Texture, which is all the native channel binds");
         }
