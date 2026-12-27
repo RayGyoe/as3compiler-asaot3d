@@ -41,6 +41,15 @@ package city
         private static const CAR_L:Number = 4.55;
         private static const CAR_W:Number = 1.86;
 
+        // Drive mode (V) tuning, m/s and m/s^2: an avenue is a 25 mph street, so
+        // 24 m/s (86 km/h) is the top and the brake bites harder than the throttle.
+        private static const DRIVE_VMAX:Number = 24;
+        private static const DRIVE_VREV:Number = -6;
+        private static const DRIVE_ACCEL:Number = 4.6;
+        private static const DRIVE_BRAKE:Number = 9.5;
+        private static const DRIVE_COAST:Number = 2.0;
+        private static const DRIVE_STEER:Number = 3.4;   // m/s lateral at full lock
+
         public var root:Group;
 
         // 0..1 of the fleet actually drawn this frame. Cars are never created or
@@ -49,6 +58,18 @@ package city
         // boxes, which DynMesh.commit() already does for unused slots.
         public var density:Number = 1;
 
+        // Drive mode (V): the player takes over ONE car. driveThrottle is -1/0/+1
+        // (brake / coast / throttle), driveSteer -1/0/+1; the physics run in
+        // update() so the mesh, the chase camera and the speedometer all read one
+        // state. The car stays on its avenue lane (see beginDrive).
+        public var driveActive:Boolean = false;
+        public var driveThrottle:Number = 0;
+        public var driveSteer:Number = 0;
+        private var _driveCar:int = -1;
+        private var _driveV:Number = 0;
+        private var _driveX:Number = 0;
+        private var _driveZ:Number = 0;
+
         private var _data:CityData;
 
         // Lane table (parallel arrays; a lane is 5 numbers, not an object).
@@ -56,6 +77,11 @@ package city
         private var _laneZ0:Vector.<Number> = new Vector.<Number>();
         private var _laneZ1:Vector.<Number> = new Vector.<Number>();
         private var _laneDir:Vector.<Number> = new Vector.<Number>();
+        // Carriageway bounds per lane (x of the curb minus 1 m), for drive mode:
+        // the lane x is a fraction of the width, the driven car may move laterally
+        // across the whole road.
+        private var _laneLoX:Vector.<Number> = new Vector.<Number>();
+        private var _laneHiX:Vector.<Number> = new Vector.<Number>();
 
         // Fleet state.
         private var _vehLane:Vector.<int> = new Vector.<int>();
@@ -129,6 +155,8 @@ package city
                         // actually oncoming.
                         var sign:Number = (dir == 0) ? ((k % 2 == 0) ? 1 : -1) : (dir > 0 ? 1 : -1);
                         _laneDir.push(sign);
+                        _laneLoX.push(ax - (width * 0.5 - 1.0));
+                        _laneHiX.push(ax + (width * 0.5 - 1.0));
                     }
                 }
             }
@@ -264,11 +292,13 @@ package city
 
         public function carX(i:int):Number
         {
+            if (driveActive && i == _driveCar) return _driveX;
             return _laneX[_vehLane[i]];
         }
 
         public function carZ(i:int):Number
         {
+            if (driveActive && i == _driveCar) return _driveZ;
             return _vehPos[i];
         }
 
@@ -279,7 +309,62 @@ package city
 
         public function carSpeed(i:int):Number
         {
+            if (driveActive && i == _driveCar) return _driveV < 0 ? -_driveV : _driveV;
             return _vehSpeed[i];
+        }
+
+        // ------------------------------------------------------------- drive mode
+        // V hands the player ONE car. It stays on its avenue lane: z runs along the
+        // lane (wrapping at the segment ends exactly like the AI cars) and x is a
+        // lateral offset inside the carriageway. Free 2D steering is deliberately
+        // NOT offered: the fixture has no road-plane collision test, so a player
+        // could drive straight through the buildings, and "drive down 5th Ave" is
+        // the lane anyway.
+        public function beginDrive(i:int):Boolean
+        {
+            if (i < 0 || i >= _vehPos.length) return false;
+            var lane:int = _vehLane[i];
+            _driveCar = i;
+            _driveX = _laneX[lane];
+            _driveZ = _vehPos[i];
+            _driveV = _vehSpeed[i];
+            driveThrottle = 0;
+            driveSteer = 0;
+            driveActive = true;
+            return true;
+        }
+
+        public function endDrive():void
+        {
+            if (!driveActive) return;
+            driveActive = false;
+            driveThrottle = 0;
+            driveSteer = 0;
+            // Hand the car back to its lane: keep z (clamped to the segment) and let
+            // the next update() resume lane-following at the lane x again -- the AI
+            // never steers, so a mid-road x would otherwise persist forever.
+            var i:int = _driveCar;
+            if (i >= 0 && i < _vehPos.length)
+            {
+                var lane:int = _vehLane[i];
+                var z0:Number = _laneZ0[lane];
+                var z1:Number = _laneZ1[lane];
+                if (_driveZ < z0) _vehPos[i] = z0;
+                else if (_driveZ > z1) _vehPos[i] = z1;
+                else _vehPos[i] = _driveZ;
+            }
+            _driveCar = -1;
+        }
+
+        public function drivenCar():int
+        {
+            return driveActive ? _driveCar : -1;
+        }
+
+        // Signed m/s: negative while reversing (the speedometer shows the gear).
+        public function driveSpeed():Number
+        {
+            return _driveV;
         }
 
         public function nearestCar(x:Number, z:Number):int
@@ -374,18 +459,63 @@ package city
 
             var cap:Number = dt > 0.25 ? 0.25 : dt;   // a stalled frame must not launch cars
             var n:int = int(_vehPos.length * (density < 0 ? 0 : (density > 1 ? 1 : density)));
+            // The player-driven car must be drawn even when the density slider trims
+            // the tail of the fleet (it is otherwise just slot `_driveCar`).
+            if (driveActive && _driveCar >= n && _driveCar < _vehPos.length) n = _driveCar + 1;
             for (i = 0; i < n; i++)
             {
                 var lane:int = _vehLane[i];
                 var dir:Number = _laneDir[lane];
-                var z:Number = _vehPos[i] + dir * _vehSpeed[i] * cap;
-                var z0:Number = _laneZ0[lane];
-                var z1:Number = _laneZ1[lane];
-                if (z > z1) z = z0 + (z - z1);
-                else if (z < z0) z = z1 - (z0 - z);
-                _vehPos[i] = z;
-
-                var x:Number = _laneX[lane];
+                var x:Number;
+                var z:Number;
+                if (driveActive && i == _driveCar)
+                {
+                    // Drive mode (V): speed integrates HERE, not in NycM36, so the
+                    // mesh, the chase camera and the speedometer read one number.
+                    var v:Number = _driveV;
+                    if (driveThrottle > 0) v += DRIVE_ACCEL * driveThrottle * cap;
+                    else if (driveThrottle < 0)
+                    {
+                        if (v > 0.2) v -= DRIVE_BRAKE * cap;
+                        else v += DRIVE_ACCEL * 0.6 * driveThrottle * cap;   // reverse
+                    }
+                    else
+                    {
+                        // coasting: friction toward zero, never crossing it
+                        if (v > 0) { v -= DRIVE_COAST * cap; if (v < 0) v = 0; }
+                        else if (v < 0) { v += DRIVE_COAST * cap; if (v > 0) v = 0; }
+                    }
+                    if (v > DRIVE_VMAX) v = DRIVE_VMAX;
+                    if (v < DRIVE_VREV) v = DRIVE_VREV;
+                    _driveV = v;
+                    // Steering is a lateral offset across the carriageway, scaled with
+                    // speed (a parked car does not slide sideways) and clamped inside
+                    // the road minus a 1 m curb margin.
+                    var sp:Number = v < 0 ? -v : v;
+                    var lat:Number = driveSteer * DRIVE_STEER * (sp < 1.2 ? sp / 1.2 : 1);
+                    _driveX += lat * cap;
+                    var lo:Number = _laneLoX[lane];
+                    var hi:Number = _laneHiX[lane];
+                    if (_driveX < lo) _driveX = lo;
+                    if (_driveX > hi) _driveX = hi;
+                    z = _driveZ + dir * v * cap;
+                    var dz0:Number = _laneZ0[lane];
+                    var dz1:Number = _laneZ1[lane];
+                    if (z > dz1) z = dz0 + (z - dz1);
+                    else if (z < dz0) z = dz1 - (dz0 - z);
+                    _driveZ = z;
+                    x = _driveX;
+                }
+                else
+                {
+                    x = _laneX[lane];
+                    z = _vehPos[i] + dir * _vehSpeed[i] * cap;
+                    var z0:Number = _laneZ0[lane];
+                    var z1:Number = _laneZ1[lane];
+                    if (z > z1) z = z0 + (z - z1);
+                    else if (z < z0) z = z1 - (z0 - z);
+                    _vehPos[i] = z;
+                }
                 var yaw:Number = (dir > 0) ? 0 : Math.PI;
                 // Body and cabin are written into DIFFERENT meshes at the same
                 // slot index, so car k's cabin always lands on car k's body even

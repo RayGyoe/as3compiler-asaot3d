@@ -38,10 +38,16 @@
 // ACES copy + `uExposure` are gone -- the effective transform is unchanged,
 // because the old code pre-divided the exposure by 0.6 exactly as r187's ACES does.
 //
-// WHAT IS DELIBERATELY NOT HERE YET: the shadow term (the D3D12 shadow map reads
-// back fully occluded -- see this app's README) and the normal map / AO / roughness
-// map slots (the city has no such textures). Both are additive terms at the end of
-// the fragment; adding them cannot change the rest of the chain.
+// WHAT IS HERE NOW (it was not when this comment was first written): the sun
+// shadow term reads CityShadow's native R32F map (uShadowMap / uShadowMatrix /
+// uShadowIntensity, a 3x3 PCF that r187's DirectionalLightShadow.intensity can
+// mix toward 1), the env probe is the sky dome equirect (uEnvMap), the road has
+// CityReflection's planar mirror pass (uReflectionMap) and glass has CityProbe's
+// four-face probe (uProbePx/Nx/Pz/Nz).
+//
+// WHAT IS DELIBERATELY NOT HERE: the normal map / AO / roughness map slots (the
+// city has no such textures) and a prefiltered IBL -- the indirect specular term
+// is one unfiltered probe sample, so metalness stays 0 by design (see README).
 package city
 {
     import asaot.three.core.Object3D;

@@ -5691,3 +5691,31 @@ WebGL2 明确不支持、验收 demo，以及第一个真实负载（`ocean-m34`
   行人 / 车等动态物体上。稳态 512 帧窗口 `over17ms 86–89`、`gcmax 0.00`、对象数恒定、无 R143 警告
   （`temp/nyc-probe-stats.log`：`[CityProbe] 4-face reflection probe 256x256 per face`，共 1 行，说明只建一次）。
 
+
+### 52.7 驾驶模式（`V`）+ 独立速度表（D278）
+
+第四批评估第 9 行的余项：第七批已落跟车 / 迷你地图 / 时段按钮，剩下的是**可驾驶**与**独立速度表**（跟车的速度
+只在跟车时以 HUD 一行显示，既不能开也没有自己的仪表）。
+
+- **D278（`Traffic.as` + `NycM36.as`）**：`Traffic` 增加 `beginDrive(i)` / `endDrive()` / `drivenCar()` /
+  `driveSpeed()` 与两个输入量 `driveThrottle` / `driveSteer`（−1/0/+1）；**车速与位移在 `Traffic.update` 里积分**
+  （不在 NycM36），这样网格、跟车相机、速度表读的是同一份状态。模型是一维车道内驾驶：`z` 沿所在 avenue 车道
+  前进（与 AI 车一样在 segment 两端回绕），`x` 是限定在**车行道内**（宽的一半 − 1 m 路缘）的横向偏移；
+  **不做自由 2D 转向**——fixture 没有路面平面碰撞测试，自由转向会让玩家直接穿楼，而且「沿第五大道开」本来就是
+  车道。参数：顶速 24 m/s（86 km/h）、倒车 −6 m/s、油门 4.6、刹车 9.5（倒车前自动刹停再反向）、松油门滑行 2.0 m/s²、
+  横向 3.4 m/s（低于 1.2 m/s 线性缩到 0，停着的车不会横滑）。`carX/carZ/carSpeed` 对驾驶中的车返回驾驶状态
+  （`carSpeed` 取绝对值、`driveSpeed` 带符号），所以 `chaseCamera` 与面板 density 之外的一切调用点不用改；
+  密度滑杆把车队尾部裁掉时 `n` 会扩到 `_driveCar + 1`，玩家车始终被绘制。`endDrive` 把 `z`（夹在 segment 内）写回
+  `_vehPos`，下一帧 AI 从车道 x 继续（AI 不转向，中途的 x 不还回去会永久留在路中）。
+- **NycM36 侧**：`V` 进入/退出（进入时若还没跟车先 `beginChase()`，所以相机永远是第三人称跟随架；
+  `C`/`F`/选观景点/面板 Reset 都会先退出驾驶，`cancelChase` 也会收尾）；`updateFrame` 在 `_traffic.update(dt)`
+  之前把**按住**的 W/S（或 ↑/↓）→ `driveThrottle`、A/D（或 ←/→）→ `driveSteer` 写进去；HUD 跟车行在驾驶时变成
+  `drive car #735   W/S throttle  A/D steer   (V releases)`；**独立速度表**是单独的 `TextField`（`_speedo`，
+  Consolas 22 px、琥珀色 `0xf0b402`、深底），固定在 3D 视图底部中央（`x = stageWidth·0.30, y = stageHeight − 56`），
+  只在驾驶时显示、文本 `" 86 km/h   D"`（挡位：`driveSpeed() < −0.3` 为 R，四舍五入 km/h < 1 为 N，否则 D），
+  且只在整数 km/h 变化时才重赋文本（不破坏 HUD 的 12 帧刷新节奏）。键位提示第二行加 `V drive` 后 `648` 宽被截在
+  `Q/E down-u`（`temp/d1.png`），**HUD 宽度 648 → 760**（仍在 3D 视图内，面板从 ~1113 stage px 起）。
+- 实测（`temp/nyc-drive-verify.cjs`：PostMessage 注入 `V` → **按住** `W` 4 s 中途 `D` 1.4 s → 第 860 帧
+  `ASC_GPU_DUMP` → 松开 `W` → 再按 `V`）：日志 `chase car #735` → `drive mode on (car #735, ...)` → dump → `chase released`
+  → `drive mode off`；`temp/nyc-drive-d2.bmp`（`temp/d2.png`）可见黄色出租车位于镜头前、速度表 `86 km/h  D`、
+  HUD `drive car #735  ...`，车辆已向右变道（`temp/d1.png` 为加宽前的截断对照）。

@@ -10,12 +10,16 @@
 // day/night cycle, and cameras you can put anywhere -- and rebuilds it with the
 // tools this kit has:
 //
-//   * geometry is WELDED, not instanced (the kit has no InstancedMesh, and a
-//     Stage3D index buffer is 16-bit). See CityBuilder.
+//   * the static city is WELDED, not instanced: one CityGeo per era bucket,
+//     chunked at 60k vertices because a Stage3D index buffer is 16-bit. The
+//     kit gained InstancedMesh in M40, but the welded bucket meshes are
+//     already the draw-count floor (47 static meshes), so welding stays.
+//     See CityBuilder.
 //   * facades are a generated tiling BITMAP, not a TSL shader. See CityTextures.
-//   * cars and pedestrians are merged DYNAMIC buffers rewritten in place every
-//     frame, not 150 draw calls with per-object matrices. See DynMesh, Traffic,
-//     Crowd.
+//   * cars and pedestrians ARE instanced: DynMesh rewrites per-instance
+//     iXform/iSize rows every frame and the native VS_INSTANCED stage expands
+//     them -- not 150 draw calls with per-object matrices, and not a merged
+//     vertex rewrite. See DynMesh, Traffic, Crowd.
 //   * audio: a synthesized 4 s ambience loop (CitySound, flash.media
 //     Sound.loadPCMFromByteArray), not a WAV/MP3 asset and not the reference's
 //     full engine.
@@ -37,6 +41,8 @@
 //   G                 toggle the sun shadow cascade (a native R32F shadow map
 //                     rendered by CityShadow and sampled in CityNative.FS)
 //   C                 third-person chase camera on the nearest car (C releases)
+//   V                 drive the chased car: W/S throttle, A/D steer, V releases
+//                     (the camera stays the chase rig; a speedometer shows km/h)
 //   M                 toggle the minimap (bottom-left plan of the fixture)
 //   S                 toggle the synthesized ambience bed (off by default)
 //   T                 cycle the tone-mapping operator (ACES / AgX / Neutral / ...)
@@ -200,6 +206,12 @@ package
         private var _chase:Boolean = false;
         private var _chaseCar:int = -1;
         private var _savedCam:Array = null;
+        // Drive mode (V): the player takes over the chased car (W/S throttle, A/D
+        // steer across the carriageway). The camera stays the chase rig; the
+        // speedometer is its own TextField so the 12-frame HUD cadence is untouched.
+        private var _driving:Boolean = false;
+        private var _speedo:TextField = null;
+        private var _speedoShown:int = -1;
 
         // Minimap (M): a 172 px plan of the fixture window painted ONCE into a
         // BitmapData; only the marker Bitmap moves per frame, so the map is not a
@@ -321,7 +333,10 @@ package
             _hud.wordWrap = false;
             _hud.background = true;
             _hud.backgroundColor = 0x0a0e14;
-            _hud.width = 648;
+            // 760, not 648: the key hint line now carries "V drive" too and at 648
+            // it clipped right after "Q/E down-u" (inspected, temp/d1.png). Still inside
+            // the 3D view (the asaotui panel starts at ~1113 stage px).
+            _hud.width = 760;
             // 114, not 96: the control hints now need two rows (C chase / M map)
             // and the chase mode adds a speedometer line.
             _hud.height = 114;
@@ -329,6 +344,18 @@ package
             _hud.y = 104;
             _hud.text = hudString();
             this.addChild(_hud);
+
+            // Standalone speedometer (drive mode): hidden until V starts driving.
+            _speedo = new TextField();
+            _speedo.defaultTextFormat = new TextFormat("Consolas", 22, 0xf0b402);
+            _speedo.selectable = false;
+            _speedo.background = true;
+            _speedo.backgroundColor = 0x0a0e14;
+            _speedo.multiline = false;
+            _speedo.width = 220;
+            _speedo.height = 36;
+            _speedo.visible = false;
+            this.addChild(_speedo);
         }
 
         private function hudString():String
@@ -348,11 +375,18 @@ package
                      ? "on " + Math.round(_sound.volume * 100) + "%" : "off") + "\n";
             if (_chase && _traffic != null && _chaseCar >= 0 && _chaseCar < _traffic.carCount())
             {
-                s += "chase car #" + _chaseCar + "   " + Math.round(_traffic.carSpeed(_chaseCar) * 3.6)
-                     + " km/h   (C releases)\n";
+                if (_driving)
+                {
+                    s += "drive car #" + _chaseCar + "   W/S throttle  A/D steer   (V releases)\n";
+                }
+                else
+                {
+                    s += "chase car #" + _chaseCar + "   " + Math.round(_traffic.carSpeed(_chaseCar) * 3.6)
+                         + " km/h   (C releases)\n";
+                }
             }
             s += "1-6 presets  [ ] hour  N night  L glow  G shadows  R reflect  H hud  S sound\n";
-            s += "C chase  M map  F walk  |  drag orbit  wheel dolly  WASD fly  Q/E down-up  T tone";
+            s += "C chase  M map  F walk  V drive  |  drag orbit  wheel dolly  WASD fly  Q/E down-up  T tone";
             return s;
         }
 
@@ -502,7 +536,23 @@ package
             applyPanel();
             handleKeys();
 
-            if (_traffic != null) _traffic.update(dt);
+            if (_traffic != null)
+            {
+                // Drive input (V): held keys, read here so the INPUT and the drive
+                // physics (Traffic.update) are in the same frame as the camera.
+                if (_driving && keys != null)
+                {
+                    var th:Number = 0;
+                    if (keys.isDown(Keyboard.W) || keys.isDown(Keyboard.UP)) th += 1;
+                    if (keys.isDown(Keyboard.S) || keys.isDown(Keyboard.DOWN)) th -= 1;
+                    var st:Number = 0;
+                    if (keys.isDown(Keyboard.A) || keys.isDown(Keyboard.LEFT)) st -= 1;
+                    if (keys.isDown(Keyboard.D) || keys.isDown(Keyboard.RIGHT)) st += 1;
+                    _traffic.driveThrottle = th;
+                    _traffic.driveSteer = st;
+                }
+                _traffic.update(dt);
+            }
             if (_crowd != null) _crowd.update(dt);
 
             // Chase drives the camera from THIS frame's car position, so it runs
@@ -516,6 +566,7 @@ package
                 _controls.update();
             }
             updateMinimap();
+            updateSpeedo();
 
             if (_sky != null)
             {
@@ -637,8 +688,14 @@ package
             }
             if (keys.justPressed(Keyboard.C))
             {
-                if (_chase) endChase();
+                if (_driving) endDrive();
+                else if (_chase) endChase();
                 else beginChase();
+            }
+            if (keys.justPressed(Keyboard.V))
+            {
+                if (_driving) endDrive();
+                else beginDrive();
             }
             if (keys.justPressed(Keyboard.M))
             {
@@ -648,7 +705,8 @@ package
             }
             if (keys.justPressed(Keyboard.F))
             {
-                if (_chase) endChase();
+                if (_driving) endDrive();
+                else if (_chase) endChase();
                 _walk = !_walk;
                 if (_walk)
                 {
@@ -826,9 +884,39 @@ package
             logLine("NycM36 chase released");
         }
 
+        // ------------------------------------------------------------ drive mode
+        // V: take over the car the chase camera is on (entering chase first if
+        // needed, so the rig is always the third-person follow). The drive physics
+        // live in Traffic.update(); this class only feeds throttle/steer and shows
+        // the speedometer.
+        private function beginDrive():void
+        {
+            if (_traffic == null || _driving) return;
+            if (!_chase) beginChase();
+            if (!_chase || _chaseCar < 0) return;
+            if (!_traffic.beginDrive(_chaseCar)) return;
+            _driving = true;
+            _walk = false;
+            logLine("NycM36 drive mode on (car #" + _chaseCar + ", W/S throttle, A/D steer, V releases)");
+        }
+
+        private function endDrive():void
+        {
+            if (!_driving) return;
+            if (_traffic != null) _traffic.endDrive();
+            _driving = false;
+            if (_chase) endChase();
+            logLine("NycM36 drive mode off");
+        }
+
         // Leaving chase without restoring the pose (a preset is about to set one).
         private function cancelChase():void
         {
+            if (_driving)
+            {
+                if (_traffic != null) _traffic.endDrive();
+                _driving = false;
+            }
             if (!_chase) return;
             _chase = false;
             _chaseCar = -1;
@@ -865,6 +953,32 @@ package
             _controls.target.y += (ty - _controls.target.y) * k;
             _controls.target.z += (tz - _controls.target.z) * k;
             _camera.lookAt(_controls.target.x, _controls.target.y, _controls.target.z);
+        }
+
+        // Standalone speedometer (drive mode): bottom-centre of the 3D view, its
+        // own TextField so the speed can change every frame without rewriting the
+        // HUD text (which runs on a 12-frame cadence for allocation reasons).
+        private function updateSpeedo():void
+        {
+            if (_speedo == null) return;
+            if (!_driving || _traffic == null || _chaseCar < 0)
+            {
+                if (_speedo.visible) _speedo.visible = false;
+                _speedoShown = -1;
+                return;
+            }
+            var kmh:int = Math.round(_traffic.carSpeed(_chaseCar) * 3.6);
+            if (kmh != _speedoShown)
+            {
+                _speedoShown = kmh;
+                var g:String = "D";
+                if (_traffic.driveSpeed() < -0.3) g = "R";
+                else if (kmh < 1) g = "N";
+                _speedo.text = " " + kmh + " km/h   " + g;
+            }
+            _speedo.visible = true;
+            _speedo.x = Math.round(stage.stageWidth * 0.30);
+            _speedo.y = stage.stageHeight - 56;
         }
 
         // ------------------------------------------------------------------ minimap

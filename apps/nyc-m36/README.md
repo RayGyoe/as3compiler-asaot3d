@@ -1,8 +1,11 @@
 # nyc-m36 · 中城街道复刻（slop-newyork）
 
 `mrdoob/slop-newyork`（three.js r18x + WebGPU/TSL 的纽约中城街道模拟）的 asaot3d 复刻。
-区别只有一条：这里**没有 WebGPU、没有 TSL、没有实例化、没有 compute**，材质全部走
-**原生 shader 通道**（GLSL ES 3.00 由 `stage3d` 编成 HLSL/Metal），由 as-aot 编成原生可执行文件。
+区别只有一条：这里没有 WebGPU / TSL 材质系统，材质全部走**原生 shader 通道**
+（GLSL ES 3.00 由 `stage3d` 编成 HLSL/Metal），由 as-aot 编成原生可执行文件。
+静态建筑仍是**焊死**的（47 个静态 mesh，见下表）；车 / 行人走**原生实例化**（每帧只写每实例
+`iXform`/`iSize`，`VS_INSTANCED`）。kit 已有 `InstancedMesh`（M40）与 GPU compute（M43，D3D12）——
+这座城的车 / 行人用的是**自己手写的每实例属性**（`DynMesh`，不是 kit 的 `InstancedMesh` 类），**不用 compute**（compute 由 `ocean-m34` 用）。
 AGAL 回退**已删除**：拿不到原生通道时 `NycM36` 直接抛错——同一份画面不允许有第二套渲染器冒充。
 
 ```bash
@@ -48,7 +51,7 @@ asaotui 控制面板（就地链接的 `../asaotui`，不是复制进来的副�
 
 | 约束 | 复刻做法 |
 |---|---|
-| 没有 `InstancedMesh` | **焊死**：一个世代桶一个 `CityGeo`，静态 mesh 按顶点上限分块（一桶多 chunk） |
+| kit 的 `InstancedMesh`（M40）不是静态城的形态 | **静态城仍焊死**：一个世代桶一个 `CityGeo`、按顶点上限分块（一桶多 chunk，全城 47 个静态 mesh）；车 / 行人反过来是**原生实例化**：`DynMesh` 每帧只写每实例 `iXform`（中心 + yaw）/ `iSize` 两行，走 `VS_INSTANCED`（下面「第五批」） |
 | 索引缓冲是 16 位（<65535 顶点） | `CityGeo` 默认 `vertexCap = 60000` 顶点处分块，`addChunks` 一桶多 mesh |
 | `MeshStandardMaterial` 没有顶点色 | 按「建造年代 × 高度」分 **4 个材质桶**，同桶共用一张立面图 |
 | `MeshStandardMaterial` 没有顶点色（续） | 底商条带同理：**一瓦两店**（亮店 / 卷帘门）让 8 m 一瓦的贴图自身就有交替，而不是靠材质数量 | 
@@ -56,8 +59,9 @@ asaotui 控制面板（就地链接的 `../asaotui`，不是复制进来的副�
 | `metalness` 仍是 0 | 单次无 mip 采样补不回 `albedo * (1-metalness)` 拿走的漫反射（实测整帧 46→31），玻璃靠 `roughness` 拿光泽 |
 | 阴影图（AGAL 的 fs4 在 D3D12 上绑不上） | **原生 R32F shadow pass**：`CityShadow` 每帧把遮挡体渲进一张浮点 RT，`CityNative.FS` 按名采样 + 3×3 PCF（`native-shader.md` §7.13）。`sun.castShadow` 保持 false 以关掉 AGAL 那条坏 pass；`G` / 面板开关驱动原生 pass |
 | AGAL 的 8 个采样器槽（fs0–fs7） | 原生通道按反射绑定、不受 8 槽限：立面 / 自发光 / 环境探针 / 阴影图 / 反射图各占一个 sampler |
+| 环境探针里没有楼（幕墙） | **幕墙反射探针 `CityProbe`**：四张 90° 水平面 256×256（锚点在相机附近，移动 >45 m 或时刻变 >0.5 h 才刷新，**每帧一张面**）；只有玻璃桶（材质名 `"glass"`）按 `reflect(-V, N)` 取，±45° 以上回退天穹 equirect（第十二批、`three-api-design.md` §52.6） |
 | 环境探针里没有楼、没有白线 | **真镜面 pass**：`CityReflection` 用一台右手镜像相机把场景渲进半分辨率 RT，`CityNative.FS` 按屏幕 uv 取回（`native-shader.md` §7.14）。路面同时吃探针和平面反射等于把同一份天空算两遍，所以 `uHasReflection != 0` 时探针项关闭；湿斑用 `world.xz` 值噪声、粗糙用沿 `uv.y` 的 4 tap 拉糊。`R` 键开关 |
-| 没有 compute | 车/人/灯全是 CPU 每帧重写顶点（`DynMesh`），不是 GPU 蒙皮 |
+| 引擎有 compute（M43）但这城不用 | 车 / 人 / 灯是 CPU 每帧写**每实例** `iXform` / `iSize`（`DynMesh` 实例化批），不是 GPU 蒙皮；原生 compute（D3D12 `cs_5_1`）由 `ocean-m34` 的 FFT 用 |
 | 车会「浮」（缺接地影） | 车现在自己投影（`DynMesh.castShadow = true`）；车底深色底裙 + 车尾一条自发光灯条（夜里 `0.25 + v*2.35`）仍在 |
 | 面积光照代价 | 树冠做成两层交叉 billboard（每树 14 三角形）：单层四片共用一个法线，轮廓没有肩线 |
 | TSL 不可用 | 天空/立面/沥青/人行道全部**生成 `BitmapData`**，地面图 repeat 400 |
@@ -316,8 +320,16 @@ M42 给 AGAL 侧加的 `DirectionalLightShadow.intensity` 原生通道还没接�
 
 **坑（R143）**：四个面在**同一帧**渲完会撞上 D3D12 一帧 512 次常量上传的上限（`stage3d_d3d: constant regions exhausted (512 uploads in one frame)`，后面的 draw 可能读旧常量）⇒ 改成每帧一张面；另外时刻变化要加 0.5 h 滞回，不然拖滑块时每帧都重置刷新。A/B 对照用 `temp/toggle-probe.cjs` 临时把 `CityProbe.ok` 置 false 重新构建。
 
-## 键位
+### 第十三批：驾驶模式（`V`）+ 独立速度表（第四批 #9 余项，2026-12-28）
 
+第四批评估第 9 行的余项：第七批已有跟车 / 迷你地图 / 时段按钮，缺的是**能开**和**独立速度表**。
+
+| 项 | 改了什么 | 实测 / 结果 |
+|---|---|---|
+| **驾驶（`V`）** | `Traffic.beginDrive / endDrive / drivenCar / driveSpeed` + `driveThrottle / driveSteer`：车速与位移在 `Traffic.update` 里积分；沿所在 avenue 车道 z 前进（段端回绕同 AI 车），x 为车行道内（半宽 − 1 m）横向偏移——**不做自由 2D 转向**（fixture 没有路面碰撞，自由转向会穿楼）；顶速 24 m/s、倒车 −6 m/s、油门 4.6 / 刹车 9.5 / 滑行 2.0 m/s²、横向 3.4 m/s（低速线性缩到 0）；`carX/carZ/carSpeed` 对驾驶中的车返回驾驶状态；密度滑杆裁尾时仍绘制玩家车；`endDrive` 把 z 写回 `_vehPos`、下一帧 AI 从车道 x 续上。`NycM36`：`V` 进入/退出（未跟车则先 `beginChase()`），`C`/`F`/选观景点/Reset 先退出；`updateFrame` 在 `_traffic.update` 前把按住的 W/S、A/D（或方向键）写进 throttle/steer；HUD 跟车行变为 `drive car #735  W/S throttle  A/D steer  (V releases)` | `temp/nyc-drive-verify.cjs`（`V` → 按住 `W` 4 s + `D` 1.4 s → 第 860 帧 dump → 松开 → `V`）：日志 `chase car #735` → `drive mode on (car #735, ...)` → `chase released` → `drive mode off`；`temp/nyc-drive-d2.png` 黄色出租车在镜头前、已向右变道（`temp/nyc-drive-d1.png` 为对照） |
+| **独立速度表** | 单独 `TextField`（`_speedo`，Consolas 22 px 琥珀 `0xf0b402` 深底），3D 视图底部中央（`x = stageWidth·0.30, y = stageHeight − 56`），仅驾驶时显示，文本 `" 86 km/h   D"`（挡位 R/N/D），只在整数 km/h 变化时重赋文本 | `temp/nyc-drive-d2.png` 底部 `86 km/h  D`；HUD 宽度 648 → **760**（加 `V drive` 后 648 截断在 `Q/E down-u`，见 `temp/d1.png`） |
+
+## 键位
 | 键 | 作用 |
 |---|---|
 | `1`–`6` | 观景点：第五大道街面 / 时代广场 / 帝国大厦观景台 / Bryant Park / 航拍 / 中央公园南 |
@@ -330,6 +342,7 @@ M42 给 AGAL 侧加的 `DirectionalLightShadow.intensity` 原生通道还没接�
 | `S` | 环境声（合成 ambience，**默认关**；无声卡时日志写明并复位） |
 | `T` | 循环色调映射算子（ACES / AgX / Neutral / Reinhard / Cineon / Linear） |
 | `C` | 第三人称跟车（最近的车，再按释放并回到进入前的机位） |
+| `V` | 驾驶跟车的那辆车：W/S 油门 / 刹车倒车、A/D 横向变道（↑↓←→ 同效）；HUD 底部独立速度表显示 km/h 与挡位 D/N/R；再按释放 |
 | `M` | 迷你地图（左下角 fixture 平面图） |
 | `F` | 步行模式（1.7 m 视高、4.2 m/s、按建筑轮廓做碰撞与贴墙滑） |
 | 鼠标拖拽 / 滚轮 | 轨道 / 推拉 |
