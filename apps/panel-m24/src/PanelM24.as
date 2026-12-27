@@ -244,7 +244,7 @@ package
             if (_renderer.toneMapping != s.toneMapping)
             {
                 _renderer.toneMapping = s.toneMapping;
-                logLine("M24 toneMapping -> " + PanelState.TONE_LABELS[s.toneMapping]);
+                logLine("M24 toneMapping -> " + PanelState.toneLabel(s.toneMapping));
             }
             _renderer.toneMappingExposure = s.exposure;
 

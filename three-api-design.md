@@ -480,6 +480,9 @@ M10 之前 `transparent`/`opacity`/`alphaTest` 只有 API 形状、`toneMapping`
 | R15 | tone mapping 在**线性域**做完再进 `outputColorSpace` 编码 | 插在 sRGB 输出编码（D170 起是真曲线 `srgbEncodeBlock`，此前是 `pow(x,1/2.2)`）**之前**，作用于线性颜色 | 顺序反了会把已经伽马编码的颜色再压一次，视觉上是整体灰化——这条顺序是硬约束，不是风格选择 |
 | R16 | 一次 draw 里所有光累加完，**最后**一次 tone map | 方向光/ambient/IBL 在主 pass 里一次 tone map；**点光/聚光是逐光 additive pass，每个 pass 各自 tone map 后相加** | 逐光 pass 是 AGAL 指令预算下的既有结构（R10）。把 tone map 从 punctual 片元里拿掉会让点光叠加区亮度失控（无上限），留着则是「先各自压缩再相加」，多灯重叠时比 three.js 略暗。两种都不等于正确解，选**不失控**的那种，并在此登记为已知偏差。单灯场景两者完全一致 |
 
+> **M41 订正（§47）**：R14 的「只落三种」已过时——`Reinhard / Cineon / AgX / Neutral` 已补齐，常量编号改为 three.js
+> r187 的 0/1/2/3/4/6/7（`ACESFilmicToneMapping` 从 2 改为 **4**）；native 通道有共享 GLSL `ToneMappingChunks.PARS`。
+
 **同步约定**：`toneMapping` 烘进片元源码，setter 只在值真的变化时置 `_programsDirty`
 （下次 `render()` 惰性重建）；`toneMappingExposure` 只是常量，改了不重建。程序也是**懒建**——
 构造后第一次 `render()` 才编译，避免「构造时建一遍、设完 toneMapping 再建一遍」的白工。
@@ -523,7 +526,7 @@ M10 之前 `transparent`/`opacity`/`alphaTest` 只有 API 形状、`toneMapping`
 / **188（ACES + 阴影）**。预算余量因此从 32 降到 **212**——M11 的几何族不碰片元，M12 的蒙皮只加
 顶点指令，M13 的 PCF 会吃掉几十条，400 足够覆盖到 M14。
 
-**M10 明确不落（登记遗留）**：`Reinhard`/`Cineon`/`AgX`/`Neutral` 色调映射；
+**M10 明确不落（登记遗留）**：`Reinhard`/`Cineon`/`AgX`/`Neutral` 色调映射（**M41 已补**，见 §47）；
 `ALPHA_TO_COVERAGE` 软边 alphaTest（无 `fwidth`）；`blending` 多态（Additive/Multiply/Custom）；
 `premultipliedAlpha`；`renderOrder`/`groupOrder` 显式排序键；透明材质的点光/聚光贡献；
 `scene.background` 天空盒；MSAA 的逐 pass 采样数配置（只有全局 opt-in）。
@@ -5236,3 +5239,91 @@ mat4 instanceMatrix = mat4(instanceMatrix0, instanceMatrix1, instanceMatrix2, in
 运行：`node ../as3compiler/src/index.ts --air-app apps/instancing-m40/InstancingM40-app.xml --main-class InstancingM40
 --as-class-path seam --as-class-path kit --features native-shader --extra-roots asaot.three.NativeShaderRenderer`
 （`./apps/instancing-m40/build.sh aot --run` 等价的直调形态），再 `apps/instancing-m40/InstancingM40.exe`。
+## 47. 色调映射族：Reinhard / Cineon / AgX / Neutral + native 通道共享 GLSL 片段（M41，`apps/tonemap-m41/`，D256–D258、R133，2026-12-27）
+
+§45.3 的建议项落地。之前两条路各缺一半：AGAL 路径只有 `No / Linear / ACES` 三种，而且 `ACESFilmicToneMapping`
+编号是 **2**（three.js 里 2 是 Reinhard）；native 通道没有任何共享实现（nyc-m36 把 ACES 抄进
+`apps/nyc-m36/src/city/CityNative.as`）。
+
+### 47.1 编号对齐 three.js r187（D256）
+
+`AGALRenderer` 的六个常量改为 r187 的数值：`NoToneMapping 0 / LinearToneMapping 1 / ReinhardToneMapping 2 /
+CineonToneMapping 3 / ACESFilmicToneMapping 4 / AgXToneMapping 6 / NeutralToneMapping 7`。r187 的
+`CustomToneMapping`（5）在 three.js 是**用户自己注入的 GLSL 函数**，AGAL 没有对应物：setter 打一次诊断
+（`_warnOnce("tone-custom", …)`）后按 `NoToneMapping` 归一（未知数值同理，和以前一致）。
+
+改了数值字面量的只有三处：`apps/panel-m24/src/panel/PanelState.as`（`TONE_DEFAULT = 4`；菜单改为
+`TONE_VALUES = [0,1,2,3,4,6,7]` + `TONE_LABELS`，新增 `toneLabel()` / `toneValueAt()`——select 交出的是**选项下标**，
+5 被跳过所以下标 ≠ 常量）、`PanelView.as`（`toneValueAt(i)`）、`PanelM24.as`（日志走 `toneLabel`）、以及
+`apps/alpha-m10/src/AlphaM10.as` 的 `TONE_MODE`（2 → 4）。按名字用常量的（hdr-m25 / walk-m26 / m26-parity /
+nyc-m36）未动。
+
+### 47.2 AGAL 片段（`AGALRenderer`）
+
+四个新片段与 `acesToneMapSnippet` 同形：`reinhardToneMapSnippet / cineonToneMapSnippet / agxToneMapSnippet /
+neutralToneMapSnippet(colorReg, t0, t1, t2)`，公开静态，探针可以装配并数值建模**同一串指令**。都从 r187
+`tonemapping_pars_fragment.glsl.js` 逐条转写；`fc14.x` 仍是 exposure（只有 ACES 自己乘 1/0.6）。
+
+| 算子 | 常量 | 片段指令 | standard 片元总数（dirs=1, shadows=0, fog=0） |
+|---|---|---|---|
+| No | 0 | 0 | 228 |
+| Linear | 1 | 1 | 229 |
+| Reinhard | 2 | 5 | 233 |
+| Cineon | 3 | 15 | 243 |
+| ACES（既有） | 4 | 17 | 245 |
+| AgX | 6 | 40 | 268 |
+| Neutral | 7 | 33 | 261 |
+
+实测最重的 standard 变体是 panel-m24 的 `shadows=1, fog=1, tone=4` = **337/400**（ACES）；换 AgX 是
+337 − 17 + 40 = **360/400**，按旧的「阴影 + tone」最坏读数 342 推是 365/400，都在 400 以内。
+
+- **新常量块 fc43..fc62**（`TONE2_CONST = 43`，20 个 vec4）：fc43 全零、fc44 全一、fc45–46 Cineon + Neutral 标量、
+  fc47–48 Neutral（`StartCompression 0.76`、`d = 1 − 0.76 = 0.24`、`d² = 0.0576`、`d − StartCompression = −0.52`）、
+  fc48.z/w 与 fc49–50 AgX 标量（`1e-10`、`MinEv −12.47393`、`1/(MaxEv−MinEv)`、六次多项式系数）、
+  fc51–62 AgX 的四个 3×3 矩阵。`_uploadToneConstants` 只在 `tone2CountFor(mode) > 0` 时上传
+  （Reinhard 2、Cineon 4、Neutral 6、AgX 20、其余 0 个向量）。`AGAL_VERSION = 4`，fc0..fc199 之内。
+- 转换细节：AGAL **没有 `mad`**，`a·b + c` 发成 `mul` + `add`；`mat3 * vec3` 是三条 `dp3` 对**矩阵的行**
+  （GLSL 的 `mat3(...)` 列出来的是列，所以四个矩阵的常数都是转置后的行）；AgX 的六次多项式用 Horner
+  （6 个 `mul` + 6 个 `add`，系数不变）；Neutral 的 `if (peak < 0.76) return color;` 做成无分支选择
+  （`sge` 出掩码 + `add colorReg, t0, mask·(compressed − c1)`），两个除数读到的 peak 先夹到 `1e-10`，
+  免得黑色片元先算出 `inf × 0 = NaN` 再被掩码「丢掉」；AGAL 的 `log` 就是 `log2`（逐分量发三条 `pow`/`log`）。
+- **D257**：新算子常量放 fc43..fc62、按算子只上传用到的向量；AgX 多项式 Horner；Neutral 无分支 + 除数夹底。
+
+### 47.3 native 通道共享 GLSL（`kit/asaot/three/materials/ToneMappingChunks.as`）
+
+- `ToneMappingChunks.PARS`：r187 `tonemapping_pars_fragment.glsl.js` 的 GLSL ES 3.00 版本，**函数名/公式逐条同**
+  （`LinearToneMapping / ReinhardToneMapping / CineonToneMapping / ACESFilmicToneMapping / AgXToneMapping /
+  NeutralToneMapping`，外加 `RRTAndODTFit`、`agxDefaultContrastApprox`、两张 Rec2020 矩阵），只把
+  `saturate(x)` 写成 `clamp(x, 0.0, 1.0)`（不用宏，任何 GLSL 前端都能吃）。声明 `uniform float toneMappingExposure;`
+  （three.js 的名字）；输出是**线性 0..1**，sRGB 编码仍是单独一步（three.js 也是分开的）。拼进
+  `#version 300 es` 片元（`precision highp float;` 之后）即可。
+- `ToneMappingChunks.apply(mode, colorExpr)` → `"NeutralToneMapping( uColor )"`，No 时原样返回表达式；
+  `functionFor(mode)` 对 5 / 未知值抛 `ArgumentError`（不静默当 No）。类上的数值常量与 `AGALRenderer` 相同
+  （demo C2 钉住两边相等）。
+- **D258**：native 通道**不**自动注入色调映射（`ShaderMaterial` 保持裸 GLSL，作者自己拼 `PARS` 并设
+  `toneMappingExposure`）——nyc-m36 等 native 应用自己写后处理，渲染器再压一次就成了双重映射。nyc-m36 本轮**未**
+  迁到 `PARS`（保留自己那份 ACES 拷贝）。
+
+### 47.4 demo 与证据（`apps/tonemap-m41/`）
+
+**23/23 PASS**（AGAL + native 两条路），另验无通道构建。
+
+- **A（AGAL）**：全屏 `MeshBasicMaterial` 四边形（颜色直接写 HDR 线性值，正交相机 −1..1），7 个算子 × 7 个 HDR
+  颜色（(0.18…)、(1,1,1)、(4,2,0.5)、(10,10,10)、黑、(0.7,0.05,0.3)、(0.02,0.025,0.01)）× 2 个曝光（1.0、1.75）
+  = 每算子 14 个像素，与 `sRGB-encode(clamp01(r187(颜色·曝光)))` 比，阈值 2/255：Observed 最大差 1（No 与 AgX 为 0）。
+- **B（native）**：`ShaderMaterial` + `PARS` 画进 8×8 `rgba32f` 目标，把 float 打包成 hi/lo 两个 8 位通道
+  经后缓冲读回（16 位精度），与 AS3 的 r187 转写在线性域比，阈值 1e-3：Observed 最大差 ≤ 1.2e-4。
+  No/Linear 会把 HDR 原样透传，读回范围因此用 16（`uScale`）。
+- **C**：常量值 = r187；`ToneMappingChunks` 与 `AGALRenderer` 常量相等；片段指令数 5/15/33/40/17；
+  `tone2CountFor` 0/0/2/4/0/20/6；kit 对 5 抛 `ArgumentError`；`apply(0)` 恒等、`apply(6, "uColor")` 文本。
+- **无通道构建**（去掉 `features`/`extra-roots` 编）：16 PASS，打印 `tonemap-m41 NO-CHANNEL: …`。
+- 回归：panel-m24（`tone=ACES (4)`，standard `337/400` 于 shadows=1 fog=1 tone=4）、alpha-m10（`toneMapping=4`）、
+  nyc-m36 重编实跑（`p50 17 / p95 20`，无错）。
+
+- **R133**：AGAL 的 swizzle 只有 **x/y/z/w**——`AGALMiniAssembler` 用 `/(\.[xyzw]{1,4})/` 匹配掩码/分量，`.r/.g/.b/.a`
+  匹配不上就落回**恒等 swizzle**（0xE4），于是 `min ft2.x, ft1.g, ft1.b` 实际读的是 ft1 的四个分量（含还没写过的
+  `.w`），临时寄存器校验抛 `AGAL: ft1 is read before it is written`。症状是「明明写全了却报读前未写」——查
+  片段文本里有没有 rgba 别名，而不是去查寄存器顺序。
+- **D256**：常量编号对齐 three.js r187（0/1/2/3/4/6/7），5（Custom）诊断后归一到 No。**D257**：新算子常量占
+  fc43..fc62、按算子只上传用到的向量、AgX 用 Horner、Neutral 无分支且除数夹底。**D258**：native 通道共享
+  `ToneMappingChunks.PARS` 但**不自动注入**（作者显式调用 + 设 `toneMappingExposure`）。

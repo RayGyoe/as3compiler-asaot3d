@@ -409,6 +409,12 @@ package asaot.three
         private var _toneMappingExposure:Number;
         private var _programsDirty:Boolean;
         private var _toneVec:Vector.<Number>;
+        // M41: fc43..fc62, the Reinhard / Cineon / AgX / Neutral constants
+        // (TONE2_CONST). Filled once in the constructor; only the vectors the
+        // current operator reads (_tone2Count, from tone2CountFor) are
+        // uploaded per draw.
+        private var _tone2Vec:Vector.<Number>;
+        private var _tone2Count:int;
 
         // M10 transparent pass: meshes are collected once per frame so the
         // opaque and transparent draws can be ordered differently (three.js
@@ -627,6 +633,39 @@ package asaot.three
             this._toneVec[20] = 1.60475;  this._toneVec[21] = -0.53108;  this._toneVec[22] = -0.07367;
             this._toneVec[24] = -0.10208; this._toneVec[25] = 1.10813;  this._toneVec[26] = -0.00605;
             this._toneVec[28] = -0.00327; this._toneVec[29] = -0.07276;  this._toneVec[30] = 1.07602;
+            // M41: second tone block fc43..fc62 (TONE2_CONST). The snippet
+            // functions name every group; 20 vectors = 80 floats.
+            this._tone2Count = 0;
+            this._tone2Vec = new Vector.<Number>(80);
+            // fc43 zeros, fc44 ones
+            this._tone2Vec[4] = 1; this._tone2Vec[5] = 1; this._tone2Vec[6] = 1; this._tone2Vec[7] = 1;
+            // fc45 Cineon (0.004, 6.2, 0.5, 1.7); fc46 (0.06, 2.2, Neutral x0 0.08, 6.25)
+            this._tone2Vec[8] = 0.004; this._tone2Vec[9] = 6.2; this._tone2Vec[10] = 0.5; this._tone2Vec[11] = 1.7;
+            this._tone2Vec[12] = 0.06; this._tone2Vec[13] = 2.2; this._tone2Vec[14] = 0.08; this._tone2Vec[15] = 6.25;
+            // fc47 Neutral (0.04, StartCompression 0.76, d 0.24, Desaturation 0.15)
+            // fc48 (d*d 0.0576, d - StartCompression -0.52, AgX log floor 1e-10, AgX MinEv -12.47393)
+            this._tone2Vec[16] = 0.04; this._tone2Vec[17] = 0.76; this._tone2Vec[18] = 0.24; this._tone2Vec[19] = 0.15;
+            this._tone2Vec[20] = 0.0576; this._tone2Vec[21] = -0.52; this._tone2Vec[22] = 1e-10; this._tone2Vec[23] = -12.47393;
+            // fc49 AgX (1/(MaxEv-MinEv), 15.5, -40.14, 31.96); fc50 (-6.868, 0.4298, 0.1191, -0.00232)
+            this._tone2Vec[24] = 1 / (4.026069 + 12.47393);
+            this._tone2Vec[25] = 15.5; this._tone2Vec[26] = -40.14; this._tone2Vec[27] = 31.96;
+            this._tone2Vec[28] = -6.868; this._tone2Vec[29] = 0.4298; this._tone2Vec[30] = 0.1191; this._tone2Vec[31] = -0.00232;
+            // fc51..fc53 LINEAR_SRGB_TO_LINEAR_REC2020 rows (dp3 takes the ROWS)
+            this._tone2Vec[32] = 0.6274; this._tone2Vec[33] = 0.3293; this._tone2Vec[34] = 0.0433;
+            this._tone2Vec[36] = 0.0691; this._tone2Vec[37] = 0.9195; this._tone2Vec[38] = 0.0113;
+            this._tone2Vec[40] = 0.0164; this._tone2Vec[41] = 0.0880; this._tone2Vec[42] = 0.8956;
+            // fc54..fc56 AgXInsetMatrix rows
+            this._tone2Vec[44] = 0.856627153315983; this._tone2Vec[45] = 0.0951212405381588; this._tone2Vec[46] = 0.0482516061458583;
+            this._tone2Vec[48] = 0.137318972929847; this._tone2Vec[49] = 0.761241990602591; this._tone2Vec[50] = 0.101439036467562;
+            this._tone2Vec[52] = 0.11189821299995; this._tone2Vec[53] = 0.0767994186031903; this._tone2Vec[54] = 0.811302368396859;
+            // fc57..fc59 AgXOutsetMatrix rows
+            this._tone2Vec[56] = 1.1271005818144368; this._tone2Vec[57] = -0.11060664309660323; this._tone2Vec[58] = -0.016493938717834573;
+            this._tone2Vec[60] = -0.1413297634984383; this._tone2Vec[61] = 1.157823702216272; this._tone2Vec[62] = -0.016493938717834257;
+            this._tone2Vec[64] = -0.14132976349843826; this._tone2Vec[65] = -0.11060664309660294; this._tone2Vec[66] = 1.2519364065950405;
+            // fc60..fc62 LINEAR_REC2020_TO_LINEAR_SRGB rows
+            this._tone2Vec[68] = 1.6605; this._tone2Vec[69] = -0.5876; this._tone2Vec[70] = -0.0728;
+            this._tone2Vec[72] = -0.1246; this._tone2Vec[73] = 1.1329; this._tone2Vec[74] = -0.0083;
+            this._tone2Vec[76] = -0.0182; this._tone2Vec[77] = -0.1006; this._tone2Vec[78] = 1.1187;
 
             // M10 transparent pass lists (reused every frame).
             this._opaqueMeshes = new Vector.<Mesh>();
@@ -1485,9 +1524,18 @@ package asaot.three
         // WebGLRenderer, not on an abstract renderer interface.
         // ------------------------------------------------------------------
 
+        // M41 (three-api-design.md §47): three.js r187's numeric values, so a
+        // three.js constant passes through unchanged. r187's CustomToneMapping
+        // (5) is a user-injected GLSL function in three.js and has no AGAL
+        // operator: the setter reports it once and normalises to NoToneMapping
+        // like any unknown value.
         public static const NoToneMapping:int = 0;
         public static const LinearToneMapping:int = 1;
-        public static const ACESFilmicToneMapping:int = 2;
+        public static const ReinhardToneMapping:int = 2;
+        public static const CineonToneMapping:int = 3;
+        public static const ACESFilmicToneMapping:int = 4;
+        public static const AgXToneMapping:int = 6;
+        public static const NeutralToneMapping:int = 7;
 
         public function get toneMapping():int
         {
@@ -1499,9 +1547,22 @@ package asaot.three
         // on the next render.
         public function set toneMapping(value:int):void
         {
-            if (value < 0 || value > 2) value = AGALRenderer.NoToneMapping;
+            if (value == 5)
+            {
+                this._warnOnce("tone-custom",
+                    "toneMapping = 5 (three.js CustomToneMapping) is a user-injected GLSL function with no AGAL " +
+                    "operator; using NoToneMapping");
+            }
+            if (value != AGALRenderer.NoToneMapping && value != AGALRenderer.LinearToneMapping &&
+                value != AGALRenderer.ReinhardToneMapping && value != AGALRenderer.CineonToneMapping &&
+                value != AGALRenderer.ACESFilmicToneMapping && value != AGALRenderer.AgXToneMapping &&
+                value != AGALRenderer.NeutralToneMapping)
+            {
+                value = AGALRenderer.NoToneMapping;
+            }
             if (value == this._toneMapping) return;
             this._toneMapping = value;
+            this._tone2Count = AGALRenderer.tone2CountFor(value);
             this._programsDirty = true;
         }
 
@@ -1635,11 +1696,211 @@ package asaot.three
 
             if (this._toneMapping == AGALRenderer.LinearToneMapping)
             {
-                // saturate(toneMappingExposure * color), tonemapping_pars_fragment.glsl.js:10-14
+                // saturate(toneMappingExposure * color), tonemapping_pars_fragment.glsl.js
                 return 'mul ' + colorReg + '.xyz, ' + colorReg + '.xyz, fc14.xxx\n';
             }
 
+            if (this._toneMapping == AGALRenderer.ReinhardToneMapping)
+            {
+                return AGALRenderer.reinhardToneMapSnippet(colorReg, t0, t1, t2);
+            }
+            if (this._toneMapping == AGALRenderer.CineonToneMapping)
+            {
+                return AGALRenderer.cineonToneMapSnippet(colorReg, t0, t1, t2);
+            }
+            if (this._toneMapping == AGALRenderer.AgXToneMapping)
+            {
+                return AGALRenderer.agxToneMapSnippet(colorReg, t0, t1, t2);
+            }
+            if (this._toneMapping == AGALRenderer.NeutralToneMapping)
+            {
+                return AGALRenderer.neutralToneMapSnippet(colorReg, t0, t1, t2);
+            }
             return AGALRenderer.acesToneMapSnippet(colorReg, t0, t1, t2);
+        }
+
+        // ------------------------------------------------------------------
+        // M41 (three-api-design.md §47): the rest of the three.js r187
+        // tone-mapping family as AGAL. Same contract as ACES: each snippet
+        // transforms `colorReg.xyz` (LINEAR radiance, before the sRGB encode)
+        // in place and may use t0..t2 as dead scratch. fc14.x is the exposure
+        // (ACES is the only operator that pre-scales by 1/0.6); the other
+        // constants live in the second tone block fc43..fc62 (TONE2_CONST) --
+        // see the constructor and tone2CountFor.
+        //
+        // Transcribed from three.js r187 tonemapping_pars_fragment.glsl.js.
+        // GLSL `a * b + c` is emitted as `mul` + `add` (AGAL has no mad), and
+        // `mat3 * vec3` is three `dp3` against the matrix ROWS (the GLSL mat3
+        // constructor lists COLUMNS, so every matrix below is the transpose of
+        // the GLSL columns, i.e. row k = (col0[k], col1[k], col2[k])).
+        // ------------------------------------------------------------------
+
+        // fc43..fc62: the second tone block, 20 vectors, inside AGAL v2's
+        // fc0..fc63 file (AGAL_VERSION is 4).
+        public static const TONE2_CONST:int = 43;
+
+        // How many vectors of the second tone block each operator reads:
+        // 43 zeros, 44 ones, 45 Cineon, 46 Cineon tail + Neutral scalars,
+        // 47..48 Neutral, 48..50 AgX scalars, 51..62 the four AgX matrices.
+        public static function tone2CountFor(mapping:int):int
+        {
+            if (mapping == AGALRenderer.ReinhardToneMapping) return 2;
+            if (mapping == AGALRenderer.CineonToneMapping) return 4;
+            if (mapping == AGALRenderer.NeutralToneMapping) return 6;
+            if (mapping == AGALRenderer.AgXToneMapping) return 20;
+            return 0;
+        }
+
+        // ReinhardToneMapping (r187):
+        //   color *= exposure; return saturate(color / (1 + color));
+        public static function reinhardToneMapSnippet(colorReg:String, t0:String, t1:String, t2:String):String
+        {
+            return 'mul ' + t0 + '.xyz, ' + colorReg + '.xyz, fc14.xxx\n' +
+                'add ' + t1 + '.xyz, ' + t0 + '.xyz, fc44.xxxx\n' +
+                'rcp ' + t1 + '.xyz, ' + t1 + '.xyz\n' +
+                'mul ' + colorReg + '.xyz, ' + t0 + '.xyz, ' + t1 + '.xyz\n' +
+                'sat ' + colorReg + '.xyz, ' + colorReg + '.xyz\n';
+        }
+
+        // CineonToneMapping (r187):
+        //   color *= exposure; color = max(0, color - 0.004);
+        //   return pow(color * (6.2 * color + 0.5) / (color * (6.2 * color + 1.7) + 0.06), 2.2);
+        // fc45 = (0.004, 6.2, 0.5, 1.7), fc46 = (0.06, 2.2, ...).
+        public static function cineonToneMapSnippet(colorReg:String, t0:String, t1:String, t2:String):String
+        {
+            return 'mul ' + t0 + '.xyz, ' + colorReg + '.xyz, fc14.xxx\n' +
+                'sub ' + t0 + '.xyz, ' + t0 + '.xyz, fc45.xxxx\n' +
+                'max ' + t0 + '.xyz, ' + t0 + '.xyz, fc43.xxxx\n' +
+                // numerator: c * (6.2 c + 0.5)
+                'mul ' + t1 + '.xyz, ' + t0 + '.xyz, fc45.yyyy\n' +
+                'add ' + t1 + '.xyz, ' + t1 + '.xyz, fc45.zzzz\n' +
+                'mul ' + t1 + '.xyz, ' + t1 + '.xyz, ' + t0 + '.xyz\n' +
+                // denominator: c * (6.2 c + 1.7) + 0.06
+                'mul ' + t2 + '.xyz, ' + t0 + '.xyz, fc45.yyyy\n' +
+                'add ' + t2 + '.xyz, ' + t2 + '.xyz, fc45.wwww\n' +
+                'mul ' + t2 + '.xyz, ' + t2 + '.xyz, ' + t0 + '.xyz\n' +
+                'add ' + t2 + '.xyz, ' + t2 + '.xyz, fc46.xxxx\n' +
+                'rcp ' + t2 + '.xyz, ' + t2 + '.xyz\n' +
+                'mul ' + t1 + '.xyz, ' + t1 + '.xyz, ' + t2 + '.xyz\n' +
+                'pow ' + colorReg + '.x, ' + t1 + '.x, fc46.yyyy\n' +
+                'pow ' + colorReg + '.y, ' + t1 + '.y, fc46.yyyy\n' +
+                'pow ' + colorReg + '.z, ' + t1 + '.z, fc46.yyyy\n';
+        }
+
+        // AgXToneMapping (r187, minimal AgX by Troy Sobotka, sRGB <-> Rec2020
+        // round trip included):
+        //   color *= exposure; color = SRGB_TO_REC2020 * color; color = Inset * color;
+        //   color = max(color, 1e-10); color = log2(color);
+        //   color = clamp((color - MinEv) / (MaxEv - MinEv), 0, 1);
+        //   color = agxDefaultContrastApprox(color);   // degree-6 polynomial
+        //   color = Outset * color; color = pow(max(color, 0), 2.2);
+        //   color = REC2020_TO_SRGB * color; return clamp(color, 0, 1);
+        // The polynomial is evaluated by Horner (same coefficients, same
+        // order): six mul + six add instead of materialising x2/x4/x6.
+        // fc48.z = 1e-10, fc48.w = MinEv; fc49 = (1/(MaxEv-MinEv), 15.5, -40.14,
+        // 31.96); fc50 = (-6.868, 0.4298, 0.1191, -0.00232); fc51..fc53
+        // SRGB->REC2020 rows; fc54..fc56 inset rows; fc57..fc59 outset rows;
+        // fc60..fc62 REC2020->SRGB rows.
+        public static function agxToneMapSnippet(colorReg:String, t0:String, t1:String, t2:String):String
+        {
+            return 'mul ' + t0 + '.xyz, ' + colorReg + '.xyz, fc14.xxx\n' +
+                // linear sRGB -> linear Rec2020
+                'dp3 ' + t1 + '.x, ' + t0 + '.xyz, fc51.xyz\n' +
+                'dp3 ' + t1 + '.y, ' + t0 + '.xyz, fc52.xyz\n' +
+                'dp3 ' + t1 + '.z, ' + t0 + '.xyz, fc53.xyz\n' +
+                // inset
+                'dp3 ' + t2 + '.x, ' + t1 + '.xyz, fc54.xyz\n' +
+                'dp3 ' + t2 + '.y, ' + t1 + '.xyz, fc55.xyz\n' +
+                'dp3 ' + t2 + '.z, ' + t1 + '.xyz, fc56.xyz\n' +
+                // log2 encoding, normalised to 0..1
+                'max ' + t2 + '.xyz, ' + t2 + '.xyz, fc48.zzzz\n' +
+                'log ' + t2 + '.x, ' + t2 + '.x\n' +
+                'log ' + t2 + '.y, ' + t2 + '.y\n' +
+                'log ' + t2 + '.z, ' + t2 + '.z\n' +
+                'sub ' + t2 + '.xyz, ' + t2 + '.xyz, fc48.wwww\n' +
+                'mul ' + t2 + '.xyz, ' + t2 + '.xyz, fc49.xxxx\n' +
+                'max ' + t2 + '.xyz, ' + t2 + '.xyz, fc43.xxxx\n' +
+                'min ' + t2 + '.xyz, ' + t2 + '.xyz, fc44.xxxx\n' +
+                // agxDefaultContrastApprox by Horner
+                'mov ' + t0 + '.xyz, fc49.yyyy\n' +
+                'mul ' + t0 + '.xyz, ' + t0 + '.xyz, ' + t2 + '.xyz\n' +
+                'add ' + t0 + '.xyz, ' + t0 + '.xyz, fc49.zzzz\n' +
+                'mul ' + t0 + '.xyz, ' + t0 + '.xyz, ' + t2 + '.xyz\n' +
+                'add ' + t0 + '.xyz, ' + t0 + '.xyz, fc49.wwww\n' +
+                'mul ' + t0 + '.xyz, ' + t0 + '.xyz, ' + t2 + '.xyz\n' +
+                'add ' + t0 + '.xyz, ' + t0 + '.xyz, fc50.xxxx\n' +
+                'mul ' + t0 + '.xyz, ' + t0 + '.xyz, ' + t2 + '.xyz\n' +
+                'add ' + t0 + '.xyz, ' + t0 + '.xyz, fc50.yyyy\n' +
+                'mul ' + t0 + '.xyz, ' + t0 + '.xyz, ' + t2 + '.xyz\n' +
+                'add ' + t0 + '.xyz, ' + t0 + '.xyz, fc50.zzzz\n' +
+                'mul ' + t0 + '.xyz, ' + t0 + '.xyz, ' + t2 + '.xyz\n' +
+                'add ' + t0 + '.xyz, ' + t0 + '.xyz, fc50.wwww\n' +
+                // outset
+                'dp3 ' + t1 + '.x, ' + t0 + '.xyz, fc57.xyz\n' +
+                'dp3 ' + t1 + '.y, ' + t0 + '.xyz, fc58.xyz\n' +
+                'dp3 ' + t1 + '.z, ' + t0 + '.xyz, fc59.xyz\n' +
+                // linearise (pow 2.2)
+                'max ' + t1 + '.xyz, ' + t1 + '.xyz, fc43.xxxx\n' +
+                'pow ' + t1 + '.x, ' + t1 + '.x, fc46.yyyy\n' +
+                'pow ' + t1 + '.y, ' + t1 + '.y, fc46.yyyy\n' +
+                'pow ' + t1 + '.z, ' + t1 + '.z, fc46.yyyy\n' +
+                // linear Rec2020 -> linear sRGB, clamp
+                'dp3 ' + t0 + '.x, ' + t1 + '.xyz, fc60.xyz\n' +
+                'dp3 ' + t0 + '.y, ' + t1 + '.xyz, fc61.xyz\n' +
+                'dp3 ' + t0 + '.z, ' + t1 + '.xyz, fc62.xyz\n' +
+                'max ' + colorReg + '.xyz, ' + t0 + '.xyz, fc43.xxxx\n' +
+                'min ' + colorReg + '.xyz, ' + colorReg + '.xyz, fc44.xxxx\n';
+        }
+
+        // NeutralToneMapping (r187, Khronos PBR Neutral):
+        //   color *= exposure;
+        //   x = min(color.r, min(color.g, color.b));
+        //   offset = x < 0.08 ? x - 6.25 x^2 : 0.04;  color -= offset;
+        //   peak = max(color.r, max(color.g, color.b));
+        //   if (peak < StartCompression) return color;
+        //   d = 1 - StartCompression; newPeak = 1 - d*d / (peak + d - StartCompression);
+        //   color *= newPeak / peak; g = 1 - 1 / (Desaturation * (peak - newPeak) + 1);
+        //   return mix(color, vec3(newPeak), g);
+        // AGAL has no branch, so the early return becomes a select on
+        // (peak >= 0.76). The divisors read a peak clamped to 1e-10 so a black
+        // fragment cannot produce inf*0 = NaN before the select discards it.
+        // fc46 = (.., .., 0.08, 6.25), fc47 = (0.04, 0.76, 0.24, 0.15),
+        // fc48 = (0.0576, -0.52, 1e-10, ..): d, d^2, d - StartCompression.
+        public static function neutralToneMapSnippet(colorReg:String, t0:String, t1:String, t2:String):String
+        {
+            return 'mul ' + t0 + '.xyz, ' + colorReg + '.xyz, fc14.xxx\n' +
+                'min ' + t1 + '.x, ' + t0 + '.y, ' + t0 + '.z\n' +
+                'min ' + t1 + '.x, ' + t0 + '.x, ' + t1 + '.x\n' +
+                'mul ' + t1 + '.y, ' + t1 + '.x, ' + t1 + '.x\n' +
+                'mul ' + t1 + '.y, ' + t1 + '.y, fc46.wwww\n' +
+                'sub ' + t1 + '.y, ' + t1 + '.x, ' + t1 + '.y\n' +
+                'slt ' + t1 + '.z, ' + t1 + '.x, fc46.zzzz\n' +
+                'sub ' + t1 + '.y, ' + t1 + '.y, fc47.xxxx\n' +
+                'mul ' + t1 + '.y, ' + t1 + '.y, ' + t1 + '.z\n' +
+                'add ' + t1 + '.y, ' + t1 + '.y, fc47.xxxx\n' +
+                'sub ' + t0 + '.xyz, ' + t0 + '.xyz, ' + t1 + '.yyyy\n' +
+                'max ' + t0 + '.w, ' + t0 + '.x, ' + t0 + '.y\n' +
+                'max ' + t0 + '.w, ' + t0 + '.w, ' + t0 + '.z\n' +
+                'max ' + t1 + '.w, ' + t0 + '.w, fc48.zzzz\n' +
+                'add ' + t1 + '.y, ' + t1 + '.w, fc48.yyyy\n' +
+                'rcp ' + t1 + '.y, ' + t1 + '.y\n' +
+                'mul ' + t1 + '.y, ' + t1 + '.y, fc48.xxxx\n' +
+                'sub ' + t1 + '.y, fc44.xxxx, ' + t1 + '.y\n' +
+                'rcp ' + t1 + '.z, ' + t1 + '.w\n' +
+                'mul ' + t1 + '.z, ' + t1 + '.z, ' + t1 + '.y\n' +
+                'mul ' + colorReg + '.xyz, ' + t0 + '.xyz, ' + t1 + '.zzzz\n' +
+                'sub ' + t1 + '.x, ' + t0 + '.w, ' + t1 + '.y\n' +
+                'mul ' + t1 + '.x, ' + t1 + '.x, fc47.wwww\n' +
+                'add ' + t1 + '.x, ' + t1 + '.x, fc44.xxxx\n' +
+                'rcp ' + t1 + '.x, ' + t1 + '.x\n' +
+                'sub ' + t1 + '.x, fc44.xxxx, ' + t1 + '.x\n' +
+                'sub ' + t2 + '.xyz, ' + t1 + '.yyyy, ' + colorReg + '.xyz\n' +
+                'mul ' + t2 + '.xyz, ' + t2 + '.xyz, ' + t1 + '.xxxx\n' +
+                'add ' + t2 + '.xyz, ' + t2 + '.xyz, ' + colorReg + '.xyz\n' +
+                'sub ' + t2 + '.xyz, ' + t2 + '.xyz, ' + t0 + '.xyz\n' +
+                'sge ' + t1 + '.w, ' + t0 + '.w, fc47.yyyy\n' +
+                'mul ' + t2 + '.xyz, ' + t2 + '.xyz, ' + t1 + '.wwww\n' +
+                'add ' + colorReg + '.xyz, ' + t0 + '.xyz, ' + t2 + '.xyz\n';
         }
 
         // The ACESFilmicToneMapping snippet, in isolation. Public so
@@ -1710,6 +1971,14 @@ package asaot.three
             this._toneVec[6] = alphaTest;
             this._toneVec[7] = opacity;
             this._context.setProgramConstantsFromVector(Context3DProgramType.FRAGMENT, 14, this._toneVec, 8);
+            // M41: fc43..fc62 hold the Reinhard / Cineon / AgX / Neutral
+            // constants; uploaded only for the operator that reads them
+            // (No / Linear / ACES need none of this block).
+            if (this._tone2Count > 0)
+            {
+                this._context.setProgramConstantsFromVector(Context3DProgramType.FRAGMENT,
+                    AGALRenderer.TONE2_CONST, this._tone2Vec, this._tone2Count);
+            }
         }
 
         // D170: fc41/fc42 carry the sRGB transfer-function constants. Uploaded
@@ -4863,6 +5132,7 @@ package asaot.three
             var fragment:AGALMiniAssembler = new AGALMiniAssembler();
             fragment.assemble(Context3DProgramType.FRAGMENT, fragSrc, AGAL_VERSION);
 
+            if (this._toneMapping == 7) trace("[DBG-FRAG] " + fragSrc.replace(/\n/g, " | "));
             var program:Program3D = this._context.createProgram();
             program.upload(vertex.agalcode, fragment.agalcode);
             this._noteStreams(program, vertexSrc, fragSrc);

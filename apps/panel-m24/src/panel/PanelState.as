@@ -31,15 +31,31 @@ package panel
         public var shadows:Boolean = true;
 
         // ---- render -----------------------------------------------------
-        public var toneMapping:int = 2;          // AGALRenderer.ACESFilmicToneMapping
+        public var toneMapping:int = TONE_DEFAULT;  // ACES (three.js r187 numbering, M41)
         public var exposure:Number = 1.0;
         public var wireframe:Boolean = false;
 
-        // Tone-mapping menu. Order IS the mapping (index == AGALRenderer constant
-        // 0/1/2), so the select's onSelect index can be stored as-is; a label list
-        // that did not line up with the constants would silently pick the wrong
-        // curve.
-        public static const TONE_LABELS:Array = ["None", "Linear", "ACES"];
+        // Tone-mapping menu. The constants are three.js r187's (and
+        // AGALRenderer's since M41): 0 None, 1 Linear, 2 Reinhard, 3 Cineon,
+        // 4 ACES, 6 AgX, 7 Neutral. 5 (CustomToneMapping) has no operator, so the
+        // menu skips it: the select hands back an OPTION INDEX, which goes through
+        // TONE_VALUES. Indexing TONE_LABELS with the constant would silently pick
+        // the wrong curve.
+        public static const TONE_DEFAULT:int = 4;      // ACESFilmicToneMapping
+        public static const TONE_VALUES:Array = [0, 1, 2, 3, 4, 6, 7];
+        public static const TONE_LABELS:Array = ["None", "Linear", "Reinhard", "Cineon", "ACES", "AgX", "Neutral"];
+
+        public static function toneValueAt(index:int):int
+        {
+            if (index < 0 || index >= TONE_VALUES.length) index = 0;
+            return int(TONE_VALUES[index]);
+        }
+
+        public static function toneLabel(value:int):String
+        {
+            var i:int = TONE_VALUES.indexOf(value);
+            return (i < 0) ? "?" + value : String(TONE_LABELS[i]);
+        }
 
         // ---- the 0..1 <-> author-units mapping ---------------------------
         //
@@ -118,7 +134,7 @@ package panel
             this.sunIntensity = 2.6;
             this.sunAngle = 35;
             this.shadows = true;
-            this.toneMapping = 2;
+            this.toneMapping = TONE_DEFAULT;
             this.exposure = 1.0;
             this.wireframe = false;
         }
@@ -131,7 +147,7 @@ package panel
                 round2(this.fogFar) + ")" +
                 " sun=" + round2(this.sunIntensity) + "@" + round2(this.sunAngle) + "deg" +
                 " shadows=" + this.shadows +
-                " tone=" + TONE_LABELS[this.toneMapping] + " (" + this.toneMapping + ")" +
+                " tone=" + toneLabel(this.toneMapping) + " (" + this.toneMapping + ")" +
                 " exposure=" + round2(this.exposure) +
                 " wireframe=" + this.wireframe;
         }

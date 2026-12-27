@@ -41,9 +41,10 @@ package
 
     public class AlphaM10 extends Stage3DApp
     {
-        // 0 = NoToneMapping, 2 = ACESFilmicToneMapping. The A/B for the
-        // acceptance shot is this single constant (rebuild between shots).
-        private static const TONE_MODE:int = 2;
+        // Tone-mapping constant (three.js r187 numbering since M41: 0 = No,
+        // 4 = ACESFilmicToneMapping). The A/B for the acceptance shot is this
+        // single constant (rebuild between shots).
+        private static const TONE_MODE:int = 4;
 
         override protected function createScene():void
         {

@@ -104,10 +104,10 @@ package panel
 
                     // ---- render ---------------------------------------------
                     text("RENDER", { text: { fontSize: 10, fontWeight: "bold", color: 0x6E7A90 } }),
-                    select({ key: "tone", value: PanelState.TONE_LABELS[s.toneMapping],
+                    select({ key: "tone", value: PanelState.toneLabel(s.toneMapping),
                              options: PanelState.TONE_LABELS, width: PANEL_W - 2 * PANEL_PAD,
                              onSelect: function (i:int):void {
-                                 s.toneMapping = i; cb(Dirty.ALL);
+                                 s.toneMapping = PanelState.toneValueAt(i); cb(Dirty.ALL);
                              } }),
                     slider("Exposure " + round1(s.exposure), { key: "expo",
                         value: s.exposure01(),
