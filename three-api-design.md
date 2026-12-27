@@ -5108,6 +5108,8 @@ render pass；粒子 / 模拟噪声也能用），但动它等于新开一条「
 真要做，先写设计文档（对标 `as3compiler/docs/zh-cn/native-shader-plan.md`）：从 `Context3DNative.createComputeProgram`
 + storage texture 写（一进一出两张 RGBA32F 就够 FFT 用），D3D12 验收、Metal 只对齐。
 
+> **M43（§49）**：设计文档已落 → [`docs/gpu-compute-design.md`](docs/gpu-compute-design.md)（只设计、未开工）。
+
 ### 45.2 kit 的实例化公共 API：引擎与 seam 已就绪，**缺的只有 kit 的公开类**（建议优先）
 
 | 层 | 现状 |
@@ -5163,7 +5165,7 @@ PMREM 语义的 CubeUV mip 链 / 真 LOD / 并行烘焙（§35.8：`PrefilterJob
 动画：`AdditiveAnimationBlendMode` / `warp` / `halt` / `Composite` / `uncache*`（§17.8）。
 
 **建议顺序**：① §45.2 kit 实例化公共 API（**已完成**，§46）→ ② §45.3 色调映射族（AGAL + native 共享片段）→
-③ `shadow.intensity` 之类小项（**已完成**，§48）→ ④ GPU 通用计算先出设计文档再立项（Metal 只能源码对齐，web 臂不可跑）。
+③ `shadow.intensity` 之类小项（**已完成**，§48）→ ④ GPU 通用计算先出设计文档再立项（**设计文档已完成**，§49；Metal 只能源码对齐，web 臂不可跑）。
 ## 46. kit 实例化公共 API（M40，`apps/instancing-m40/`，D253–D255、R132，2026-12-27）
 
 §45.2 的头号建议落地。§44（as3compiler 阶段四百九十七）已经把**每流步长**做进引擎三臂（`s3d_set_vertex_divisor` /
@@ -5373,3 +5375,25 @@ r187 的 `LightShadow.intensity`（默认 1）在 `shadowmap_pars_fragment.glsl.
 - **D259**：`shadow.intensity` 进 `fc9.w`，不新增程序变体；强度与 `receiveShadow` 共用一次向 1 的 lerp
   （`receiveShadow ∈ {0,1}`，两者可乘），因此净省一条指令。
 
+## 49. E④ GPU 通用计算：设计文档落库（M43，2026-12-27，只设计、不动代码）
+
+E 方向第四项：§45.1 的「先写设计文档」已落，正文在 [`docs/gpu-compute-design.md`](docs/gpu-compute-design.md)。
+**本文只记录拍板要点，不复制设计正文**（两者的关系同 `as3compiler/docs/zh-cn/native-shader.md` 与
+`native-shader-plan.md`：设计回答「为什么/是什么/动哪几层/怎么验/哪些不做」）。
+
+- **范围**：最小 compute 通道——`glCompute` 阶段（`layout(local_size_*)`）、`image2D` storage texture 写
+  （`writeonly` 打头，`readwrite` 视 `TypedUAVLoadAdditionalFormats`）、只读 storage buffer（可写 buffer 放第二版）；
+  D3D12 真机验收 + Metal 源码对齐 + **WebGL2 明确不支持**（能力查询 false、报明缺能力，不做 transform-feedback 假实现）。
+- **接口形状（提议，未实施）**：只在 `Context3DNative`（`native-shader` 门控之内）加
+  `uploadComputeProgram(glsl)` / `bindStorageTexture(prog, name, tex)` / `dispatch(prog, gx, gy, gz)` /
+  `isComputeSupported()`；uniform 沿用现有按反射名的 `setUniform*`（反射表多一个 compute 阶段）；
+  C 缝新增 `s3d_compute_use/uniform/bind_storage_texture/bind_storage_buffer/dispatch/available` 六个同名符号。
+- **各层改动**：`shader_compiler.cc` 第三个 `TShader`（`EShLangCompute`）与 compute 版 MSL `kernel` 参数改写、
+  HLSL compute 的矩阵 `row_major`；`stage3d_d3d.cc` compute 根签名 + PSO 缓存（`cs_5_0`）+ 纹理 `curState` 记法与
+  UAV↔SRV 成对转换 + `Dispatch`；`stage3d_glue.mm` `newComputePipelineState` / `computeCommandEncoder` /
+  `dispatchThreadgroups`；`stage3d_webgl.cc` 报明不支持。seam 只在 `RendererFactory` 加能力查询，**kit 第一版不加高层类**
+  （等第二个真实负载再抽，与 M40 的路径一致）。
+- **验收**：`apps/compute-m43/`（未建）四组——最小 kernel 的 `imageStore` 逐像素对照（复用 `tonemap-m41` 的 32F 回读）、
+  读写纹理、多趟链与 compute↔图形双向交接、报错路径；Metal 只留源码对齐清单。
+- **D260**：compute 只挂在 `Context3DNative`（`native-shader` 门控）而**不**进 `Context3D`；
+  WebGL2 无 compute shader ⇒ 能力查询 false + `ArgumentError`，不做假实现。
