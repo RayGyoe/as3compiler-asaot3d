@@ -5647,3 +5647,16 @@ WebGL2 明确不支持、验收 demo，以及第一个真实负载（`ocean-m34`
 - 实测：`temp/nyc-pc2-c-b.png` 点击后滑块 40%、HUD `shadows on (native 40%)`、左楼阴影面明显变亮；
   日志 `NycM36 shadow intensity 40%`（`temp/nyc-pc2-c.log`）；默认 `shadow intensity 100%`（`nyc-pc2-a-a.png`）。
 
+### 52.5 井盖：贴地圆盘原语 + 一个静态 chunk（D276）
+
+- **D276**（`CityGeo.addDisc`、`CityBuilder.buildManholes`）：第四批评估 #2 的余项。`CityGeo` 原先只有矩形 / 盒 /
+  棱柱 / 锥，加一个贴地 n 边形圆盘（中心 + 边两点一三角，法线 +y；绕序 (centre, rim i+1, rim i) 才是从 +y 逆时针，
+  因为 x/z 平面里的角度递增在从上看时是顺时针）。`buildManholes` 沿每条 avenue / street segment 走 LCG
+  （`0x1d872b41`）：横向偏移 ±(半宽 − 1.1 m) 保证在车道内，纵向 36–50 m（avenue）/ 90–150 m（street），并跳过
+  路口（斑马线 z±2.2，`nearCrossStreet(z, 5)`）与另一方向大道（`nearAvenueLine(x, 13)`）。半径 0.40 m、16 边、
+  y = 0.03（漆在 0.02–0.025），铸铁材质 `0x30343a`、roughness 0.74 / metalness 0.25（不为 0，湿路面给它留了环境探针的一点反光）。
+- 结果：1,116 个（avenue 691 + street 425）= 53,568 顶点，落在**一个** 60,000 上限的 chunk（静态网格 46 → 47、
+  材质 51 → 52，60 fps 不变）。**取证坑**：预设 1 的街面机位离路太近且上仰 17°，0.8 m 的贴地圆盘在 35 m 外
+  压成亚像素、最近的一只在相机身后（0 个洋红像素）；转预设 4（Bryant Park）后洋红探针在车右侧路面命中
+  （`temp/nyc-mhp4.png`），还原铸铁色后 `temp/nyc-mh4-crop.png` 可见深色圆盘。
+

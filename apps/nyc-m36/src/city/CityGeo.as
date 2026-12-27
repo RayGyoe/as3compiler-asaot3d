@@ -177,6 +177,33 @@ package city
             this._idx.push(b, b + 2, b + 1, b, b + 3, b + 2);
         }
 
+        // Flat n-gon disc at height y: a manhole cover, or any round ground decal.
+        // One triangle per wedge (centre + two rim points), normal straight up;
+        // the winding is (centre, rim i+1, rim i) so the triangle is CCW seen
+        // from +y -- the rim runs clockwise in x/z, which is what fixes it.
+        public function addDisc(x:Number, z:Number, radius:Number, y:Number, sides:int = 16):void
+        {
+            if (sides < 3 || radius <= 0) return;
+            this._ensure(sides * 3);
+            var base:int = this._pos.length / 3;
+            var i:int;
+            var invR:Number = 0.5 / radius;
+            for (i = 0; i < sides; i++)
+            {
+                var a0:Number = i * Math.PI * 2 / sides;
+                var a1:Number = (i + 1) * Math.PI * 2 / sides;
+                var cx:Number = Math.cos(a0) * radius;
+                var cz:Number = Math.sin(a0) * radius;
+                var dx:Number = Math.cos(a1) * radius;
+                var dz:Number = Math.sin(a1) * radius;
+                var b:int = base + i * 3;
+                this._push(x, y, z, 0, 1, 0, 0.5, 0.5);
+                this._push(x + dx, y, z + dz, 0, 1, 0, 0.5 + dx * invR, 0.5 + dz * invR);
+                this._push(x + cx, y, z + cz, 0, 1, 0, 0.5 + cx * invR, 0.5 + cz * invR);
+                this._idx.push(b, b + 1, b + 2);
+            }
+        }
+
         // ----------------------------------------------------------------- boxes
 
         // A yaw-rotated box: the workhorse for cars, pedestrians, lamp posts and

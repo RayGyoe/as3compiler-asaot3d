@@ -300,6 +300,12 @@ M42 给 AGAL 侧加的 `DirectionalLightShadow.intensity` 原生通道还没接�
 
 **探针口径**：`PostMessage` 鼠标注入对面板无效，必须真输入（`SetCursorPos` + `mouse_event`，`temp/realclick.ps1`），坐标是客户区物理像素（R142）。
 
+### 第十一批：井盖（第四批评估 #2 的余项，2026-12-28）
+
+| 项 | 改了什么 | 实测 / 结果 |
+|---|---|---|
+| **井盖** | `CityGeo.addDisc(x, z, radius, y, sides)`：贴地 n 边形圆盘（中心 + 边上两点一三角，法线 +y，从 +y 看逆时针）；`CityBuilder.buildManholes` 沿每条 avenue / street segment 走 LCG（`0x1d872b41`），横向偏移在车道内（半宽 − 1.1 m），纵向 36–50 m / 90–150 m，跳过路口斑马线与交叉大道（`nearCrossStreet` / `nearAvenueLine`）；半径 0.40 m、16 边、y = 0.03；铸铁 `0x30343a` roughness 0.74 metalness 0.25 | 691 + 425 = **1,116 个 / 53,568 顶点 = 1 个静态网格**（46 → 47），材质 51 → 52；洋红探针确认落在路面（预设 4，`temp/nyc-mhp4.png`），还原后街面近景可见深色圆盘（`temp/nyc-mh4-crop.png`）；60 fps 不变 |
+
 ## 键位
 
 | 键 | 作用 |

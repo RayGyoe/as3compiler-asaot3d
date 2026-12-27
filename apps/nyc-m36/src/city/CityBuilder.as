@@ -109,6 +109,7 @@ package city
             buildStreetFurniture(root);
             buildParks(root);
             buildStreetPaint(root);
+            buildManholes(root);
             buildBuildings(root);
             buildTrees(root);
             buildLamps(root);
@@ -632,6 +633,102 @@ package city
             material.metalness = 0.0;
             material.fog = true;
             addChunks(root, geo, material, "paint", false, false);
+        }
+
+        // -------------------------------------------------------------- manholes
+        //
+        // Cast-iron covers: 16-gon discs lying 3 cm above the asphalt (the paint sits
+        // at 2-2.5 cm), welded into ONE static chunk. They are the cheapest cue that
+        // the road is a surface and not a colour: a dark half-metre ring that takes
+        // the sun and the wet sheen differently from the asphalt around it.
+        //
+        // Placement is an LCG walk along every avenue and street segment, with a
+        // lateral offset that stays off the curb. A clearance check keeps them out
+        // of the zebra bars at intersections (crosswalks straddle an avenue from
+        // z-2.2 to z+2.2, and a cover there would be a hole under the paint) and out
+        // of competing avenues. Count at the chosen spacing: 691 on avenues (36-50 m)
+        // + 425 on streets (90-150 m) = 1,116 covers = 53,568 vertices -- one chunk.
+        private function buildManholes(root:Group):void
+        {
+            var geo:CityGeo = new CityGeo(60000);
+            var seed:uint = 0x1d872b41;
+            var i:int;
+            var j:int;
+            var RADIUS:Number = 0.40;
+            var Y:Number = 0.03;
+            // Avenues: run along z at a fixed x; seg = [z0, z1, width, lanes, dir].
+            for (i = 0; i < _data.avenues.length; i++)
+            {
+                var avenue:Object = _data.avenues[i];
+                var ax:Number = Number(avenue["x"]);
+                var segs:Array = avenue["segs"] as Array;
+                for (j = 0; j < segs.length; j++)
+                {
+                    var seg:Array = segs[j] as Array;
+                    var zA:Number = Math.min(Number(seg[0]), Number(seg[1])) + 5;
+                    var zB:Number = Math.max(Number(seg[0]), Number(seg[1])) - 5;
+                    var hw:Number = Number(seg[2]) * 0.5 - 1.1;
+                    var z:Number = zA + 6;
+                    while (z < zB)
+                    {
+                        seed = (seed * 1664525 + 1013904223) >>> 0;
+                        var off:Number = (((seed >>> 8) & 1023) / 1023.0 * 2 - 1) * hw;
+                        if (!nearCrossStreet(z, 5)) geo.addDisc(ax + off, z, RADIUS, Y, 16);
+                        seed = (seed * 1664525 + 1013904223) >>> 0;
+                        z += 36 + ((seed >>> 12) & 255) / 255.0 * 14;
+                    }
+                }
+            }
+            // Streets: run along x at a fixed z; seg = [x0, x1, dir, width].
+            for (i = 0; i < _data.streets.length; i++)
+            {
+                var street:Object = _data.streets[i];
+                var sz:Number = Number(street["z"]);
+                var runs:Array = street["segs"] as Array;
+                for (j = 0; j < runs.length; j++)
+                {
+                    var run:Array = runs[j] as Array;
+                    var xA:Number = Math.min(Number(run[0]), Number(run[1])) + 5;
+                    var xB:Number = Math.max(Number(run[0]), Number(run[1])) - 5;
+                    var shw:Number = Number(run[3]) * 0.5 - 1.1;
+                    var x:Number = xA + 10;
+                    while (x < xB)
+                    {
+                        seed = (seed * 1664525 + 1013904223) >>> 0;
+                        var soff:Number = (((seed >>> 8) & 1023) / 1023.0 * 2 - 1) * shw;
+                        if (!nearAvenueLine(x, 13)) geo.addDisc(x, sz + soff, RADIUS, Y, 16);
+                        seed = (seed * 1664525 + 1013904223) >>> 0;
+                        x += 90 + ((seed >>> 12) & 255) / 255.0 * 60;
+                    }
+                }
+            }
+            if (geo.isEmpty) return;
+            // Dark cast iron. Metalness 0.25 (not 0) so the wet street still gives
+            // it a little of the environment probe; roughness 0.74 keeps it matte.
+            var material:MeshStandardMaterial = new MeshStandardMaterial();
+            material.color.setHex(0x30343a);
+            material.roughness = 0.74;
+            material.metalness = 0.25;
+            material.fog = true;
+            addChunks(root, geo, material, "manholes", false, false);
+        }
+
+        private function nearCrossStreet(z:Number, margin:Number):Boolean
+        {
+            for (var i:int = 0; i < _data.streets.length; i++)
+            {
+                if (Math.abs(Number(_data.streets[i]["z"]) - z) < margin) return true;
+            }
+            return false;
+        }
+
+        private function nearAvenueLine(x:Number, margin:Number):Boolean
+        {
+            for (var i:int = 0; i < _data.avenues.length; i++)
+            {
+                if (Math.abs(Number(_data.avenues[i]["x"]) - x) < margin) return true;
+            }
+            return false;
         }
 
         // ------------------------------------------------------------- buildings
