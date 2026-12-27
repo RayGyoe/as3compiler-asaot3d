@@ -88,6 +88,19 @@ package city
                     text("CLOCK", { text: { fontSize: 9, fontWeight: "bold", color: 0x5C6779 } }),
                     slider(timeLabel(s.hour), { key: "hour", value: s.hour01(),
                         onChange: function (v:Number):void { s.setHour01(v); cb(Dirty.ALL); } }),
+                    // Quick clock presets: the four moments the look was tuned for
+                    // (dawn, noon, golden hour, night). Each writes the model and
+                    // invalidates; applyPanel() -> setHour() does the scene + slider.
+                    row({ key: "quickHour", gap: 4 }, [
+                        button({ key: "h06", label: "06:00",
+                                 onClick: function ():void { s.hour = 6; cb(Dirty.ALL); } }),
+                        button({ key: "h12", label: "12:00",
+                                 onClick: function ():void { s.hour = 12; cb(Dirty.ALL); } }),
+                        button({ key: "h1730", label: "17:30",
+                                 onClick: function ():void { s.hour = 17.5; cb(Dirty.ALL); } }),
+                        button({ key: "h2130", label: "21:30",
+                                 onClick: function ():void { s.hour = 21.5; cb(Dirty.ALL); } })
+                    ]),
                     slider("Glow " + round2(s.glow), { key: "glow", value: s.glow01(),
                         onChange: function (v:Number):void { s.setGlow01(v); cb(Dirty.ALL); } }),
 

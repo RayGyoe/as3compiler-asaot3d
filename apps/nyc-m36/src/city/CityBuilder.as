@@ -654,6 +654,10 @@ package city
             // the air, and the cheapest one to fake (a tank + a conical lid + a
             // dark leg band, six sides).
             var towerGeo:CityGeo = new CityGeo(24000);
+            // Fire escapes (README gap batch 7): thin iron balconies on a street-facing
+            // wall of pre-war masonry buildings. One extra mesh, built once with the
+            // city -- nothing per-frame.
+            var escapeGeo:CityGeo = new CityGeo(58000);
 
             var n:int = _data.buildingCount;
             for (i = 0; i < n; i++)
@@ -678,6 +682,7 @@ package city
                     storeShell(storeGeo, awningGeo, outer, City.SIDEWALK_Y, height);
                     roofGeo.addRoofCap(outer, City.SIDEWALK_Y + height);
                     maybeWaterTower(towerGeo, outer, height, i);
+                    maybeFireEscape(escapeGeo, outer, City.SIDEWALK_Y, height, bucket, i);
 
                     var holes:Array = rings[1] as Array;
                     var h:int;
@@ -741,6 +746,15 @@ package city
             towerMaterial.metalness = 0.0;
             addChunks(root, towerGeo, towerMaterial, "water-towers", true, true);
 
+            var escapeMaterial:MeshStandardMaterial = new MeshStandardMaterial();
+            // Dark wrought iron, lifted off pure black so the sun still shapes it
+            // (the glass-bucket lesson: a 0.05-albedo metal with no env probe reads
+            // as a hole, not as ironwork).
+            escapeMaterial.color.setHex(0x3a3f46);
+            escapeMaterial.roughness = 0.86;
+            escapeMaterial.metalness = 0.0;
+            addChunks(root, escapeGeo, escapeMaterial, "fire-escapes", true, true);
+
             var roofMaterial:MeshStandardMaterial = new MeshStandardMaterial();
             // 0x6f6b63 read as a black slab from the Empire State deck: a roof is
             // tar and gravel, and with no shadow term the only thing separating it
@@ -800,6 +814,156 @@ package city
             geo.addPrism(cx, cz, roofY, roofY + 3.2, radius * 0.62, 6);
             geo.addPrism(cx, cz, roofY + 3.2, roofY + 8.0, radius, 6);
             geo.addCone(cx, cz, roofY + 8.0, roofY + 9.9, radius * 1.06, 6);
+        }
+
+        // Fire escape: a stack of iron landings on a STREET-FACING wall of a
+        // pre-war masonry building, with a zig-zag stair stringer between floors
+        // (README 第四批 item 3's optional second batch).
+        //
+        // Selection is a hash of the building INDEX, not an LCG draw and not
+        // `index % n`: a rebuild is byte-identical and the choice does not move
+        // when the fixture changes, and it does not comb every n-th building down
+        // a block in a visible grid.
+        //
+        // WHICH WALL: the first version took the longest edge, which in this
+        // fixture is almost always a lot-line side wall -- a magenta probe build
+        // found ZERO escape pixels in the 5th Ave and Bryant Park presets. The
+        // wall is now the longest edge with OPEN SPACE in front of it (a point
+        // 5 m along the outward normal is not inside any footprint). With that
+        // rule 1,808 of the 2,055 eligible buildings have a street wall.
+        //
+        // Budget: ~1 in 4 eligible (masonry, 10..60 m) buildings -- 446 stacks /
+        // 2,536 landings / 25,360 triangles / 50,720 vertices, which fits ONE
+        // 58,000-vertex chunk: one more static mesh (46) and one more shadow
+        // caster, never a per-frame cost.
+        //
+        // Geometry per landing: the slab (top face + underside -- the street looks
+        // UP at the underside) and two rail strips at the outer edge. One stair quad
+        // per floor (from landing k down to k-1, alternating ends) gives the
+        // Z-shaped ironwork the street elevation reads as a fire escape.
+        private function maybeFireEscape(geo:CityGeo, ring:Array, baseY:Number, height:Number,
+                                         bucket:int, index:int):void
+        {
+            if (bucket != MASONRY_WARM && bucket != MASONRY_PALE) return;
+            if (height < 10 || height > 60) return;
+            var hash:uint = ((index * 1103515245 + 12345) >>> 0);
+            if (((hash >>> 22) & 255) >= 64) return;
+
+            var n:int = ring.length / 2;
+            if (n < 3) return;
+            var best:int = -1;
+            var bestLen:Number = 0;
+            var i:int;
+            for (i = 0; i < n; i++)
+            {
+                var j:int = (i + 1) % n;
+                var ex0:Number = Number(ring[i * 2]);
+                var ez0:Number = Number(ring[i * 2 + 1]);
+                var ex1:Number = Number(ring[j * 2]);
+                var ez1:Number = Number(ring[j * 2 + 1]);
+                var edx:Number = ex1 - ex0;
+                var edz:Number = ez1 - ez0;
+                var elen:Number = Math.sqrt(edx * edx + edz * edz);
+                if (elen < 6) continue;
+                // Outward normal for a CCW ring, the same rule as CityGeo.addWall.
+                var enx:Number = edz / elen;
+                var enz:Number = -edx / elen;
+                // Street frontage test: 5 m out from the wall must be open air.
+                // blocked() also covers the building's own box, so a courtyard or
+                // lot-line wall is rejected even when it is the longest edge.
+                if (_data.blocked((ex0 + ex1) * 0.5 + enx * 5, (ez0 + ez1) * 0.5 + enz * 5, 0.3)) continue;
+                if (elen > bestLen) { bestLen = elen; best = i; }
+            }
+            if (best < 0 || bestLen < 6) return;
+
+            var i0:int = best;
+            var i1:int = (best + 1) % n;
+            var ax:Number = Number(ring[i0 * 2]);
+            var az:Number = Number(ring[i0 * 2 + 1]);
+            var bx:Number = Number(ring[i1 * 2]);
+            var bz:Number = Number(ring[i1 * 2 + 1]);
+            var ux:Number = (bx - ax) / bestLen;
+            var uz:Number = (bz - az) / bestLen;
+            // Outward normal: the same rule as CityGeo.addWall for a CCW ring.
+            var nx:Number = uz;
+            var nz:Number = -ux;
+
+            var lw:Number = 2.4;
+            if (lw > bestLen - 1.2) lw = bestLen - 1.2;
+            if (lw < 1.6) return;
+            // Off-centre by the hash so a block does not read as a row of symbols.
+            var mid:Number = bestLen * (0.32 + 0.36 * (((hash >>> 8) & 255) / 255));
+            var u0:Number = mid - lw * 0.5;
+            var u1:Number = mid + lw * 0.5;
+            if (u0 < 0.3) { u0 = 0.3; u1 = u0 + lw; }
+            if (u1 > bestLen - 0.3) { u1 = bestLen - 0.3; u0 = u1 - lw; }
+
+            var dIn:Number = 0.07;      // proud of the facade, like the storefront strip
+            var dOut:Number = 1.02;     // how far the landing projects
+            var dMid:Number = 0.52;     // stair plane
+            var slab:Number = 0.07;     // slab thickness
+            var fh:Number = CityTextures.FLOOR_HEIGHT;
+
+            // Landings sit at the sill line of floor 1 upward, stopping 2 m under
+            // the roof.
+            var yTop:Number = baseY + height - 2.0;
+            var y:Number = baseY + fh + 0.95;
+            if (y > yTop) return;
+
+            var k:int = 0;
+            while (y <= yTop)
+            {
+                // slab: top face, then underside
+                geo.addQuad(
+                    _fp(ax, az, ux, uz, nx, nz, u0, y, dIn),
+                    _fp(ax, az, ux, uz, nx, nz, u1, y, dIn),
+                    _fp(ax, az, ux, uz, nx, nz, u1, y, dOut),
+                    _fp(ax, az, ux, uz, nx, nz, u0, y, dOut),
+                    0, 1, 0);
+                geo.addQuad(
+                    _fp(ax, az, ux, uz, nx, nz, u0, y - slab, dIn),
+                    _fp(ax, az, ux, uz, nx, nz, u1, y - slab, dIn),
+                    _fp(ax, az, ux, uz, nx, nz, u1, y - slab, dOut),
+                    _fp(ax, az, ux, uz, nx, nz, u0, y - slab, dOut),
+                    0, -1, 0);
+                // two rail strips at the outer edge: top rail and mid rail
+                geo.addQuad(
+                    _fp(ax, az, ux, uz, nx, nz, u0, y + 0.86, dOut),
+                    _fp(ax, az, ux, uz, nx, nz, u1, y + 0.86, dOut),
+                    _fp(ax, az, ux, uz, nx, nz, u1, y + 0.97, dOut),
+                    _fp(ax, az, ux, uz, nx, nz, u0, y + 0.97, dOut),
+                    nx, 0, nz);
+                geo.addQuad(
+                    _fp(ax, az, ux, uz, nx, nz, u0, y + 0.42, dOut),
+                    _fp(ax, az, ux, uz, nx, nz, u1, y + 0.42, dOut),
+                    _fp(ax, az, ux, uz, nx, nz, u1, y + 0.52, dOut),
+                    _fp(ax, az, ux, uz, nx, nz, u0, y + 0.52, dOut),
+                    nx, 0, nz);
+                // stair stringer down to the landing below, alternating ends
+                if (k > 0)
+                {
+                    var sgn:Number = ((k % 2) == 0) ? 1 : -1;
+                    var ua:Number = (sgn > 0) ? (u0 + 0.24) : (u1 - 0.24);
+                    var ub:Number = (sgn > 0) ? (u1 - 0.24) : (u0 + 0.24);
+                    var yLow:Number = y - fh;
+                    geo.addQuad(
+                        _fp(ax, az, ux, uz, nx, nz, ua, y - 0.12, dMid),
+                        _fp(ax, az, ux, uz, nx, nz, ub, yLow - 0.12, dMid),
+                        _fp(ax, az, ux, uz, nx, nz, ub, yLow - 0.30, dMid),
+                        _fp(ax, az, ux, uz, nx, nz, ua, y - 0.30, dMid),
+                        nx, 0, nz);
+                }
+                y += fh;
+                k++;
+            }
+        }
+
+        // One point in a wall's local frame: u metres along the edge from (ax,az),
+        // d metres out along the outward normal, y world height.
+        private function _fp(ax:Number, az:Number, ux:Number, uz:Number, nx:Number, nz:Number,
+                             u:Number, y:Number, d:Number):Vector.<Number>
+        {
+            return _q(ax + ux * u + nx * d, y, az + uz * u + nz * d);
         }
 
         // Storefront strip for one ring: the bottom STORE_HEIGHT of every wall,

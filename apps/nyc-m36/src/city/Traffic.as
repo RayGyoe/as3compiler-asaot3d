@@ -246,6 +246,58 @@ package city
             if (_signMat != null) _signMat.emissiveIntensity = 0.12 + value * 1.8;
         }
 
+        // ------------------------------------------------------------ chase feed
+        // Read-only view for the chase camera (NycM36, C key): lane x, z, heading
+        // and speed of one car, plus the nearest DRAWN car to a world point. Kept
+        // here so nothing outside Traffic reads the fleet vectors directly.
+        public function carCount():int
+        {
+            return _vehPos.length;
+        }
+
+        // Cars actually drawn this frame (density trims the tail, as in update()).
+        public function visibleCount():int
+        {
+            var d:Number = density < 0 ? 0 : (density > 1 ? 1 : density);
+            return int(_vehPos.length * d);
+        }
+
+        public function carX(i:int):Number
+        {
+            return _laneX[_vehLane[i]];
+        }
+
+        public function carZ(i:int):Number
+        {
+            return _vehPos[i];
+        }
+
+        public function carDir(i:int):Number
+        {
+            return _laneDir[_vehLane[i]];
+        }
+
+        public function carSpeed(i:int):Number
+        {
+            return _vehSpeed[i];
+        }
+
+        public function nearestCar(x:Number, z:Number):int
+        {
+            var n:int = visibleCount();
+            var best:int = -1;
+            var bestD:Number = Number.MAX_VALUE;
+            var i:int;
+            for (i = 0; i < n; i++)
+            {
+                var dx:Number = _laneX[_vehLane[i]] - x;
+                var dz:Number = _vehPos[i] - z;
+                var d:Number = dx * dx + dz * dz;
+                if (d < bestD) { bestD = d; best = i; }
+            }
+            return best;
+        }
+
         private function nextRandom():Number
         {
             _rnd = (_rnd * 1664525 + 1013904223) >>> 0;

@@ -77,9 +77,10 @@ package city
         // "unused slots are degenerate" invariant.
         private var _used:int = 0;
 
-        // shape defaults to 0 (= SHAPE_BOX) as a literal: a default expression is
-        // resolved in the CALLER scope, where the unqualified constant is not visible.
-        public function DynMesh(slots:int, material:Material, name:String, shape:int = 0)
+        // shape defaults to SHAPE_BOX. The default expression is evaluated in the
+        // DECLARING scope (as3compiler stage 498), so the class constant resolves
+        // here; it used to be a bare 0 because the caller used to be the scope.
+        public function DynMesh(slots:int, material:Material, name:String, shape:int = SHAPE_BOX)
         {
             this.slots = slots;
             _xform = new Vector.<Number>(slots * 4, true);

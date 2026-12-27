@@ -240,6 +240,28 @@ D3D12 上 `s3d_create` 让 `nativeNColor` 停在 0，而本 demo 走
 
 **性能**：`ASC_FRAME_STATS` 多窗口 p50 17 / p95 18–20 / p99 21–27 ms，over17ms 43–85 / 512（GC 切片单帧 `gcmax` 18–55 ms 是主要来源，窗口间波动大）。原生材质 46 → 50、静态网格 42 → 45；**对象数增长变快**：25 s 处 2.04 M（第五批同点是 1.63 M），待下一轮性能阶段根因（GC 切片 / 每帧分配）。
 
+### 观感缺口：第七批落地 P0-C 消防梯余项 + 功能项（2026-12-27）
+
+第四批评估表里剩下的两类「没做」一次收掉：**P0-C 的可选余项（消防梯极简几何）**，以及 **第 9 行的功能项**
+（第三人称跟车 / 迷你地图 / 速度表 / 时段按钮；音效仍不做）。同机位 `ASC_GPU_DUMP` 回读：
+`temp/nyc-b7-esc.bmp`（第五大道）、`temp/nyc-b7-ts.bmp`（时代广场）、`temp/nyc-b7-cps.bmp`（中央公园南）、
+`temp/nyc-b7-chase.bmp`（跟车中）、`temp/nyc-b7-mcc.bmp`（`M` 关地图 + 跟车释放后复位）、
+`temp/b7-cps-esc.png`（贴墙正视验证机位，临时改的 preset 6，已还原）。
+
+| 项 | 改了什么 | 实测 / 结果 |
+|---|---|---|
+| **P0-C 余项 消防梯** | `CityBuilder.maybeFireEscape`：战前砌体楼（`MASONRY_WARM` / `MASONRY_PALE`，10–60 m）的**临街墙**上叠铁艺挑台。每层 = 台板（顶面 + 底面）+ 两道外沿栏杆条 + 一道与下一层相连的斜梯四边面（逐层换端，Z 形）；一栋楼只建一段，挑台宽 2.4 m、挑出 1.02 m，位置按建筑下标的 hash 偏移，**1/4 入选**。墙面选择不是「最长边」而是「**外侧 5 m 是空地的边**」（`CityData.blocked`）：实测第一版取最长边时几乎全落在宗地侧墙，用洋红材质探针在第五大道 / Bryant Park 机位数到 0 个像素；改成临街判据后 2,055 栋合格楼里 1,808 栋有临街墙 | 446 垛 / 2,536 层 / 25,360 三角 / 50,720 顶点，正好塞进**一个** 58,000 顶点 chunk：静态网格 45 → **46**，阴影投射体 19 → 20；新增材质 1（`0x3a3f46` 铁灰、roughness 0.86） |
+| **跟车（`C`）** | `Traffic` 新增只读接口 `carCount / visibleCount / carX / carZ / carDir / carSpeed / nearestCar`；`NycM36` 的 `beginChase / endChase / cancelChase / chaseCamera`：找离轨道目标最近的**已绘制**车辆，相机钉在车后 7.4 m、高 3.15 m，看向车头前 6.5 m；帧率无关指数平滑（`1 − e^{−9 dt}`），位移超过 30 m（车道首尾回绕 / 刚进入）直接吸附；期间 `OrbitControls.enabled = false`，退出恢复进入时的机位；选观景点、按 `F` 都会先退出 | 回读：车尾居中、尾灯可见，HUD 多一行 `chase car #737  33 km/h  (C releases)`；按两次 `C` 后日志出现 `chase released` 且相机回到进入前的机位（`temp/nyc-b7-mcc.bmp`） |
+| **迷你地图（`M`）** | `buildMinimap`：172 px 的 fixture 平面图（公园包围盒 → 街区 → 大道条 → 3384 个建筑包围盒 → 边框）一次性画进 `BitmapData`，每帧只移动 7×7 的橙色标记 `Bitmap`；左下角，随 `stage.stageHeight` 重定位；`M` 开关，`H` 仍只管 HUD | 回读：曼哈顿网格可辨、标记落在相机所在街区；`M` 后图像中无地图（`temp/nyc-b7-mcc.bmp`）。**踩坑**：透明 `BitmapData` 上 `fillRect` 会按颜色的 alpha 字节写像素（adl 51.4.1 实测：`0xffb347` 写入 `0x00FFB347`，像素不可见）——改用 `0xffffb347`。这是对的语义，不是缺陷（`temp/refbitmap/probe.cjs`） |
+| **时段按钮** | 面板 CLOCK 组在时间滑杆下加一行 4 个按钮 `06:00 / 12:00 / 17:30 / 21:30`，只写模型（`s.hour = …`）+ invalidate，场景与滑杆仍由 `applyPanel → setHour` 同步 | 回读：四个按钮放进 240 px 面板内宽不换行；注入一次鼠标点击（`temp/nyc-click.cjs`，点中 `17:30`）日志出现 `NycM36 time 17.5h  sun 15.3deg` |
+| **HUD** | 行数从 6 涨到 7（键位提示拆两行 + 跟车速度行），`_hud.height` 96 → 114；键位提示加 `C chase  M map` | 回读无截断 |
+| **编译器回灌** | `DynMesh` 构造器 `shape:int = 0` 还原成 `= SHAPE_BOX`：as3compiler 阶段 498 起默认参数值按**声明作用域**求值，类常量可见 | 构建通过，行为不变 |
+
+**未做（仍不做）**：音效、`P0-D` 的日光色（保持 `0xffefd2`）、`Drive` 式的车外视角（跟车是第三人称跟随，不驾驶）。
+
+**性能**：`ASC_FRAME_STATS` 30 s 单窗口 `p50 17 / p95 21–22 / p99 23–30 ms`，over17ms 65–111 / 512，
+`gcmax` 25–46 ms（GC 切片仍是主要来源，与上一批同）；对象数 30 s 处 2.52 M（上一批 25 s 2.04 M 的
+增长回归**未修**，仍待专项）。静态网格 45 → 46、原生材质 50 → 51。
 
 ## 键位
 
@@ -252,6 +274,8 @@ D3D12 上 `s3d_create` 让 `nativeNColor` 停在 0，而本 demo 走
 | `R` | 切湿路平面反射（默认开） |
 | `L` | 发光强度 |
 | `H` | HUD |
+| `C` | 第三人称跟车（最近的车，再按释放并回到进入前的机位） |
+| `M` | 迷你地图（左下角 fixture 平面图） |
 | `F` | 步行模式（1.7 m 视高、4.2 m/s、按建筑轮廓做碰撞与贴墙滑） |
 | 鼠标拖拽 / 滚轮 | 轨道 / 推拉 |
 | `WASD` `Q` `E` `Shift` | 自由飞行 / 升降 / 加速 |
@@ -374,11 +398,11 @@ unlit，本来就不该走 PBR。`calls=` 只统计 AGAL 绘制，所以 50 → 
 ## 文件
 
 ```
-src/NycM36.as          宿主：观景点 / 时刻 / HUD / 键盘 / 帧循环
+src/NycM36.as          宿主：观景点 / 时刻 / HUD / 键盘 / 帧循环 / 跟车相机 / 迷你地图
 src/city/CityData.as   fixture 解析（平铺 Number 数组，逐栋 min/max 包围盒）
 src/city/CityGeo.as    分块顶点累加器 + 鞋带面积定绕向
 src/city/CityTextures.as  立面（4 种 x 昼夜，256×512）/ 底商（昼夜）/ 沥青 / 人行道 / 草地 / 广告牌 / 天穹 / 树叶 / 接触阴影
-src/city/CityBuilder.as   地面 / 街区 / 路缘石 / 接触阴影 / 公园 / 标线 / 建筑挤出 / 底商条带 / 屋顶水塔 / 树 / 路灯 / 信号灯+消防栓+垃圾桶 / 地铁口 / 广告牌 / 冠顶
+src/city/CityBuilder.as   地面 / 街区 / 路缘石 / 接触阴影 / 公园 / 标线 / 建筑挤出 / 底商条带 / 屋顶水塔 / 消防梯 / 树 / 路灯 / 信号灯+消防栓+垃圾桶 / 地铁口 / 广告牌 / 冠顶
 src/city/CityNative.as   原生通道的 GLSL ES 3.00（VS/FS）+ 材质镜像工厂（install/mirror）
 src/city/CityNativeSet.as  原件 ↔ 镜像的逐帧同步（字段 → uniform，原地 put3 不分配）
 src/city/CityShadow.as   原生阴影 pass：R32F 2048 深度 RT，solid/cutout 两个深度材质
