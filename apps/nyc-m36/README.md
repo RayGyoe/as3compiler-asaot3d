@@ -385,6 +385,25 @@ gcmax 0.00、对象数恒定。设计记录在 `three-api-design.md` §52.8（D2
 直线 `x=-2 z=666 → z=739, 82 km/h`、右转 `x=1 z=680 heading 79 deg` 与批 15 一致。设计记录在
 `three-api-design.md` §52.10（D286–D288）。
 
+### 第十八批：ConEd 蒸汽筒 + 蒸汽羽流 + USPS 蓝邮箱 + 阴影两处缺陷（2026-12-28）
+
+参考实现的 `js/street-details.js` 里还剩两样街面物件我们没有：§3 的 ConEd 橙白条纹蒸汽筒（每筒 4 面路障 +
+36 片随风漂的蒸汽 sprite）与 §6 的 USPS 蓝邮箱。补齐的过程中撞出两个阴影缺陷——**实例化批次的遮挡体
+从来没真正进过阴影 pass**，而且就算进去了，bias 也把车这一级别的遮挡体全吃掉了。
+
+| 项 | 改了什么 | 实测 / 结果 |
+|---|---|---|
+| **蒸汽筒 + 路障（静态）** | 新文件 `src/city/Steam.as`（站点表 / 羽流 / 着色器）+ `CityBuilder.buildSteam()`：每站 5 段 0.56 m 棱柱交替 `0xff5518` / `0xf4f6f8`（半径 0.36 → 0.26 m，`addDisc` 封顶，总高 2.8 m）+ 四向 0.92 m 的 NYCDOT 木路障（白腿 0.08×0.96×0.08，两道 5 段 0.34 m 横条橙白相间）。14 个站点由 `Steam.sites(city.json)` 解析：街号 → z 再加 18 m（避开斑马线），x = 大道中线 ± 半宽×0.80（停车道：4 车道 19.5 m 大道的车外缘 6.63 m，筒外缘 7.80、路障 8.72 < 路缘 9.75） | 14 个站点；2 个静态桶、7 个 chunk（`steam-stack-orange` / `steam-stack-white`，均 castShadow）；街面预设 0 远看是橙白小柱 + 路障（`temp/b18a-crop.png`），近景 `temp/nyc-b18close.png` |
+| **蒸汽羽流（1 次 draw）** | 每站 36 片实例化广告牌（共 **504** 实例）：顶点阶段照抄参考 `createSteamMaterial` 的 position/scale 节点（`life = fract(phase + t×0.16)`，lift / drift / curl / scale 是同一组常数），做完世界位移再在视空间做广告牌偏移；片元阶段用 3 阶值噪声 fbm 代替参考的 smoke 位图，按 `uSkyTop/uSkyHorizon/uSun` 混四段蒸汽色，`vLife` 入场淡入 + 顶部 1.45 次幂淡出 | 自己的 `ShaderMaterial`（透明、无深度写、不 tone map —— 与 unlit 通路同一「显示参考」口径；`CityNative.addTree` 不镜像它）；`mesh.castShadow = false`（原因见下）；+1 draw；`setSky()` 跟 `SkyRig` 的 `skyZenithHex / skyHorizonHex / sunHex` 走（`setHour` 里同步） |
+| **USPS 蓝邮箱** | `CityBuilder.buildMailboxes()`：每条大道、每个街块中点偏北 22 m、路缘外 1.2 m 放一个 0.65×1.25×0.65 的箱子（`0x183c7a`，roughness 0.45 / metalness 0.35）；`onBlock()` 偶奇点在环内 + `CityData.blocked(pad 0.55)` 保证在人行道上、不压楼 | 试 276 处 → 在人行道 212 → 落成 **211** 个；1 个 chunk、1 个 draw |
+| **缺陷 1：实例化遮挡体在阴影 pass 里是一个原点单位盒** | `CityShadow.SOLID_VS` 只声明 `aPos` ⇒ `_bindAttributes` 绑不到 `iXform`/`iSize`（`buffers["inst"]` 保持 0）⇒ `drawNative()` 发的是**非实例化**绘制：E6 实例化之后，2100 辆车 + 1260 个行人那 7 个 `DynMesh` 批次各在原点盖了一个 1 m 盒子，谁也没投出影子。修法：新增 `SOLID_INST_VS`（`layout 0 aPos / 3 iXform / 4 iSize`，变换与 `CityNative.VS_INSTANCED` 逐字相同）与 `_solidInst` 深度材质，`_drawCasters` 按 `geometry.getAttribute("iXform") != null` 选它；日志加「(N instanced)」计数 | 日志 `27 casters (7 instanced)`；实例化遮挡体开/关 A/B（旧 bias 下）**0 像素差** ⇒ 下面那条才是车影看不见的主因 |
+| **缺陷 2：阴影 bias 是归一化深度，不是米** | `sun.shadow.bias = -0.0012` 量的是正交投影深度 [0,1]，而 `SkyRig.updateLightPositions` 固定光源在焦点 1200 m 外、`cam.near = 1 / far = 3000` ⇒ 1 个深度单位 = 2999 m，−0.0012 = **3.6 m**：任何比 3.6 m 矮的遮挡体（车 1.5 / 行人 1.8 / 邮箱 1.25 / 蒸汽筒 2.8 m）在 `ref > d` 的比较里永远落在阈值内。改 `-0.0002`（0.6 m） | 近景 A/B（`temp/b18-bias-old.png` → `temp/b18-bias-new.png`）：车旁路面 696 px 变（>30 差 319 px）；街面预设 0 均值不变（G 56.90 → 56.88）、左立面无自阴影噪点（`temp/b18e-crop.png`）；「把实例化遮挡体整体抬高 60 m」探针 890 px 变，证明深度确实写进了阴影图（`temp/ab-on.bmp` vs `temp/nyc-b18close.bmp`） |
+
+回归：静态网格 49 → **57**（蒸汽筒 7 chunk + 邮箱 1）、`39 → 42 materials mirrored`、`55 → 58 materials native`、
+动态 draw 不变；30 s `ASC_FRAME_STATS`（`temp/nyc-b18f.log`）p50 17 / p95 18 / p99 18 ms、over17ms **68–77 / 512**、
+gcmax 0.00、rss 530 MB；web 构建 11.73 MB、`verify-web --only nyc-m36 --shots` PASS（17 行、0 error）、
+`temp/web-fps.cjs` **60.15 fps**（worst gap 16.9 ms）。设计记录在 `three-api-design.md` §53.9（D302–D304、R147–R148）。
+
 ## 键位
 | 键 | 作用 |
 |---|---|
@@ -526,10 +545,11 @@ src/NycM36.as          宿主：观景点 / 时刻 / HUD / 键盘 / 帧循环 / 
 src/city/CityData.as   fixture 解析（平铺 Number 数组，逐栋 min/max 包围盒）
 src/city/CityGeo.as    分块顶点累加器 + 鞋带面积定绕向
 src/city/CityTextures.as  立面（4 种 x 昼夜，256×512）/ 底商（昼夜）/ 沥青 / 人行道 / 草地 / 广告牌 / 天穹 / 树叶 / 接触阴影
-src/city/CityBuilder.as   地面 / 街区 / 路缘石 / 接触阴影 / 公园 / 标线 / 建筑挤出 / 底商条带 / 屋顶水塔 / 消防梯 / 树 / 路灯 / 信号灯+消防栓+垃圾桶 / 地铁口 / 广告牌 / 冠顶
+src/city/CityBuilder.as   地面 / 街区 / 路缘石 / 接触阴影 / 公园 / 标线 / 建筑挤出 / 底商条带 / 屋顶水塔 / 消防梯 / 树 / 路灯 / 信号灯+消防栓+垃圾桶 / 地铁口 / 广告牌 / 冠顶 / 蒸汽筒+路障 / 邮箱
+src/city/Steam.as      ConEd 蒸汽筒站点解析 + 实例化蒸汽羽流（504 片广告牌、自带 GLSL ES 3.00 与 uTime）
 src/city/CityNative.as   原生通道的 GLSL ES 3.00（VS/FS）+ 材质镜像工厂（install/mirror）
 src/city/CityNativeSet.as  原件 ↔ 镜像的逐帧同步（字段 → uniform，原地 put3 不分配）
-src/city/CityShadow.as   原生阴影 pass：R32F 2048 深度 RT，solid/cutout 两个深度材质
+src/city/CityShadow.as   原生阴影 pass：R32F 2048 深度 RT，solid / cutout / instanced 三个深度材质
 src/city/CityReflection.as  湿路平面反射：右手镜像相机 → 半分辨率 RGBA8 RT
  src/city/CityProbe.as       幕墙反射探针：4 个 90° 水平面 256×256 → 玻璃按 reflect(-V,N) 取
 src/city/CitySound.as  合成环境声（4 s 循环 / loadPCMFromByteArray / 无声卡如实报）

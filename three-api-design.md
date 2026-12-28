@@ -6078,3 +6078,44 @@ E 组只落了高层 kit 类（§50.6 第 7 项），E1–E6 是 vendor/编译�
 - **方法记录**：emsdk 一直都在 `../build-tools/skia-src/third_party/externals/emsdk`（3.1.44，自带 node 16 /
   python 3.9），把 `EMSDK_HOME` 指过去即可（`../as3compiler/docs/zh-cn/html5-web.md` §7 早就这么写）；
   本轮之前「本机没有 emsdk ⇒ web 臂无从验证」的口径是错的，已改。
+
+### 53.9 第十八批：ConEd 蒸汽筒 + 羽流 + USPS 蓝邮箱 + 阴影两处缺陷（D302–D304、R147–R148）
+
+- **D302 · 蒸汽羽流的整段动画放进实例化顶点阶段**：`apps/nyc-m36/src/city/Steam.as` 把参考
+  `street-details.js` §3 的 `createSteamMaterial` 搬到 native 通道：14 个站点 × 36 片 = **504 片**
+  单四边形实例，每实例三个 vec4 流（`iOrigin = (x, y, z, phase)`、`iWind = (wx, rise, wz, spin)`、
+  `iParams = (curlSeed, scaleMul, 0, 0)`，`divisor = 1`）。顶点阶段读 `uTime`，照抄参考的
+  `life = fract(phase + t·0.16)` / `lift = life^0.78·rise` / `drift = life^1.68·4.6` / `curlAng = life·5.4 + seed + t·0.85` /
+  `scale = mix(0.88, 4.35, life^0.72)·mul`，再把世界位置乘 `viewMatrix` 后 `vp.xy += aPos.xy · s`
+  （视空间广告牌；不用 `cameraRight/Up`，所以 `viewMatrix` 一个 auto uniform 就够）。片元阶段用
+  3 阶值噪声 fbm（按 `vRot = seed + t·spin` 旋转 uv）代替参考的 smoke 位图，色 = 三段
+  `mix(shadow, skyTop, 0.22)` / `mix(mid, skyHorizon, 0.18)` / `mix(white, sun, 0.22)` 按 `shade` 混，
+  `alpha = clamp(dens · smoothstep(0,0.08,life) · (1−life)^1.45 · 0.60, 0, 0.72)`，`< 0.008` discard。
+  材质：`transparent`、`depthWrite=false`、`toneMapped=false`（与 unlit 通路同一「显示参考」口径，
+  蒸汽常量是按最终像素写的）、`renderOrder = 2`、`castShadow = false`。每帧只写一个 float（`uTime`），
+  `setSky()` 在 `setHour` 里跟 `SkyRig.sunHex / skyZenithHex / skyHorizonHex` 走（直接 /255，不线性化）。
+  **站点不是硬编码 x/z**：`Steam.sites(city.json)` 按 `SITE_TABLE` 的（大道名、街号、哪一侧、风向）
+  解析——街号 → `streets[].z` 再 `+18 m`（避开斑马线；+z 向南），大道名 → `avenues[].x` 且用覆盖该 z
+  的 seg 宽度，`x = ax ± 0.5·w·0.80`（`SIDE_FRAC`：停车道，对 4 车道 19.5 m 大道车外缘 6.63 m、筒外缘 7.80、
+  路障 8.72 < 路缘 9.75）。静态部分（5 段渐细棱柱 + 顶盖 + 四向木路障）仍是 `CityBuilder.buildSteam()`
+  的两个 `CityGeo` 桶（`0xff5518` / `0xf4f6f8`，castShadow）。
+- **D303 · USPS 蓝邮箱按街块落位**：`CityBuilder.buildMailboxes()` 在每个大道 × 街块中点偏北 22 m、
+  路缘外 1.2 m 放 0.65×1.25×0.65 的盒子（`0x183c7a`，roughness 0.45、metalness 0.35）；先 `onBlock()`
+  （对 354 个街区环做偶奇点在多边形内，环是 CW，所以不能用绕向做提示）再 `CityData.blocked(pad 0.55)`。
+  试 276 处 → 在人行道 212 → 落成 211 个，1 个 chunk、1 个 draw。
+- **D304 · 阴影两处修**：① `CityShadow` 新增 `SOLID_INST_VS`（`layout 0 aPos / 3 iXform / 4 iSize`，
+  变换与 `CityNative.VS_INSTANCED` 逐字相同）与 `_solidInst` 深度材质，`_drawCasters` 按
+  `geometry.getAttribute("iXform") != null` 选它；日志改为 `27 casters (7 instanced)`。② `SkyRig` 的
+  `sun.shadow.bias` `-0.0012 → -0.0002`（理由见 R148）。验证：近景 A/B（车旁 696 px 变、>30 差 319）、
+  街面预设 0 均值 G 56.90 → 56.88 且立面（x≈580–960 那片）无 acne；把 `SOLID_INST_VS` 的 `wp` 抬高
+  60 m 的探针 890 px 变（证明实例化深度确实写进图里；这也反证了「旧 bias 下开/关实例化 casters
+  0 像素差」不是绘制失败，而是阈值把矮遮挡体滤掉了）。
+- **R147**：`NativeShaderRenderer` 的实例化判定来自**程序反射出的属性表**，不是几何：
+  `_bindAttributes` 只遍历 `entry["attrs"]`，所以一个不声明 per-instance 属性的深度着色器配一个带
+  `iXform` 的几何 ⇒ `buffers["inst"] = 0` ⇒ 发非实例化绘制（画的是那一个单位盒）。任何「自带实例流」
+  的网格要进自定义 pass（阴影 / 反射 / 探针），那 pass 的着色器必须声明相同 location 的 per-instance 属性；
+  `castShadow = true` 的实例化批次在修前一直往原点盖单位盒。
+- **R148**：`shadow.bias` 的单位是光照正交投影的**归一化深度**，不是米。`SkyRig` 的光源恒在焦点外
+  1200 m、`cam.near = 1 / far = 3000` ⇒ 1 个深度单位 = 2999 m，`-0.0012` 就是 **3.6 m**：比它矮的
+  遮挡体（车 1.5 / 行人 1.8 / 邮箱 1.25 / 蒸汽筒 2.8 m）全部没影子，建筑（10 m+）不受影响所以多年
+  没暴露。调 bias 前先乘 depth span；`-0.0002`（0.6 m）在 400 m 立面（normalBias 0.45 m）上无 acne。

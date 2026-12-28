@@ -107,6 +107,8 @@ package city
             buildCurbs(root);
             buildContactShadow(root);
             buildStreetFurniture(root);
+            buildSteam(root);
+            buildMailboxes(root);
             buildParks(root);
             buildStreetPaint(root);
             buildManholes(root);
@@ -537,6 +539,166 @@ package city
                 if (z > z0 && z < z1) return Number(seg[2]);
             }
             return 18;
+        }
+
+        // Con Edison steam stacks (batch 18): the static parts only -- five
+        // stacked tapered bands and four NYCDOT sawhorse barricades per site.
+        // The plume is city.Steam's instanced sprite draw; Steam.sites() owns
+        // the placement rule (avenue half-width * SIDE_FRAC, south of a cross
+        // street). Band radii 0.36 -> 0.26 m, total height 2.8 m, barricades at
+        // +-0.92 m: the reference's street-details.js §3 numbers.
+        private function buildSteam(root:Group):void
+        {
+            var sites:Array = Steam.sites(_data);
+            if (sites.length == 0) return;
+
+            var orange:CityGeo = new CityGeo(4000);
+            var white:CityGeo = new CityGeo(4000);
+            var i:int;
+            for (i = 0; i < sites.length; i++)
+            {
+                var st:Object = sites[i];
+                var sx:Number = Number(st["x"]);
+                var sz:Number = Number(st["z"]);
+                // Five alternating orange/white bands, 0.56 m each.
+                var b:int;
+                for (b = 0; b < 5; b++)
+                {
+                    var rScale:Number = 0.36 - b * 0.025;
+                    var geo:CityGeo = ((b % 2) == 0) ? orange : white;
+                    geo.addPrism(sx, sz, b * 0.56, (b + 1) * 0.56, rScale, 10);
+                }
+                // Cap the mouth (addPrism is open-ended) with the top band's colour.
+                orange.addDisc(sx, sz, 0.26, 2.8, 10);
+
+                // Four sawhorse barricades around the base: white legs, two
+                // rails of five 0.34 m strips with orange/white alternation.
+                var bHalf:Number = 0.92;
+                var side:int;
+                for (side = 0; side < 4; side++)
+                {
+                    var ox:Number = 0;
+                    var oz:Number = 0;
+                    if (side == 0) oz = bHalf;
+                    else if (side == 1) oz = -bHalf;
+                    else if (side == 2) ox = bHalf;
+                    else ox = -bHalf;
+                    var alongX:Boolean = (side < 2);
+                    var leg:int;
+                    for (leg = 0; leg < 2; leg++)
+                    {
+                        var legOff:Number = (leg == 0) ? -0.72 : 0.72;
+                        var lx:Number = sx + ox + (alongX ? legOff : 0);
+                        var lz:Number = sz + oz + (alongX ? 0 : legOff);
+                        white.addBox(lx, 0.48, lz, 0.08, 0.96, 0.08, 0);
+                    }
+                    var rail:int;
+                    for (rail = 0; rail < 2; rail++)
+                    {
+                        var railY:Number = (rail == 0) ? 0.82 : 0.46;
+                        var seg:int;
+                        for (seg = -2; seg <= 2; seg++)
+                        {
+                            var segOff:Number = seg * 0.34;
+                            var rx:Number = sx + ox + (alongX ? segOff : 0);
+                            var rz:Number = sz + oz + (alongX ? 0 : segOff);
+                            var rgeo:CityGeo = ((seg & 1) == 0) ? orange : white;
+                            rgeo.addBox(rx, railY, rz, alongX ? 0.34 : 0.06, 0.16,
+                                        alongX ? 0.06 : 0.34, 0);
+                        }
+                    }
+                }
+            }
+
+            var orangeMat:MeshStandardMaterial = new MeshStandardMaterial();
+            orangeMat.color.setHex(0xff5518);
+            orangeMat.roughness = 0.42;
+            addChunks(root, orange, orangeMat, "steam-stack-orange", true, true);
+
+            var whiteMat:MeshStandardMaterial = new MeshStandardMaterial();
+            whiteMat.color.setHex(0xf4f6f8);
+            whiteMat.roughness = 0.45;
+            addChunks(root, white, whiteMat, "steam-stack-white", true, true);
+
+            // The plume: one instanced draw, its own native ShaderMaterial.
+            // CityNative.addTree() leaves a ShaderMaterial alone, so it is not
+            // mirrored; it is already GLSL ES 3.00.
+            var steam:Steam = new Steam(sites);
+            root.add(steam.mesh);
+            _city.steam = steam;
+            _city.drawMeshes++;
+        }
+
+        // USPS blue relay boxes along the east kerb (batch 18). The reference's
+        // street-details.js §6 plants one 0.65 m cube 1.2 m outside the kerb of
+        // every block, 22 m north of the block midpoint; a point-in-block test
+        // keeps it on the pavement and the building check keeps it off a lot.
+        // One draw for the whole grid.
+        private function buildMailboxes(root:Group):void
+        {
+            var geo:CityGeo = new CityGeo(20000);
+            var i:int;
+            var r:int;
+            for (i = 0; i < _data.avenues.length; i++)
+            {
+                var av:Object = _data.avenues[i];
+                var ax:Number = Number(av["x"]);
+                // Avenues outside the fixture window have no blocks to stand on.
+                if (ax <= _data.windowX0 + 2 || ax >= _data.windowX1 - 2) continue;
+                var segs:Array = av["segs"] as Array;
+                for (r = 0; r + 1 < _data.streets.length; r++)
+                {
+                    var za:Number = Number((_data.streets[r] as Object)["z"]);
+                    var zb:Number = Number((_data.streets[r + 1] as Object)["z"]);
+                    var zMid:Number = (za + zb) * 0.5;
+                    // widthAt() defaults to 18 outside every segment (Park Ave's
+                    // gap at Grand Central), so the crossing test comes first.
+                    if (!crossesX(segs, zMid)) continue;
+                    var w:Number = widthAt(segs, zMid);
+                    var mx:Number = ax + w * 0.5 + 1.2;
+                    var mz:Number = zMid - 22;
+                    if (!onBlock(mx, mz)) continue;
+                    if (_data.blocked(mx, mz, 0.55)) continue;
+                    geo.addBox(mx, City.SIDEWALK_Y + 0.625, mz, 0.65, 1.25, 0.65, 0);
+                }
+            }
+            if (geo.isEmpty) return;
+            var mat:MeshStandardMaterial = new MeshStandardMaterial();
+            mat.color.setHex(0x183c7a);
+            mat.roughness = 0.45;
+            mat.metalness = 0.35;
+            addChunks(root, geo, mat, "mailboxes", true, true);
+        }
+
+        // Even-odd point-in-ring against every block's curb outline. The block
+        // rings are CW in this frame, so orientation carries no hint; even-odd
+        // needs none.
+        private function onBlock(x:Number, z:Number):Boolean
+        {
+            var b:int;
+            for (b = 0; b < _data.blocks.length; b++)
+            {
+                var ring:Array = _data.blocks[b] as Array;
+                var n:int = ring.length / 2;
+                var inside:Boolean = false;
+                var j:int = n - 1;
+                var k:int;
+                for (k = 0; k < n; k++)
+                {
+                    var xi:Number = Number(ring[k * 2]);
+                    var zi:Number = Number(ring[k * 2 + 1]);
+                    var xj:Number = Number(ring[j * 2]);
+                    var zj:Number = Number(ring[j * 2 + 1]);
+                    if (((zi > z) != (zj > z)) &&
+                        (x < (xj - xi) * (z - zi) / (zj - zi) + xi))
+                    {
+                        inside = !inside;
+                    }
+                    j = k;
+                }
+                if (inside) return true;
+            }
+            return false;
         }
 
         private function buildParks(root:Group):void

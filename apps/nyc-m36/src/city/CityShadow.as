@@ -62,6 +62,30 @@ package city
             "layout(location = 0) in vec3 aPos;\n" +
             "uniform mat4 uLightMVP;\n" +
             "void main() { gl_Position = uLightMVP * vec4(aPos, 1.0); }\n";
+        // INSTANCED solid variant (batch 18 rider). A DynMesh batch (the car
+        // bodies, the pedestrians) is one 24-vertex unit shape plus two
+        // per-instance streams (divisor 1): iXform = (cx, cy, cz, yaw),
+        // iSize = (sx, sy, sz, 0). The plain SOLID_VS declares only aPos, so
+        // NativeShaderRenderer._bindAttributes binds no per-instance stream,
+        // buffers["inst"] stays 0 and drawNative() issues a NON-instanced
+        // draw: every batch stamped one 1 m box at the mesh origin (5th Ave &
+        // 42nd) and no car or pedestrian cast a shadow at all. Declaring the
+        // two streams here is what makes the same depth pass repeat them.
+        // The transform is CityNative.VS_INSTANCED's, verbatim, so the
+        // shadow lands exactly under the geometry the lit pass draws.
+        public static const SOLID_INST_VS:String =
+            "#version 300 es\n" +
+            "layout(location = 0) in vec3 aPos;\n" +
+            "layout(location = 3) in vec4 iXform;\n" +
+            "layout(location = 4) in vec4 iSize;\n" +
+            "uniform mat4 uLightMVP;\n" +
+            "void main() {\n" +
+            "  float c = cos(iXform.w);\n" +
+            "  float s = sin(iXform.w);\n" +
+            "  vec3 lp = aPos * iSize.xyz;\n" +
+            "  vec3 wp = vec3(iXform.x + lp.x * c + lp.z * s, iXform.y + lp.y, iXform.z - lp.x * s + lp.z * c);\n" +
+            "  gl_Position = uLightMVP * vec4(wp, 1.0);\n" +
+            "}\n";
         public static const SOLID_FS:String =
             "#version 300 es\n" +
             "precision highp float;\n" +
@@ -95,6 +119,7 @@ package city
         private var _native:Object;
         private var _map:TextureBase = null;
         private var _solid:ShaderMaterial;
+        private var _solidInst:ShaderMaterial;
         private var _cutout:ShaderMaterial;
 
         private var _vp:Matrix4 = new Matrix4();
@@ -102,6 +127,7 @@ package city
         private var _sm:Matrix4 = new Matrix4();      // bias * VP, the FS lookup matrix
         private var _mvp:Matrix4 = new Matrix4();     // per-caster scratch
         private var _casters:int = 0;
+        private var _instCasters:int = 0;
         private var _logged:Boolean = false;
 
         public function CityShadow(renderer:NativeShaderRenderer, context:Context3D)
@@ -123,6 +149,12 @@ package city
             _solid.vertexShader = SOLID_VS;
             _solid.fragmentShader = SOLID_FS;
             _solid.uniforms = { uLightMVP: { value: new Vector.<Number>(16, false) } };
+
+            _solidInst = new ShaderMaterial();
+            _solidInst.name = "city-shadow-solid-inst";
+            _solidInst.vertexShader = SOLID_INST_VS;
+            _solidInst.fragmentShader = SOLID_FS;
+            _solidInst.uniforms = { uLightMVP: { value: new Vector.<Number>(16, false) } };
 
             _cutout = new ShaderMaterial();
             _cutout.name = "city-shadow-cutout";
@@ -187,6 +219,7 @@ package city
             // Packed depth rides the COLOR output: any blend would corrupt it.
             _context.setBlendFactors("one", "zero");
             _casters = 0;
+            _instCasters = 0;
             _drawCasters(scene);
             _context.setRenderToBackBuffer();
             // Leave sane defaults for the base pass (it re-applies per material,
@@ -199,7 +232,7 @@ package city
             {
                 _logged = true;
                 trace("[CityShadow] native R32F shadow map " + SIZE + "x" + SIZE
-                      + ", " + _casters + " casters on the first frame");
+                      + ", " + _casters + " casters (" + _instCasters + " instanced) on the first frame");
             }
         }
 
@@ -217,7 +250,10 @@ package city
                 var mat:ShaderMaterial = mesh.material as ShaderMaterial;
                 var cut:Boolean = mat != null && mat.alphaTest > 0
                                   && mesh.geometry.getAttribute("uv") != null;
-                var sm:ShaderMaterial = cut ? _cutout : _solid;
+                // Instanced batches need the variant that reads their two
+                // per-instance streams (see SOLID_INST_VS).
+                var inst:Boolean = mesh.geometry.getAttribute("iXform") != null;
+                var sm:ShaderMaterial = cut ? _cutout : (inst ? _solidInst : _solid);
                 sm.uniforms["uLightMVP"].value = _mvp.elements;
                 if (cut)
                 {
@@ -236,6 +272,7 @@ package city
                                     : (side == Material.BackSide ? "back" : "front"));
                 _renderer.drawNative(mesh, sm);
                 _casters++;
+                if (inst) _instCasters++;
             }
             var children:Vector.<Object3D> = object.children;
             var n:int = children.length;

@@ -110,7 +110,13 @@ package city
             // facade at a grazing sun angle needs a couple of decimetres of offset
             // to stay clean without detaching the contact shadow.
             sun.shadow.normalBias = 0.45;
-            sun.shadow.bias = -0.0012;
+            // bias is in NORMALISED depth, not metres: updateLightPositions()
+            // keeps the light 1200 m past the focus with near/far 1/3000, so one
+            // depth unit spans 2999 m and the old -0.0012 was 3.6 m of offset --
+            // more than a car (1.5 m), a pedestrian (1.8 m) or a mailbox (1.25 m)
+            // is tall, so none of them ever cast a shadow (R148). -0.0002 is
+            // 0.6 m: contacts stay clean and the facades show no acne.
+            sun.shadow.bias = -0.0002;
             scene.add(sun);
             scene.add(sun.target);
 

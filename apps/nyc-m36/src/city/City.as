@@ -63,6 +63,10 @@ package city
 
         public var night:Number = 0;
 
+        // Batch 18: the ConEd steam stacks' billowing plume (instanced sprites,
+        // own ShaderMaterial). NycM36 feeds it the frame clock and the sky tint.
+        public var steam:Steam;
+
         public function setGlow(k:Number):void
         {
             glowScale = k < 0 ? 0 : (k > 4 ? 4 : k);

@@ -138,6 +138,8 @@ package
         // (--features native-shader + extra-roots). Null means the city is drawn
         // by the AGAL standard program, exactly as before.
         private var _native:CityNativeSet = null;
+        // Batch 18: seconds fed to the steam plume's vertex stage (uTime).
+        private var _steamTime:Number = 0;
         // The native shadow pass (CityShadow) and the panel's shadows knob applied
         // to the scene. sun.castShadow stays FALSE so AGALRenderer's own shadow
         // prepass (broken on D3D12) never runs; this pass owns the map instead.
@@ -477,6 +479,10 @@ package
             if (_city != null)
             {
                 _city.setNight(_glow ? _sky.nightFactor : 0);
+                if (_city.steam != null)
+                {
+                    _city.steam.setSky(_sky.skyZenithHex, _sky.skyHorizonHex, _sky.sunHex);
+                }
                 if (_traffic != null) _traffic.setNight(_glow ? _sky.nightFactor : 0);
             }
             logLine("NycM36 time " + round1(_clockHour) + "h  sun " + round1(_sky.altitudeDeg)
@@ -554,6 +560,10 @@ package
                 _traffic.update(dt);
             }
             if (_crowd != null) _crowd.update(dt);
+            // The plume's whole animation lives in its vertex stage; the only
+            // per-frame write is one float.
+            _steamTime += dt;
+            if (_city != null && _city.steam != null) _city.steam.update(_steamTime);
 
             // Chase drives the camera from THIS frame's car position, so it runs
             // after the traffic update and replaces fly() + OrbitControls.update():
