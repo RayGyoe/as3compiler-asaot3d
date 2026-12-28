@@ -148,6 +148,15 @@ package asaot.three.materials
             if (slot == null)
             {
                 this.uniforms[name] = { value: value };
+                // Adding a key changes the KEY SET of `uniforms`, and the native
+                // renderer's per-material draw plan (stage 496) is cached by
+                // (table identity, material.version) and uploads only the keys it
+                // saw at build time. Without this bump a uniform added AFTER the
+                // material's first draw was never uploaded -- shader-m33's check A
+                // read uGain as 0 and uTex unbound (r=5 g=5) on D3D12 and WebGL2
+                // alike (D299). Mutating an existing key's .value still needs no
+                // bump.
+                this.version++;
                 return;
             }
             slot.value = value;

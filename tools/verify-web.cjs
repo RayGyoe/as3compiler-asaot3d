@@ -282,6 +282,10 @@ const PROBE = `(() => {
     stdout: out.slice(0, 12),
     tail: out.slice(-6),
     fails: out.filter((l) => /(^|\\s)FAIL(ED|URE)?\\b/.test(l)).slice(0, 6),
+    // Stage3DApp logs an uncaught per-frame exception as "Stage3DApp frame error: ...".
+    // A page can print that every frame (calls 0 tris 0) and still look "loaded" --
+    // seen on nyc-m36 when the web uniform table was 32: 92 frame errors, PASS.
+    frameErrors: out.filter((l) => /Stage3DApp frame error/.test(l)).slice(0, 3),
     lines: out.length,
     canvas: (() => { const c = document.querySelector('canvas'); return c ? { w: c.width, h: c.height } : null; })(),
     title: document.title
@@ -336,6 +340,7 @@ async function verifyOne(send, demo) {
   if (!result.loaded) bad.push('no stdout within ' + WAIT_MS + ' ms');
   // `fails` comes from the page and is the demo's own verdict (see PROBE).
   for (const line of result.fails) bad.push('self-check FAIL: ' + line);
+  for (const line of probe.frameErrors || []) bad.push('frame error: ' + line);
   const loadFail = probe.tail.concat(probe.stdout).find((l) => /\b(ioError|#2032|#2044|cannot load|not found|failed to (load|open))\b/i.test(l));
   if (loadFail) bad.push('load error: ' + loadFail);
   // A page whose pixels are one flat colour is a blank page, however chatty its

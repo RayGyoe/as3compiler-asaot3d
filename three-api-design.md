@@ -6031,3 +6031,29 @@ E 组只落了高层 kit 类（§50.6 第 7 项），E1–E6 是 vendor/编译�
   贴图（`NearestFilter`、`generateMipmaps = false`、clamp、`SRGBColorSpace`），平面区域读回恒 `114,114,114`；
   换成 4×4 贴图同样 114；`BitmapData.getPixel32` 读回纹值正确（`0xFF202020` / `0xFF606060` / `0xFF808080`）。
   **未查到根因**，albedo 逐纹素对拍（D297）在它查清前不做结论。
+
+### 53.8 补记（2026-12-28 晚）：web 全量验收查出的两处
+
+- **D299（`ShaderMaterial.setUniformValue` 新增键不重建绘制计划）**：stage 496 的每材质绘制计划缓存按
+  `(material.uniforms 对象身份, material.version)` 缓存 `kinds/names/boxes`，命中后只上传缓存里已有的键。
+  而 `setUniformValue` 的公开约定是「缺键就补一个」——补键改了同一个 `uniforms` 对象的**键集**却不碰
+  `version`，于是首次绘制**之后**才加的 uniform 永远不会被上传。而且是静默的：计划里没有那个键，
+  连 `UK_MISSING` 的警告都打不出来。实测受害者是 `apps/shader-m33` 检查 A（`uGain` 读到 0、`uTex` 未绑定，
+  `r=5 g=5`，应为 `r=21 g=148`），且 **D3D12 与 WebGL2 一样错**——不是 web 独有。修法：
+  `ShaderMaterial.setUniformValue` 在**新增键**时 `this.version++`（改已有键的 `.value` 仍不需要）；
+  计划缓存注释里的契约（「键集不得原地变」）与这个访问器的「容忍缺键」约定从此一致。
+  复验：D3D12 `apps/shader-m33` 8/8 PASS（`r=21 g=148`）、web 同一页 `verify-web` PASS。
+- **WebGL2 臂缺 `asc_shader_compute_free`**（M43 的遗漏，在 `as3compiler` 侧修，阶段五百零一）：
+  emitted 的 compute 上传函数在两条返回路径上都无条件调用它，web 臂不链接交叉编译器 ⇒ 所有带
+  `native-shader` 的 web 构建（= 全部 demo）链接失败。补桩后本仓 31 个 web demo 全量构建 31/31
+  （296.73 MB）、`node tools/verify-web.cjs --shots` **31/31 PASS**。细节见
+  `../as3compiler/docs/zh-cn/native-shader.md` §6.25.5。
+- **WebGL2 臂松散 uniform 表 32 → 64**（同轮，`as3compiler` 侧）：`nyc-m36` 的 web 页面每帧都在抛
+  `native uniform slot 34 is outside this seam's 0..31 range`（`toneMappingExposure`，35 个片元 uniform 的材质）——
+  `CityProbe` 那场 render 在任何 draw 之前中断，画面只剩天穹 + HUD；老 `verify-web` 只取样首尾行所以没看见。
+  表提到 64（对齐 D3D12）后 web 的 nyc-m36 整座城正常上屏（`[CityProbe]`/`[CityReflection]` 两行日志都在、
+  截图有 2771 种颜色）；`tools/verify-web.cjs` 补「stdout 含 `Stage3DApp frame error` 不得 PASS」。细节见
+  `../as3compiler/docs/zh-cn/native-shader.md` §6.25.6。
+- **方法记录**：emsdk 一直都在 `../build-tools/skia-src/third_party/externals/emsdk`（3.1.44，自带 node 16 /
+  python 3.9），把 `EMSDK_HOME` 指过去即可（`../as3compiler/docs/zh-cn/html5-web.md` §7 早就这么写）；
+  本轮之前「本机没有 emsdk ⇒ web 臂无从验证」的口径是错的，已改。

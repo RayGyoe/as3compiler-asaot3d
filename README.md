@@ -57,11 +57,11 @@
 ### 浏览器 gallery（`--target wasm`）
 
 `apps/` 里的 demo 可以一次编成静态站点，带左侧列表 + `<iframe>` 切换的集合页：
-**https://raygyoe.github.io/as3compiler-asaot3d/**（目录表 **31 条**；最近一次全量验收
-**29/29 全部可玩**，`nyc-m36`、`endtime-m37` 是其后新增条目、web 臂待复验；每页 ~3 MB gzip）
+**https://raygyoe.github.io/as3compiler-asaot3d/**（目录表 **31 条**；2026-12-28 全量验收
+**31/31 PASS**：`build-web.cjs` 31/31、`verify-web.cjs --shots` 31/31，每页 wasm 约 9–12 MB、全站 296.73 MB）
 
 ```bash
-export EMSDK_HOME=../build-tools/emsdk
+export EMSDK_HOME=../build-tools/skia-src/third_party/externals/emsdk   # 复用 Skia 自带的 3.1.44
 node tools/build-web.cjs          # 逐 demo 编 -> site/，末尾自动生成 site/index.html
 node tools/serve-web.cjs          # 本地预览 http://127.0.0.1:8990/
 node tools/verify-web.cjs --shots  # 自带无头 Chrome 逐页上屏 + 截图
@@ -73,7 +73,7 @@ tools/publish-web.sh --no-build   # 推 gh-pages
 不链接 glslang/SPIRV-Cross，所以 M30/M31/M32/M33/M34 五个原生着色器 demo 在浏览器里同样跑）。验收
 不只「页面加载」：每页自己的 `OK`/`FAILED` 结论也算判据，红的页面不许停在 PASS 列。工具职责、资产
 裁剪口径、四路验收信号与体积/发布细节见 [`docs/web-gallery.md`](docs/web-gallery.md)；`site/` 是
-构建产物（29 demo 时实测约 210 MB，随 demo 数增长），不入库。
+构建产物（31 demo 实测 296.73 MB，随 demo 数增长），不入库。
 
 ## 进度（M43 · GPU 通用计算设计文档 ✅（`docs/gpu-compute-design.md`，只设计未开工）；M42 · `shadow.intensity` ✅（`DirectionalLightShadow.intensity` → fc9.w，与 receiveShadow 合并一次 lerp）；M41 · 色调映射族 ✅（Reinhard / Cineon / AgX / Neutral + native 共享 GLSL `ToneMappingChunks`）；M40 · kit 实例化公共 API ✅（`InstancedMesh` / `InstancedBufferAttribute` / `InstancedBufferGeometry`）；PBR 收口 · D248–D249 ✅（IBL 间接项能量守恒 + 双路多散射）；M39 · 水下自动曝光调校 ✅；M38 · 海洋岸线波浪 ✅（shore map + swell）；M37 · 时间的尽头 ✅（原生通道 + HDR bloom）；M36 · NYC 中城 ✅（已切原生通道 + 原生阴影/反射）；M34 · Ultra-Water ✅；M30–M33 · 原生着色器通道 ✅）
 
