@@ -516,6 +516,33 @@ PASS（23 行、0 error、1258×702、59.5 fps）；`temp/regress-b17.cjs scene-
 `verify-web --only nyc-m36 --shots` PASS（23 行、0 error、1258×702、3.6 s、223 KB 截图）；
 `temp/regress-b17.cjs scene-m20 shadow-m13 instancing-m40` 3/3 ok。
 
+### 第二十三批：车辆系统 —— 200 车 + 12 公交按参考 `traffic.js` 重建（2026-12-29）
+
+按 `docs/threejs-gap.md` §3 的批次 23。参考源码 `temp/refnew/slop/js/traffic.js`（`createVehicle` 的
+字段表、`CAR_DRIVER`/`BUS_DRIVER`、IDM、`mayEnter` 让行、MOBIL 变道、占位池、避让玩家、再生规则）、
+`road-network.js`（车道组、跨距、move、贝塞尔连接线、`laneOffsets`、`CROSSWALK`）、`cars.js`
+（`CAR_KINDS` / `BODY_SPECS` / `fleetStyles` / `FLEET_MIX`）、`bus.js` 与 `vehicle-lights.js`（灯色 / 涂装 /
+频闪时序）。**常量与行为照参考**：`CAR_COUNT 200` / `BUS_COUNT 12`、`FLEET_MIX` 20 槽循环（40 出租 /
+54 轿车 / 60 SUV / 18 面包 / 10 皮卡 / 18 厢货；NYPD 4 辆 `i%50==6 || i%100==56`、boro 绿出租 8 辆
+`i%25==3`）、`v0 = 10 + (i%5)*0.9`（公交 `8 + (i%3)`）；idle 灯色 `0xff0c16` 等、警灯频闪公式、
+`SIGNAL_TIMING {60,26,30,56,7}` 的相位走 `CitySignals.signalPhase`。
+
+| 项 | 改了什么 | 实测 / 结果 |
+|---|---|---|
+| **逐实例颜色 `iColor`**（设计 D326） | `CityNative`：`VS`/`VS_INSTANCED`/`UNLIT_VS`/`UNLIT_INST_VS` 写 `vColor = 1`，新增 **`VS_INSTANCED_COLOR`**（`iColor` @5）与 **`UNLIT_INST_COLOR_VS`**；`FS` = `uColor * vColor.rgb * texel`，`UNLIT_FS` = `uColor * vColor.rgb`。`CityNativeSet.mirror(...color)` / `mirrorBasic(...color)` 选变体；`CityBuilder._addInstanced` 给所有旧批次补白色 `iColor` 流（零改动）；`DynMesh.colorAt(i,r,g,b)` + `commit` 的 `_cAttr.needsUpdate` | 原生通道 `64 materials mirrored` / `76 materials native (lit + unlit)`，日志无着色器 / 常量区错误 |
+| **路网 `RoadNetwork.as`**（D327） | 节点 = 大道 × 横街交叉（fixture 277 个；**218 个有信号**，来自 `City.signalNodes`——`CityBuilder` 每 `intersections++` 推一项，日志 `signals: 218 intersections, 385 masts (2 heads)`）；收边 = `otherHalf + CROSSWALK 2.5`；边 = 大道逐段（双向取右半 `>0.5`；单向整张 `laneOffsets(half)`：≥10 → `[-7.2,-3.6,0,3.6,7.2]` / ≥8.5 → `[-5.4,-1.8,1.8,5.4]` / ≥6.8 → `[-3.6,0,3.6]` / ≥4.4 → `[-1.8,1.8]`）+ 横街逐段（单向 `[-1.8,1.8]`、双向 `[1.8]`、宽 ≥17 m `[1.8,5.4]`）；`len<=6` 丢边；每 (边, 出边) move（`turn = R/L/S`）+ 参考车道映射（左 0→0、右末→末、直行按 `-Σ|lateral| + 100·已用车道` 选 k）；连接线 = 三次贝塞尔（直行 `k=len/3`、转弯 `0.552·|t|`）+ 17 点弧长 LUT + 最大曲率；`isRoadClear` = `!CityData.blocked` | `Array.sort(callback)` 在 AS3 子集不可用 ⇒ 插入排序 `sortBy`/`sortMoves`；`TrafficTypes.as` 用类承住 `TVeh`/`TRoadEdge`/`TRoadNode`/`TRoadCurve`/… 让每帧循环是单态 C 结构访问 |
+| **模拟 `Traffic.as`**（重写，~2100 行） | `CAR_DRIVER {a 2.0,b 3.0,T 1.2,s0 2.0,aLat 3.5,bMax 8,grip 8,lock 0.6,steerRate 0.3}` / `BUS_DRIVER {1.1,2.5,1.5,2.5,2.0,6,5,0.9,0.3}`、`LOOKAHEAD 70`、`AVOID_NOTICE 2.2`、`AVOID_MARGIN 0.5`、`AVOID_HOLD 1.0`、`AVOID_STEP 0.1`、`VEHICLE_RADIUS 380`、`NEAR_RADIUS 350`、`VEHICLE_SPAWN_DISTANCE 250`；IDM `freeAcc`/`brake`/`stopAt`/`follow`；`canStopBefore`/`signalAhead`/`bendSpeed`；占位池（每车道有序 `{v,s}` 表、`claim` 出口车道负相对位、节点 box[group] + crossing[side] 计数）；`mayEnter`（红/黄灯能停则停、箱内被横组占、前车让行、公交甩尾、两向道左转先入位 `yieldPoint`、左转对向直行/左转让行、无信号右让左、人行横道 stub）；MOBIL 变道（`laneTimer 0.4..0.7 s`，`dl>0.5` 跨线占位）；Stanley 转向 + 侧倾/俯仰弹簧（68 / 10.8）；玩家避让（2.2 s 0.1 s 步预测、`calm`/`spread`/`dodge`/`react`）；再生（每帧 4 次、12 试、最小 100 m、跳位 >140 m 归零、`laneClear(half+8)`、距玩家 25 m）；灯态（刹车 `acc<-0.8 \|\| speed<0.3`、0.8 s 50 % 转向灯、`shaken` 双闪、警灯 `fract(t*1.75 + phase*0.61803)` 的 `step(0.45, fract(t*6))`）；公交 4 涂装 | 长跑 70 s（`temp/b23-soak.cjs`，日志 `temp/nyc-b23soak2.log`）：`placed=212` 恒定、`nan=0`、`blk=0`（从不进楼面矩形）；`conn` 峰值 47、`dl` 20–45、`yield` 0–11；`wait` 随 60 s 信号周期 4→127→25→95 起伏（左转等待 + 红灯排队），无死锁 |
+| **绘制 `TrafficRender.as`**（D328） | 7 条 `DynMesh`：`_body`（3 槽/车：车体盒、车顶盖、厢货货箱或公交裙边）、`_glass`（`SHAPE_TAPER`）、`_busGlass`、`_under`、`_wheels`（`SHAPE_CYL_X` ×4：FL/FR/RL/RR）、`_hubs`（×4）、`_lamps`（无光照 8 槽/车 + 出租车顶灯 + 公交目的地牌 + 警灯 2 槽）；`BODY_SPECS` 尺寸与位置取参考；灯色常量经 `display(hex, k)` 走参考同款 `ACES(exposure 1.30)` + sRGB（R152），`refreshLampColours()` 按夜间 0..1 调 18 个颜色 | 白天街面 `temp/b23f-crop.png`（近车车体 / 玻璃塔 / 车顶盖 / 前灯箱）、俯视 `temp/b23h-c2.png`（车身 + 座舱 + 车顶三段可读）、夜间正面 `temp/b23n-crop.png`（头灯亮）、夜间背面 `temp/b23r-crop.png`（尾灯红点） |
+| **接入 `NycM36`** | `_traffic = new Traffic(d, _city.signalNodes)`；每帧 `setFocus(ct.x, ct.z)`（相机注视点）+ `setCamera(cp.x, cp.y, cp.z, ct.x, ct.y, ct.z, 55°, asp)`（`asp = stageWidth / stageHeight`，不读 `Camera.fov`——基类无该字段）；日志 `200 cars + 12 buses` | `NycM36 city: … 200 cars + 12 buses, 1260 pedestrians, …` |
+| **驾驶模式仍可用** | `V`：`beginDrive` 从池中摘出最近在跑的车（日志 `drive mode on (car #2 at x=-3 z=241, W/S throttle, A/D steer, V releases)`），`endDrive` 放回最近车道（`drive mode off at x=-3 z=242 heading 0 deg, 34 km/h`），池恢复 212 | `temp/b23v-run.txt`；`hitTraffic` 有向盒重叠停住 |
+| **明确不做 / 登记 §4** | **动态灯**（参考 96 盏头灯 SpotLight + 28 高速 + 6 警灯 PointLight）→ 只做自发光灯箱；**车-车 / 车-人 SAT 刚体接触**、推挤 / 打转 / 撞车双闪计时；**放样车身**（~45 截面）、livery 贴花、轮辐、座舱内饰、车牌 `7Y48`；**90 m proxy LOD**、接触阴影平面、火花；**高速车流**（滨河高速，本 fixture 没有）；行人钩子 `pedestrianOn`/`pedsOut` 暂 stub `false`（批次 24） | 记入 `docs/threejs-gap.md` §4；设计记录 `three-api-design.md` §53.14（D326–D329） |
+
+回归：原生构建 24.5 s（仅 2 条既有 `-Wreturn-type` 警告）→ `signals: 218 intersections, 385 masts`、
+`64 materials mirrored`、`76 materials native`、`200 cars + 12 buses`、无着色器/常量错误；`calls=0 tris=0`
+仍为 HUD 未填（既有）；web 构建 **12.16 MB**（61.5 s）、`verify-web --only nyc-m36 --shots` PASS
+（23 行、0 error、1258×702、3.6 s、226 KB 截图，画面可见黄色出租车与灰色轿车）；
+`temp/regress-b17.cjs scene-m20 shadow-m13 instancing-m40` 3/3 ok。
+
 ## 键位
 | 键 | 作用 |
 |---|---|
@@ -668,9 +695,12 @@ src/city/CityReflection.as  湿路平面反射：右手镜像相机 → 半分�
 src/city/CitySound.as  合成环境声（4 s 循环 / loadPCMFromByteArray / 无声卡如实报）
 src/city/City.as       材质与夜景状态机 / blocked() 碰撞查询
 src/city/SkyRig.as     真实太阳位置 → 光/雾/夜色；天穹球
-src/city/Traffic.as    2100 辆 × 8–14 m/s，按车道总长等距撒点 + 车底暗带
+src/city/Traffic.as    200 车 + 12 公交：IDM 跟驰 / 路网占位 / 信号与让行 / MOBIL 变道 / 避让玩家 / 再生
+src/city/TrafficTypes.as  交通模拟的数据类型（TVeh / TRoadEdge / TRoadNode / TRoadCurve / TRoadMove / TOcc …）
+src/city/RoadNetwork.as   路网：277 交叉（218 信号）/ 边-车道 / move / 三次贝塞尔连接线 + 弧长 LUT + 曲率
+src/city/TrafficRender.as 车队绘制：7 条 DynMesh（车体 / 玻璃 / 公交窗 / 底条 / 轮 / 毂 / 灯箱）逐实例颜色
 src/city/Crowd.as      1260 个行人 × 摆臂，沿人行道走
 src/city/NycPanelState.as 面板模型（作者单位：小时 / 米 / 0..1），面板与键盘的唯一真值
 src/city/NycPanelView.as  asaotui 面板描述（render() 返回新 Node 树，靠 key 复用控件）
-src/city/DynMesh.as    定容每帧重写 mesh（车体 / 车窗 / 人身 / 人头）
+src/city/DynMesh.as    定容每帧重写 mesh（单位盒 / 锥台 / 圆柱 + 逐实例颜色 iColor；车体 / 玻璃 / 轮 / 灯 / 人身）
 ```

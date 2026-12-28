@@ -6370,3 +6370,65 @@ night ambient 同量级，替代参考渲染器的 ~240 盏动态灯 + IBL。天
 常量化进天穹渐变；FogExp2 + 高度雾 / HG 散射仍为线性 Fog。
 
 顺带修掉第 20 批遗留在 `City.as` 的重复块（`godRays` 字段与 `setSunActive` 段各两份，21 批提交时带进去）。
+
+## 53.14 第二十三批：车辆系统（参考 `traffic.js` / `road-network.js` / `cars.js` / `bus.js`）
+
+**D326 逐实例颜色（`iColor`）是统一通路，不是车辆专用。** 参考的 6 车型 + 公交各有自己的漆色、
+双色车顶、轮毂与隐私玻璃，TSL 里是逐顶点属性；本渲染器此前只有每批一个 `uColor` 材质（一个颜色
+一个 draw）。本批把 `iColor` 提升为**每条实例化几何都有的第 6 个流**（location 5，divisor 1）：
+* `CityBuilder._addInstanced` 现在给每条实例化几何补一条全 1 的白色 `iColor` 流，旧批次零改动；
+  `DynMesh` 新增 `_tint` / `_cAttr` / `colorAt(i, r, g, b)`，`commit()` 里 `_cAttr.needsUpdate = true`。
+* `CityNative` 着色器：`VS` / `VS_INSTANCED` / `UNLIT_VS` / `UNLIT_INST_VS` 各自写 `vColor = vec4(1.0)`；
+  新增 **`VS_INSTANCED_COLOR`**（`iColor` @5，`vColor = iColor`，旋转 / 法线与 `VS_INSTANCED` 相同）与
+  **`UNLIT_INST_COLOR_VS`**（`aPos` @0、`aUV` @2、`iXform` @3、`iSize` @4、`iColor` @5）；`FS` 新增
+  `in vec4 vColor` 与 `vec3 albedo = uColor * vColor.rgb * texel`，`UNLIT_FS` 新增 `in vec4 vColor` 与
+  `vec3 color = uColor * vColor.rgb`。非颜色批次 `vColor` 恒为 1 ⇒ 逐像素行为与 22 批一致。
+* `CityNativeSet.mirror(std, instanced = false, color = false)` / `mirrorBasic(basic, instanced = false, color = false)`
+  按这两个布尔选变体；着色器反射的属性表决定 `iXform` @3 / `iSize` @4 / `iColor` @5（R147 的自定义 pass
+  同理——实例化 pass 必须声明这三个名字）。
+* 为什么不用「每颜色一个材质」：D3D12 程序池 `S3D_MAX_PROGRAMS = 96` 在 22 批已是 64 + 80 占用，6 车型
+  × 10 色板再加光照 / 无光照变体会撑爆；一个 `iColor` 流让整套车队 7 条 draw 画完，程序数不增。
+  灯箱的亮度（刹车变亮、闪烁占空比）也走 `iColor` —— 自发光强度在参考里是每帧改的，静态 `emissive`
+  做不到；`TrafficRender` 用 `display(hex, k)` 把参考的发光色 × 亮度再走一遍 `ACES(exposure 1.30)` +
+  sRGB（R152），夜里每个灯箱一个 `iColor`。
+
+**D327 路网在 fixture 上重建，不移植 `road-network.js` 的几何裁切。** 参考的边来自路缘多边形 + 自由
+空间 + 中心线网络，再用每条臂的 `stopBack`（按多边形哈希）裁、用 `pathClear` 丢撞障碍的曲线。本 fixture
+（`city.json`）本身就是裁好的中城网格：`avenues[i].segs = [z0, z1, width, lanes, dir]`、
+`streets[i].segs = [x0, x1, dir, width]`，车道上没有其它障碍。所以 `RoadNetwork` 是：
+* 节点 = 大道 × 横街交叉（与 `CityBuilder` 放信号杆同一枚举），**有信号灯的 = 218 个**（`City.signalNodes`，
+  CityBuilder 每 `intersections++` 推一项，日志 `signals: 218 intersections, 385 masts`），其余是参考同款的
+  无信号让行节点；
+* 收边 = 参考的网格公式 `otherHalf + CROSSWALK`（`CROSSWALK 2.5`），没有 `stopBack` / `squeezed` 情形；
+* 边 = 大道每段（双向车段分成两条各取右侧半边，单向整张 `laneOffsets(half)`）与横街每段（单向 `[-1.8, 1.8]`，
+  双向 `[1.8]`，宽 ≥ 17 m 时 `[1.8, 5.4]`）；`len <= 6` 丢边；
+* 行车方向 = 每 (边, 出边) 一个 move（`turn = cross > 0.5 ? "R" : cross < -0.5 ? "L" : "S"`），车道映射按
+  参考（左转 0→0、右转末→末、直行取 `-Σ|lateral 差| + 100·已用车道数` 最优的平移 k；没有 move 的车道
+  走 `serveEveryLane` 取最近车道）；
+* 连接线 = 参考的三次贝塞尔（直行 `k = len/3`；转弯切向 `0.552·|t|`）+ 17 点弧长 LUT + 最大曲率 `curv`
+  （`bendSpeed = sqrt(aLat / curv)`）；缓存于 `e.conns[f.id*16 + j]`。
+* **AS3 子集坑**：`Array.sort(callback)` 在 codegen 里会炸 ⇒ `RoadNetwork` 用插入排序 `sortBy` / `sortMoves`。
+* 车道符号约定：`lanes` 是相对中心线**向右**的米数（参考 `rx = -dz, rz = dx` 是右手轴），升序；双向道路
+  按 `> 0.5` 取各自右半。
+
+**D328 车辆几何用 `DynMesh` 单位形状重建，车身放样与贴花登记 §4。** 参考车身是 ~45 截面放样 + 2,000 行
+TSL 着色器（车漆 / 金属度分级 / 车灯发光 / 环境反射）；本 kit 没有放样与 TSL。`TrafficRender` 用参考
+`BODY_SPECS` 的数字直接建 7 条 `DynMesh` 批（全部逐实例颜色）：
+`_body`（每车 3 槽：下部车体盒 / 车顶盖 / 额外：厢货货箱或公交裙边，`SHAPE_BOX`）、`_glass`（轿车座舱
+`SHAPE_TAPER`）、`_busGlass`（公交窗带 `SHAPE_BOX`）、`_under`（底部暗条）、`_wheels`（`SHAPE_CYL_X` ×4：
+FL/FR/RL/RR）、`_hubs`（轮毂盘 ×4）、`_lamps`（无光照灯箱：每车 8 个 = 头 L/R、尾 L/R、转向 FL/FR/RL/RR，
+外加出租车顶灯 `VEH*8 + i`、公交目的地牌 `VEH*8 + VEH + bi`、警灯 `VEH*8 + VEH + BUS_COUNT + pi*2 + [红, 蓝]`）。
+槽位用**车队下标**：`CAR_COUNT 200` 在前、`BUS_COUNT 12` 在后（`VEH = 212`），`density` 只裁尾部 draw。
+灯的颜色常量取自参考 `vehicle-lights.js` / `bus.js`，`refreshLampColours()` 按夜间系数 `_night`（0 白天 .. 1 深夜）
+调 `_cHead/_cTailIdle/_cTailBrake/_cTurn/_cOff/_cTopper/_cSignAmber/_cSignCyan/_cStrobe{Red,Blue}{On,Off}`；
+刹车 = `acc < -0.8 || speed < 0.3`，转向灯 0.8 s 50 % 占空，被抓（`shaken`）时双闪，警灯
+`fract(time * 1.75 + phase * 0.61803)` 的 `step(0.45, fract(t * 6))`，公交 4 套涂装循环（MTA 蓝+金 / SBS 青 /
+老涂装白+蓝）。放样车身、livery 贴花、轮辐、座舱内饰、90 m proxy LOD、接触阴影平面、火花：登记 §4。
+
+**D329 接触物理与他车跟车玩家的近似。** 参考有 SAT 刚体接触（车-车 / 车-人碰撞 → 推挤、打转、撞车双闪）
+与独立玩家物理实体 `CAR_DRIVE`；本批**不做车-车刚体接触、不做车-人碰撞、不做撞车双闪计时**（§4）。
+驾驶模式（`V`）仍用车队里的一辆车（`beginDrive` 从池中摘出 / `endDrive` 放回最近车道），碰到前车就停
+（`hitTraffic` 有向盒重叠判停），不会撞飞。参考的 `pedestrianOn` / `pedsOut` / 人行横道占位是行人系统
+（24 批）的入口，本批先 stub 成 `false`（与参考在行人系统接入前的行为一致）。`Traffic.update(dt)` 保留：
+时钟 → `CitySignals.signalPhase` → 跳位 > 140 m 再生中心 → 每帧 4 次再生预算 → 建占位 → 逐车
+`relateToPlayer` / `react` / `drive` / `locate` / `pose` → `setDrawn` → `write`。

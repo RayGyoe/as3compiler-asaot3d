@@ -32,6 +32,9 @@ package city
         // elapsed seconds -- drives every lens and walk panel through
         // setSignalClock(), the reference's signalClock uniform.
         public var signalMats:Vector.<ShaderMaterial> = new Vector.<ShaderMaterial>();
+        // Batch 23: every signalised crossing centre (x, z pairs), pushed by
+        // CityBuilder.buildStreetFurniture; RoadNetwork marks exactly these nodes signal.
+        public var signalNodes:Vector.<Number> = new Vector.<Number>();
         private var _night:Number = 0;
 
         public var root:Object3D;

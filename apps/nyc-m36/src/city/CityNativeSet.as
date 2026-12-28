@@ -107,7 +107,8 @@ package city
         // Build the native mirror of one lit material. `null` only when the source
         // is missing, which cannot happen from install() but keeps the call site
         // total.
-        public function mirror(std:MeshStandardMaterial, instanced:Boolean = false):ShaderMaterial
+        public function mirror(std:MeshStandardMaterial, instanced:Boolean = false,
+                               color:Boolean = false):ShaderMaterial
         {
             if (std == null) return null;
             var had:ShaderMaterial = _byStd[std] as ShaderMaterial;
@@ -116,7 +117,9 @@ package city
             m.name = std.name;
             // E6 instancing: DynMesh repeats one unit box per instance and feeds the
             // transform through the per-instance streams (iXform / iSize).
-            m.vertexShader = instanced ? CityNative.VS_INSTANCED : CityNative.VS;
+            // Batch 23: color selects the per-instance-colour variant (iColor @5).
+            m.vertexShader = color ? CityNative.VS_INSTANCED_COLOR
+                                   : (instanced ? CityNative.VS_INSTANCED : CityNative.VS);
             m.fragmentShader = CityNative.FS;
             // Raster state is the source's: side (a leaf quad is DoubleSide), blend,
             // depth. `_applyMaterialState` in the base renderer reads these for a
@@ -247,7 +250,8 @@ package city
         // Build the native mirror of one UNLIT material. Same contract as mirror():
         // hold the original, copy its fields, let the original stay the single source
         // of truth (City.setNight() recolours lamp heads and crowns through it).
-        public function mirrorBasic(basic:MeshBasicMaterial, instanced:Boolean = false):ShaderMaterial
+        public function mirrorBasic(basic:MeshBasicMaterial, instanced:Boolean = false,
+                                    color:Boolean = false):ShaderMaterial
         {
             if (basic == null) return null;
             var had:ShaderMaterial = _byBasic[basic] as ShaderMaterial;
@@ -257,7 +261,9 @@ package city
             m.name = basic.name;
             // Batch 20: an unlit mesh carrying the per-instance streams (the cobra
             // lens, the pedestrian globe) needs the instanced unlit vertex stage.
-            m.vertexShader = instanced ? CityNative.UNLIT_INST_VS : CityNative.UNLIT_VS;
+            // Batch 23: per-instance colour variant (iColor @5) for the traffic lamps.
+            m.vertexShader = color ? CityNative.UNLIT_INST_COLOR_VS
+                                   : (instanced ? CityNative.UNLIT_INST_VS : CityNative.UNLIT_VS);
             m.fragmentShader = CityNative.UNLIT_FS;
             m.side = basic.side;
             m.transparent = basic.transparent;

@@ -460,6 +460,10 @@ package city
                         if (!placedSignal)
                         {
                             intersections++;
+                            // Batch 23: record the crossing for the traffic ROAD GRAPH --
+                            // these are exactly the signalised nodes (RoadNetwork reads them).
+                            _city.signalNodes.push(ax);
+                            _city.signalNodes.push(stZ);
                             placedSignal = true;
                         }
 
@@ -802,6 +806,22 @@ package city
             sa.divisor = 1;
             geo.setAttribute("iXform", xa);
             geo.setAttribute("iSize", sa);
+            // Batch 23: every instanced geometry now carries iColor @5 (white), so
+            // CityNative.addTree routes it to the VS_INSTANCED_COLOR / UNLIT_INST_COLOR
+            // stages, which declare that stream unconditionally.
+            var nInst:int = size.length >> 2;
+            var col:Vector.<Number> = new Vector.<Number>(nInst * 4, false);
+            var ci:int;
+            for (ci = 0; ci < nInst; ci++)
+            {
+                col[ci * 4] = 1;
+                col[ci * 4 + 1] = 1;
+                col[ci * 4 + 2] = 1;
+                col[ci * 4 + 3] = 1;
+            }
+            var ca:BufferAttribute = new BufferAttribute(col, 4);
+            ca.divisor = 1;
+            geo.setAttribute("iColor", ca);
             var mesh:Mesh = new Mesh(geo, material);
             mesh.name = name;
             mesh.castShadow = castShadow;

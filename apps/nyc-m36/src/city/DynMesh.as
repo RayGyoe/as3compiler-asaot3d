@@ -65,11 +65,15 @@ package city
         public var mesh:Mesh;
         public var slots:int;
 
-        // One row per slot: cx, cy, cz, yaw | sx, sy, sz, 0.
+        // One row per slot: cx, cy, cz, yaw | sx, sy, sz, 0 | r, g, b, a.
         private var _xform:Vector.<Number>;
         private var _size:Vector.<Number>;
+        // Batch 23: per-instance tint (iColor @5, divisor 1). Values may exceed 1:
+        // the unlit batches use it as an emissive multiplier for lamp brightness.
+        private var _tint:Vector.<Number>;
         private var _xAttr:BufferAttribute;
         private var _sAttr:BufferAttribute;
+        private var _cAttr:BufferAttribute;
         private var _cursor:int = 0;
         // High-water mark of slots written, so commit() only has to blank the tail
         // that no writer touched. Two writers use two different conventions (append
@@ -85,6 +89,15 @@ package city
             this.slots = slots;
             _xform = new Vector.<Number>(slots * 4, true);
             _size = new Vector.<Number>(slots * 4, true);
+            _tint = new Vector.<Number>(slots * 4, true);
+            var ti:int;
+            for (ti = 0; ti < slots; ti++)
+            {
+                _tint[ti * 4] = 1;
+                _tint[ti * 4 + 1] = 1;
+                _tint[ti * 4 + 2] = 1;
+                _tint[ti * 4 + 3] = 1;
+            }
 
             var unit:Object = unitGeometry(shape);
             var pos:Vector.<Number> = unit["pos"] as Vector.<Number>;
@@ -96,6 +109,8 @@ package city
             _xAttr.divisor = 1;
             _sAttr = new BufferAttribute(_size, 4);
             _sAttr.divisor = 1;
+            _cAttr = new BufferAttribute(_tint, 4);
+            _cAttr.divisor = 1;
 
             var geo:BufferGeometry = new BufferGeometry();
             geo.setAttribute("position", new BufferAttribute(pos, 3));
@@ -103,6 +118,7 @@ package city
             geo.setAttribute("uv", new BufferAttribute(uv, 2));
             geo.setAttribute("iXform", _xAttr);
             geo.setAttribute("iSize", _sAttr);
+            geo.setAttribute("iColor", _cAttr);
             geo.setIndex(new BufferAttribute(indices, 1));
 
             mesh = new Mesh(geo, material);
@@ -112,6 +128,17 @@ package city
             // The batch's bounds change every frame and cover the whole street
             // grid: culling it per-frame would cost more than drawing it.
             mesh.frustumCulled = false;
+        }
+
+        // Per-instance tint for slot i: (r, g, b) in linear RGB, a ignored by the
+        // shaders. Untouched slots stay white.
+        public function colorAt(i:int, r:Number, g:Number, b:Number):void
+        {
+            var o:int = i * 4;
+            _tint[o] = r;
+            _tint[o + 1] = g;
+            _tint[o + 2] = b;
+            _tint[o + 3] = 1;
         }
 
         public function reset():void
@@ -157,6 +184,9 @@ package city
             for (i = _used * 4; i < to; i++) _size[i] = 0;
             _xAttr.needsUpdate = true;
             _sAttr.needsUpdate = true;
+            // Batch 23: the per-instance tint is rewritten every frame (paint, roof,
+            // wheels, lamps), so it re-uploads with the transforms.
+            _cAttr.needsUpdate = true;
         }
 
         // ------------------------------------------------------------ unit shapes

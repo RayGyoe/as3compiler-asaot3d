@@ -440,7 +440,9 @@ package
             logLine("NycM36 native channel: " + _native.count
                     + " materials mirrored to GLSL ES 3.00");
 
-            _traffic = new Traffic(d);
+            // Batch 23: the road graph marks a node signalised exactly where
+            // CityBuilder placed signal furniture (the 218 crossings in City.signalNodes).
+            _traffic = new Traffic(d, _city.signalNodes);
             _scene.add(_traffic.root);
             _crowd = new Crowd(d);
             _scene.add(_crowd.root);
@@ -481,7 +483,8 @@ package
 
             logLine("NycM36 city: " + d.buildingCount + " buildings, " + _city.wallTriangles
                     + " building triangles, " + _city.drawMeshes + " static meshes, "
-                    + Traffic.CAR_COUNT + " cars, " + Crowd.PED_COUNT + " pedestrians, "
+                    + Traffic.CAR_COUNT + " cars + " + Traffic.BUS_COUNT + " buses, "
+                    + Crowd.PED_COUNT + " pedestrians, "
                     + (d.trees.length / 2) + " trees, " + (d.subway.length / 2) + " subway entrances");
         }
 
@@ -668,6 +671,14 @@ package
                     _traffic.driveThrottle = th;
                     _traffic.driveSteer = st;
                 }
+                // Batch 23: focus (respawn centre) and camera view (frustum test
+                // for vehicle spawn protection + the frustum cull of the reference).
+                var cp:Vector3 = _camera.position;
+                var ct:Vector3 = _controls.target;
+                _traffic.setFocus(ct.x, ct.z);
+                var asp:Number = 1.6;
+                if (stage != null && stage.stageHeight > 0) asp = stage.stageWidth / stage.stageHeight;
+                _traffic.setCamera(cp.x, cp.y, cp.z, ct.x, ct.y, ct.z, 55 * Math.PI / 180, asp);
                 _traffic.update(dt);
             }
             if (_crowd != null) _crowd.update(dt);

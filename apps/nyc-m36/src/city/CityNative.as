@@ -92,7 +92,9 @@ package city
             "out vec3 vNormal;\n" +
             "out vec2 vUV;\n" +
             "out float vDepth;\n" +
+            "out vec4 vColor;\n" +
             "void main() {\n" +
+            "  vColor = vec4(1.0);\n" +
             "  vec4 world = modelMatrix * vec4(aPos, 1.0);\n" +
             "  vWorld = world.xyz;\n" +
             "  vNormal = mat3(modelMatrix) * aNormal;\n" +
@@ -126,7 +128,46 @@ package city
             "out vec3 vNormal;\n" +
             "out vec2 vUV;\n" +
             "out float vDepth;\n" +
+            "out vec4 vColor;\n" +
             "void main() {\n" +
+            "  vColor = vec4(1.0);\n" +
+            "  float c = cos(iXform.w);\n" +
+            "  float s = sin(iXform.w);\n" +
+            "  vec3 lp = aPos * iSize.xyz;\n" +
+            "  vec3 wp = vec3(iXform.x + lp.x * c + lp.z * s, iXform.y + lp.y, iXform.z - lp.x * s + lp.z * c);\n" +
+            "  vec4 world = modelMatrix * vec4(wp, 1.0);\n" +
+            "  vWorld = world.xyz;\n" +
+            "  vec3 ln = vec3(aNormal.x * c + aNormal.z * s, aNormal.y, -aNormal.x * s + aNormal.z * c);\n" +
+            "  vNormal = mat3(modelMatrix) * ln;\n" +
+            "  vUV = aUV;\n" +
+            "  vec4 mv = modelViewMatrix * vec4(wp, 1.0);\n" +
+            "  vDepth = -mv.z;\n" +
+            "  gl_Position = projectionMatrix * mv;\n" +
+            "}\n";
+
+        // INSTANCED + per-instance colour (batch 23): VS_INSTANCED with a fifth
+        // stream, iColor (location 5, divisor 1) -- (r, g, b, a). Traffic paints
+        // each car's body / glass / lamp boxes through it (DynMesh.colorAt), so a
+        // whole six-type fleet is one draw per part with no per-colour materials
+        // (the D3D12 program pool is already at 64 + 80 of its 96 slots).
+        public static const VS_INSTANCED_COLOR:String =
+            "#version 300 es\n" +
+            "layout(location = 0) in vec3 aPos;\n" +
+            "layout(location = 1) in vec3 aNormal;\n" +
+            "layout(location = 2) in vec2 aUV;\n" +
+            "layout(location = 3) in vec4 iXform;\n" +
+            "layout(location = 4) in vec4 iSize;\n" +
+            "layout(location = 5) in vec4 iColor;\n" +
+            "uniform mat4 modelMatrix;\n" +
+            "uniform mat4 modelViewMatrix;\n" +
+            "uniform mat4 projectionMatrix;\n" +
+            "out vec3 vWorld;\n" +
+            "out vec3 vNormal;\n" +
+            "out vec2 vUV;\n" +
+            "out float vDepth;\n" +
+            "out vec4 vColor;\n" +
+            "void main() {\n" +
+            "  vColor = iColor;\n" +
             "  float c = cos(iXform.w);\n" +
             "  float s = sin(iXform.w);\n" +
             "  vec3 lp = aPos * iSize.xyz;\n" +
@@ -153,6 +194,9 @@ package city
             "in vec3 vNormal;\n" +
             "in vec2 vUV;\n" +
             "in float vDepth;\n" +
+            // Batch 23: per-instance tint (VS_INSTANCED_COLOR); the other stages
+            // write (1,1,1,1), so the multiply is a no-op for them.
+            "in vec4 vColor;\n" +
             "uniform vec3 uColor;\n" +
             "uniform float uOpacity;\n" +
             "uniform vec3 uEmissive;\n" +
@@ -364,7 +408,7 @@ package city
             "    alpha *= t.a;\n" +
             "  }\n" +
             "  if (alpha < uAlphaTest) discard;\n" +
-            "  vec3 albedo = uColor * texel;\n" +
+            "  vec3 albedo = uColor * vColor.rgb * texel;\n" +
             "  vec3 N = normalize(vNormal);\n" +
             "  vec3 V = normalize(cameraPosition - vWorld);\n" +
             "  if (dot(N, V) < 0.0) N = -N;\n" +
@@ -455,7 +499,9 @@ package city
             "uniform mat4 modelViewMatrix;\n" +
             "out vec2 vUV;\n" +
             "out float vDepth;\n" +
+            "out vec4 vColor;\n" +
             "void main() {\n" +
+            "  vColor = vec4(1.0);\n" +
             "  vec4 mv = modelViewMatrix * vec4(aPos, 1.0);\n" +
             "  vDepth = -mv.z;\n" +
             "  vUV = aUV;\n" +
@@ -478,7 +524,37 @@ package city
             "uniform mat4 modelViewMatrix;\n" +
             "out vec2 vUV;\n" +
             "out float vDepth;\n" +
+            "out vec4 vColor;\n" +
             "void main() {\n" +
+            "  vColor = vec4(1.0);\n" +
+            "  vec3 lp = aPos * iSize.xyz;\n" +
+            "  float c = cos(iXform.w);\n" +
+            "  float s = sin(iXform.w);\n" +
+            "  vec3 wp = vec3(iXform.x + lp.x * c + lp.z * s, iXform.y + lp.y, iXform.z - lp.x * s + lp.z * c);\n" +
+            "  vec4 mv = modelViewMatrix * vec4(wp, 1.0);\n" +
+            "  vDepth = -mv.z;\n" +
+            "  vUV = aUV;\n" +
+            "  gl_Position = projectionMatrix * mv;\n" +
+            "}\n";
+
+        // Unlit + instancing + per-instance colour (batch 23): the lamp boxes
+        // (tail / brake / turn / reverse / police bar) carry their own brightness
+        // in iColor: the batch material is one white MeshBasicMaterial and each
+        // instance writes the colour / intensity the reference's shader would.
+        public static const UNLIT_INST_COLOR_VS:String =
+            "#version 300 es\n" +
+            "layout(location = 0) in vec3 aPos;\n" +
+            "layout(location = 2) in vec2 aUV;\n" +
+            "layout(location = 3) in vec4 iXform;\n" +
+            "layout(location = 4) in vec4 iSize;\n" +
+            "layout(location = 5) in vec4 iColor;\n" +
+            "uniform mat4 projectionMatrix;\n" +
+            "uniform mat4 modelViewMatrix;\n" +
+            "out vec2 vUV;\n" +
+            "out float vDepth;\n" +
+            "out vec4 vColor;\n" +
+            "void main() {\n" +
+            "  vColor = iColor;\n" +
             "  vec3 lp = aPos * iSize.xyz;\n" +
             "  float c = cos(iXform.w);\n" +
             "  float s = sin(iXform.w);\n" +
@@ -494,6 +570,7 @@ package city
             "precision highp float;\n" +
             "in vec2 vUV;\n" +
             "in float vDepth;\n" +
+            "in vec4 vColor;\n" +
             "uniform vec3 uColor;\n" +
             "uniform float uOpacity;\n" +
             "uniform float uAlphaTest;\n" +
@@ -515,7 +592,7 @@ package city
             // be set -- as_shader_set_uniform_vec would throw ArgumentError 2008).
             "out vec4 fragColor;\n" +
             "void main() {\n" +
-            "  vec3 color = uColor;\n" +
+            "  vec3 color = uColor * vColor.rgb;\n" +
             "  float alpha = uOpacity;\n" +
             "  if (uHasMap != 0) {\n" +
             "    vec4 t = texture(uMap, vUV);\n" +
@@ -560,7 +637,8 @@ package city
                     // E6 instancing: a geometry carrying the per-instance streams
                     // (DynMesh's unit-box batch) needs the instanced vertex stage.
                     var instanced:Boolean = (mesh.geometry != null && mesh.geometry.getAttribute("iXform") != null);
-                    var mirror:ShaderMaterial = set.mirror(std, instanced);
+                    var vcol:Boolean = (mesh.geometry != null && mesh.geometry.getAttribute("iColor") != null);
+                    var mirror:ShaderMaterial = set.mirror(std, instanced, vcol);
                     if (mirror != null) mesh.material = mirror;
                     return;
                 }
@@ -569,7 +647,8 @@ package city
                 var basic:MeshBasicMaterial = mesh.material as MeshBasicMaterial;
                 if (basic == null) return;
                 var uInst:Boolean = (mesh.geometry != null && mesh.geometry.getAttribute("iXform") != null);
-                var um:ShaderMaterial = set.mirrorBasic(basic, uInst);
+                var uCol:Boolean = (mesh.geometry != null && mesh.geometry.getAttribute("iColor") != null);
+                var um:ShaderMaterial = set.mirrorBasic(basic, uInst, uCol);
                 if (um != null) mesh.material = um;
             });
         }

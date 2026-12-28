@@ -87,13 +87,13 @@
 
 | 项 | 参考 | 我们 | 差距 |
 |---|---|---|---|
-| 数量 | `NUM_CARS 200` + `NUM_BUSES 12`，在玩家周围 380 m 循环再生（每帧 ≤4 次） | 2,100 辆 + 密度滑杆 | 数量模型不同 |
-| 车型 | 6 种（taxi/sedan/suv/minivan/pickup/van）+ 公交 XD40（12.1 m）；放样车身（~45 截面） | 盒 + 梯形座舱 + 圆柱轮，3 配色 | 造型 |
-| 配色/特殊 | 每车型 8–12 色板；NYPD 4 辆、boro cab 8 辆；出租车顶灯（广告/车牌 `7Y48`） | 黄/白/蓝 3 色，出租车顶灯有 | 缺 |
-| 行为 | 边-车道坐标 + 三次贝塞尔转向；IDM；红绿灯（`signalPhase`）与横街让行；左转等待；MOBIL 变道；弯道限速；避让玩家（2.2 s 预测）；碰撞/打滑/双闪 | 单车道直线 + 跟车 + 玩家碰撞减速 | 系统级重写 |
-| 高速车流 | 滨河高速 4 车道 × 2 条，每 24–74 m 一辆，IDM | 无 | 缺 |
-| 灯光 | 头灯 96 聚光 + 28 高速 + 尾灯/刹车/转向灯/警灯红蓝频闪 | 自发光灯条（头/尾）+ 出租车顶灯 | 缺转向灯/警灯 |
-| 玩家车 | 放样出租车 + 车门贴花 + 车牌 + 独立物理（`CAR_DRIVE`）+ 车灯 | 用 AI 车队的一辆 + 自写驾驶（15 批） | 近似 |
+| 数量 | `NUM_CARS 200` + `NUM_BUSES 12`，在玩家周围 380 m 循环再生（每帧 ≤4 次） | **已对齐**（23 批）：`CAR_COUNT 200` / `BUS_COUNT 12`、`VEHICLE_RADIUS 380`、`NEAR_RADIUS 350`、每帧 4 次再生 / 12 试 / 100 m 最小半径、跳位 >140 m 归零 | — |
+| 车型 | 6 种（taxi/sedan/suv/minivan/pickup/van）+ 公交 XD40（12.1 m）；放样车身（~45 截面） | 6 种 + 公交；`BODY_SPECS` 尺寸；车体盒 + 梯形座舱 + 车顶盖 + 厢货货箱 / 公交裙边 + 圆柱轮（`DynMesh` 7 条批） | 放样车身 / 轮辐 / 座舱内饰 → §4 |
+| 配色/特殊 | 每车型 8–12 色板；NYPD 4 辆、boro cab 8 辆；出租车顶灯（广告/车牌 `7Y48`） | **已对齐**（23 批）：`styles()` 色板逐项、`iColor` 逐实例颜色、双色车顶、隐私玻璃、NYPD 4 辆（白 + 深轮毂 + 蓝条）、boro 绿 8 辆、出租黄 `0xffbe14` + 顶灯、公交 4 涂装 | 车牌 `7Y48` / livery 贴花 → §4 |
+| 行为 | 边-车道坐标 + 三次贝塞尔转向；IDM；红绿灯（`signalPhase`）与横街让行；左转等待；MOBIL 变道；弯道限速；避让玩家（2.2 s 预测）；碰撞/打滑/双闪 | **已对齐**（23 批）：`RoadNetwork`（277 交叉 / 218 信号）+ `Traffic`（IDM / `mayEnter` / MOBIL / 占位池 / 弯道限速 / 避让 / 再生） | 车-车 / 车-人刚体接触 → §4 |
+| 高速车流 | 滨河高速 4 车道 × 2 条，每 24–74 m 一辆，IDM | 无（本 fixture 没有高速） | 缺（第 28 批全岛高速） |
+| 灯光 | 头灯 96 聚光 + 28 高速 + 尾灯/刹车/转向灯/警灯红蓝频闪 | **已对齐灯态**（23 批）：自发光灯箱（头 L/R、尾 L/R、转向 ×4、出租车顶灯、公交目的地牌、警灯红/蓝），刹车 / 0.8 s 转向灯 / `shaken` 双闪 / 警灯 `fract(t*1.75+phase*0.61803)` | 实灯（SpotLight / PointLight）→ §4 |
+| 玩家车 | 放样出租车 + 车门贴花 + 车牌 + 独立物理（`CAR_DRIVE`）+ 车灯 | 仍用 AI 车队的一辆（`V` 摘出 / 放回最近车道）；`hitTraffic` 碰到前车停住 | 近似（独立玩家物理 → §4） |
 
 ### 2.5 行人
 
@@ -166,7 +166,7 @@
 | **20** ✅ | 街面物件（二） | 路名牌贴图、信号杆整套 + 行人信号 + 信号时钟（`signalPhase/walkSignal`）、cobra 头/铸铁路灯区分（1,358 + 3,879）、消防栓 §6 重布、god ray ×6（长椅/花池 → 28） | 19 |
 | **21** ✅ | 立面系统 | 5 样式按年代（mulberry32 首抽逐位复刻，2258/489/308/178/151）+ 每样式 256×512 立面/夜间 tile（砖 0.24×0.56、6 层腰线、窗 50 %×58 %、AC 12 %、亮窗 ×0.62/0.65 + warmth）；屋顶檐口 7000 / HVAC 1149 / 脚手架 196 实例；消防梯跟样式；canyon AO / 视差室内 / 转角石垛 / 水塔三部件 → §4 | — |
 | **22** ✅ | 光照预设与调色 | 4 预设精确常量 + 2 s 混合过渡（`LightPresets` / `SkyRig.applyLightState`）；光/半球/天穹/雾/interiorGlow/湿路/探针映射（`City.setInteriorGlow`）；`P` 键 + 面板 CLOCK 四按钮；LOOK 的 exposure 折进标定常数，对比/饱和/平衡/暗角/bloom 登记 §4 | 21 |
-| 23 | 车辆系统 | 200 车 + 12 公交（循环再生、IDM、路口转向、红绿黄灯/让行、变道、6 车型 + 公交、警车/boro、转向灯/警灯） | 20（信号） |
+| **23** ✅ | 车辆系统 | 200 车 + 12 公交（循环再生、IDM、路口转向、红绿黄灯/让行、变道、6 车型 + 公交、警车/boro、转向灯/警灯）；`iColor` 逐实例颜色；`RoadNetwork` 277 交叉 / 218 信号 + 贝塞尔连接线；动态灯 / SAT 接触 / 放样车身 / 高速 → §4 | 20（信号） |
 | 24 | 行人 | 分节人体（大腿/小腿/脚/上臂/前臂/手/躯干/头/发）+ 步态 + 过街/避让/交谈 + 撞倒 ragdoll | 23 |
 | 25 | 控制与相机 | 4 模式（走/车/自行车/直升机）+ 3 跟随 + 8 场景 + 传送 9 处 + orbit 参数 + 键位（1–0, V, M, H, N, B） | 23 |
 | 26 | UI/地图/加载 | HUD 布局对齐、小地图 288×184（街名/路线/箭头/FOV）、全屏地图（缩放/平移/搜索/传送）、传送 popover | 25 |
@@ -180,6 +180,8 @@
 **批次 21 完成记录（2026-12-29）**：5 样式按年代逐位复刻（`CityBuilder.facadeStyle` + AS3 版 mulberry32，计数 2258/489/308/178/151 与 `temp/b21-count.cjs` 相等）；每样式 256×512 立面 tile + 夜间 tile（砖石 2 开间×6 层：跑马砖 0.24×0.56、顶格腰线、窗 50 %×58 %、过梁/窗台/中梃、约 12 % AC；幕墙 2 开间×4 层：mullion 0.075 / spandrel 0.20 / 天空渐变 / 1/3 邻楼倒影；夜间亮窗 `litProbability × 0.62` / `× 0.65` + warmth）；屋顶檐口 7000 实例、HVAC 1149、脚手架 196；消防梯跟样式。静态网格 89 → 93、原生材质 76 → 80、遮挡体 51 → 55（16 instanced）。canyon 天空 AO / 视差室内 / 远景聚簇亮窗 / 转角石垛与压顶 / 水塔三部件记入 §4。
 
 **批次 22 完成记录（2026-12-29）**：4 套 TIME_PRESETS 与 4 套 LOOK 原值进 `LightPresets`；`blendStates` 照参考（线性标量/颜色、`skyExposure` 对数、方向 slerp、日月切换 |1−2t| 淡出淡入）；`NycM36` 2 s `t*t*(3−2t)` 过渡；`SkyRig.applyLightState` 映射主光（×0.47）/ 半球光（拆 Ambient + fill，`hemiK` 夜间抬升）/ 天穹渐变 + 夜光层 / 雾（density 缩放 near/far）；`City.setInteriorGlow` 让窗按 `uInteriorGlow` 线性、路灯/灯池/god ray 走 24 h 曲线；`roadWetness` → `reflectStrength`、`envIntensity` → `probeStrength`；`P` 键 + 面板 CLOCK 四按钮（滑杆/`[`/`]`/`N` 退出预设）。顺带删掉 `City.as` 第 20 批遗留的重复 `godRays` 块。屏幕空间 LOOK（对比/饱和/平衡/暗角/bloom）、Preetham skyExposure、`canyonBounce` consumer 记入 §4。
+
+**批次 23 完成记录（2026-12-29）**：逐实例颜色 `iColor` 成为统一通路（`CityNative.VS_INSTANCED_COLOR` / `UNLIT_INST_COLOR_VS`，`FS`/`UNLIT_FS` 乘 `vColor.rgb`；`CityBuilder` 旧批次补白色流、`DynMesh.colorAt`）。新 `TrafficTypes.as`（TVeh/TRoadEdge/TRoadNode/TRoadCurve/TRoadMove/TOcc）、`RoadNetwork.as`（节点 = 大道×横街 277 交叉，其中 218 个信号来自 `City.signalNodes`；`otherHalf + CROSSWALK 2.5` 收边；参考 `laneOffsets` / 横街双车道规则；move + 车道映射；三次贝塞尔连接线 + 17 点弧长 LUT + 曲率）、`TrafficRender.as`（7 条 `DynMesh` 逐实例颜色；灯箱色经 `ACES(exposure 1.30)` + sRGB）、`Traffic.as` 重写（~2100 行：IDM、`mayEnter` 让行、MOBIL 变道、占位池、玩家避让、再生、灯态；行人钩子 `pedestrianOn`/`pedsOut` 暂 stub `false` 待 24 批）。`Array.sort(callback)` 不可用 ⇒ 插入排序。长跑 70 s：`placed=212` 恒定、`nan=0`、`blk=0`，`wait` 随 60 s 信号周期起伏无死锁。动态灯（96 聚光 + 6 点光）、车-车/车-人 SAT 接触与撞车双闪、放样车身 / livery / 轮辐 / 内饰、90 m proxy LOD、接触阴影平面、火花、高速车流记入 §4。
 
 ---
 
@@ -207,3 +209,9 @@
 | 屏幕空间 LOOK（`LOOKS` 的 exposure / contrast 绕 0.18 / saturation / balance split-tone / vignette 0.12 / bloom 0.35 分辨率 + 阈值 + 模糊） | 本渲染器是直接呈现（`CityNative.FS` 内 ACES），没有后期 RT 链；22 批把 4 套 LOOK 原值收进 `LightPresets`，exposure 通过 `SUN_K` / `hemiK` 标定折进光常量，`toneMappingExposure` 保持 1.30（批 22 登记） |
 | Preetham `skyExposure` 物理亮度窗（twilight 6.0 / midnight 0.022 的对数过渡） | 无 Preetham 天空，天穹是位图渐变；22 批把 `skyExposure` 保留在状态对象并对数插值，但天穹按 `skyTop/skyHorizon` 常量化（批 22 登记） |
 | `canyonBounce`（预设的街谷反弹光量 0.52/0.58/0.32/0.18） | 状态对象保留该值；本渲染器没有间接反弹项可乘（ HemisphereLight fill 的 ground 色承担等效作用）（批 22 登记） |
+| 车辆动态灯（96 盏头灯 SpotLight + 28 盏高速 + 6 盏警灯 PointLight） | 原生通道 loose uniform 无数组 / 结构化缓冲；23 批改为自发光灯箱（头 / 尾 / 转向 / 警灯 / 顶灯 / 目的地牌），车灯不再照亮路面（批 23 登记） |
+| 车-车 / 车-人 SAT 刚体接触（推挤、打转、撞车双闪计时） | 23 批不做刚体接触；驾驶模式碰前车即停（`hitTraffic` 有向盒重叠），AI 车间只靠占位池与 IDM 不重叠（批 23 登记） |
+| 放样车身（~45 截面）、livery 贴花、轮辐、座舱内饰、车牌 `7Y48` | 本 kit 无放样几何与 TSL 车漆着色器；23 批用 `BODY_SPECS` 尺寸的盒 + 梯形座舱 + 车顶盖重建，车牌 / 贴花只做纯色（批 23 登记） |
+| 90 m proxy LOD、车底接触阴影平面、碰撞火花 | 无代理网格通道 / 无粒子系统；23 批车辆始终画全细节，阴影走 `CityShadow` 实例化遮挡（批 23 登记） |
+| 高速车流（滨河高速 4 车道 × 2 条，每 24–74 m 一辆，IDM） | 本 fixture 只有中城网格，没有高速数据；随第 28 批全岛数据（`boroughs.js` 高速）一起做 |
+| 玩家车独立物理（`CAR_DRIVE` 放样出租车 + 车门贴花 + 车牌 + 独立约束） | 仍复用 AI 车队的一辆，走 `Traffic.drivePlayerCar` 简化驾驶（速度 / 转向 / 前车停）；独立玩家物理与车辆接触一并另排（批 23 登记） |
