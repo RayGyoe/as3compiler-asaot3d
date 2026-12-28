@@ -58,7 +58,8 @@
 
 `apps/` 里的 demo 可以一次编成静态站点，带左侧列表 + `<iframe>` 切换的集合页：
 **https://raygyoe.github.io/as3compiler-asaot3d/**（目录表 **31 条**；2026-12-28 全量验收
-**31/31 PASS**：`build-web.cjs` 31/31、`verify-web.cjs --shots` 31/31，每页 wasm 约 9–12 MB、全站 296.73 MB）
+**31/31 PASS**：`build-web.cjs` 31/31、`verify-web.cjs --shots` 31/31，每页 wasm 约 9–12 MB、全站 296.77 MB；
+帧率 `nyc-m36` 60 fps（WebGL2 vsync 封顶，D300/阶段 502 修掉程序池抖动与每帧重传））
 
 ```bash
 export EMSDK_HOME=../build-tools/skia-src/third_party/externals/emsdk   # 复用 Skia 自带的 3.1.44

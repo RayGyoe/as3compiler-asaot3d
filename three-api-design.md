@@ -6054,6 +6054,14 @@ E 组只落了高层 kit 类（§50.6 第 7 项），E1–E6 是 vendor/编译�
   表提到 64（对齐 D3D12）后 web 的 nyc-m36 整座城正常上屏（`[CityProbe]`/`[CityReflection]` 两行日志都在、
   截图有 2771 种颜色）；`tools/verify-web.cjs` 补「stdout 含 `Stage3DApp frame error` 不得 PASS」。细节见
   `../as3compiler/docs/zh-cn/native-shader.md` §6.25.6。
+- **D300 · WebGL2 臂性能 2.7 → 60 fps（阶段五百零二，`as3compiler` 侧两处）**：第一次量 web 帧率发现
+  `nyc-m36` 只有 **2.7 fps**（原生 59.6）—— ① 程序池 `S3D_MAX_PROGRAMS` web/Metal 仍是 16，而 nyc 一帧
+  94 个活程序（55 native + 39 mirrored）⇒ LRU 抖动、每 draw 重 link（~5 s 1754 次 `glCreateProgram`）；
+  ② WebGL2 两个 seam 一直「no caching on this arm」，每 draw 反交错 + 整段 `glBufferData`（~10 s 14 万次）。
+  修法：池 16 → 128；把 D3D12 的流/索引缓存键语义（指针 + serial + 签名）搬到 GL（`S3DWebVbc` /
+  `S3DWebIbc` + `vboScratch[]` / `iboScratch`）。结果：**60.2 fps**（worst gap 17 ms），`glBufferData`
+  141817 → 7882，`endtime-m37` 33 → 60；web 31/31 PASS，9 个抽样 demo 全 60 fps。细节见
+  `../as3compiler/docs/zh-cn/native-shader.md` §6.25.7 / §6.25.8。
 - **方法记录**：emsdk 一直都在 `../build-tools/skia-src/third_party/externals/emsdk`（3.1.44，自带 node 16 /
   python 3.9），把 `EMSDK_HOME` 指过去即可（`../as3compiler/docs/zh-cn/html5-web.md` §7 早就这么写）；
   本轮之前「本机没有 emsdk ⇒ web 臂无从验证」的口径是错的，已改。
