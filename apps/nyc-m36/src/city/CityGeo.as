@@ -405,6 +405,157 @@ package city
             }
         }
 
+        // Tapered upright cylinder without caps (radius r0 at the base, r1 at the
+        // top). addPrism has one radius; the reference's hydrant is
+        // CylinderGeometry(0.22, 0.26, 0.85, 8) -- wider at the base -- and the
+        // carts' condiment bottles are (0.055, 0.065, 0.21, 6).
+        public function addCyl(x:Number, z:Number, y0:Number, y1:Number,
+                               r0:Number, r1:Number, sides:int):void
+        {
+            if (sides < 3 || y1 - y0 < 0.02) return;
+            var i:int;
+            var slope:Number = (r0 - r1) / (y1 - y0);
+            var nl:Number = Math.sqrt(1 + slope * slope);
+            for (i = 0; i < sides; i++)
+            {
+                var a0:Number = i * Math.PI * 2 / sides;
+                var a1:Number = (i + 1) * Math.PI * 2 / sides;
+                var c0:Number = Math.cos(a0), s0:Number = Math.sin(a0);
+                var c1:Number = Math.cos(a1), s1:Number = Math.sin(a1);
+                var nx:Number = Math.cos((a0 + a1) * 0.5) / nl;
+                var ny:Number = slope / nl;
+                var nz:Number = Math.sin((a0 + a1) * 0.5) / nl;
+                this._ensure(4);
+                var b:int = this._pos.length / 3;
+                this._push(x + c0 * r0, y0, z + s0 * r0, nx, ny, nz, 0, 0);
+                this._push(x + c1 * r1, y1, z + s1 * r1, nx, ny, nz, 1, 1);
+                this._push(x + c1 * r0, y0, z + s1 * r0, nx, ny, nz, 1, 0);
+                this._push(x + c0 * r1, y1, z + s0 * r1, nx, ny, nz, 0, 1);
+                this._idx.push(b, b + 1, b + 2, b, b + 3, b + 1);
+            }
+        }
+
+        // A short cylinder whose axis runs along world X: the food cart wheel is
+        // CylinderGeometry(0.22, 0.22, 0.12, 8).rotateZ(PI/2). Both end caps are
+        // emitted because a wheel is read end-on from the kerb.
+        public function addWheelX(cx:Number, cy:Number, cz:Number, radius:Number,
+                                  length:Number, sides:int):void
+        {
+            if (sides < 3) return;
+            var h:Number = length * 0.5;
+            var i:int;
+            for (i = 0; i < sides; i++)
+            {
+                var a0:Number = i * Math.PI * 2 / sides;
+                var a1:Number = (i + 1) * Math.PI * 2 / sides;
+                var y0:Number = Math.cos(a0) * radius, z0:Number = Math.sin(a0) * radius;
+                var y1:Number = Math.cos(a1) * radius, z1:Number = Math.sin(a1) * radius;
+                var ny:Number = Math.cos((a0 + a1) * 0.5);
+                var nz:Number = Math.sin((a0 + a1) * 0.5);
+                this._quad(cx - h, cy + y0, cz + z0,
+                           cx - h, cy + y1, cz + z1,
+                           cx + h, cy + y1, cz + z1,
+                           cx + h, cy + y0, cz + z0,
+                           0, ny, nz);
+                // end caps: fan, normal straight out of the wheel
+                this._ensure(6);
+                var c:int = this._pos.length / 3;
+                this._push(cx - h, cy, cz, -1, 0, 0, 0.5, 0.5);
+                this._push(cx - h, cy + y0, cz + z0, -1, 0, 0, 0, 0);
+                this._push(cx - h, cy + y1, cz + z1, -1, 0, 0, 0, 0);
+                this._idx.push(c, c + 1, c + 2);
+                c = this._pos.length / 3;
+                this._push(cx + h, cy, cz, 1, 0, 0, 0.5, 0.5);
+                this._push(cx + h, cy + y0, cz + z0, 1, 0, 0, 0, 0);
+                this._push(cx + h, cy + y1, cz + z1, 1, 0, 0, 0, 0);
+                this._idx.push(c, c + 1, c + 2);
+            }
+        }
+
+        // Half a sphere: the subway entrance's globe lamp is two hemispheres
+        // (SphereGeometry(0.23, 8, 2, 0, 2PI, 0, PI/2) and its mirror) so the green
+        // crown and the cream globe can carry different colours.
+        public function addDome(cx:Number, cy:Number, cz:Number, radius:Number,
+                                sides:int, rings:int, upper:Boolean):void
+        {
+            if (sides < 3 || rings < 1) return;
+            var r:int;
+            var i:int;
+            var t0:Number = upper ? 0 : Math.PI * 0.5;
+            var t1:Number = upper ? Math.PI * 0.5 : Math.PI;
+            for (r = 0; r < rings; r++)
+            {
+                var ta:Number = t0 + (t1 - t0) * r / rings;
+                var tb:Number = t0 + (t1 - t0) * (r + 1) / rings;
+                var sa:Number = Math.sin(ta), ca:Number = Math.cos(ta);
+                var sb:Number = Math.sin(tb), cb:Number = Math.cos(tb);
+                for (i = 0; i < sides; i++)
+                {
+                    var p0:Number = i * Math.PI * 2 / sides;
+                    var p1:Number = (i + 1) * Math.PI * 2 / sides;
+                    var c0:Number = Math.cos(p0), s0:Number = Math.sin(p0);
+                    var c1:Number = Math.cos(p1), s1:Number = Math.sin(p1);
+                    var tm:Number = (ta + tb) * 0.5;
+                    var pm:Number = (p0 + p1) * 0.5;
+                    this._quad(cx + radius * sa * c0, cy + radius * ca, cz + radius * sa * s0,
+                               cx + radius * sa * c1, cy + radius * ca, cz + radius * sa * s1,
+                               cx + radius * sb * c1, cy + radius * cb, cz + radius * sb * s1,
+                               cx + radius * sb * c0, cy + radius * cb, cz + radius * sb * s0,
+                               Math.sin(tm) * Math.cos(pm), Math.cos(tm), Math.sin(tm) * Math.sin(pm));
+                }
+            }
+        }
+
+        // Flat annulus facing +Y: the cast-iron tree grate is
+        // RingGeometry(0.24, 0.82, 12, 1).rotateX(-PI/2). uv spans the unit square
+        // over the outer diameter, so CityTextures.grate's radial slots line up
+        // with metres of the same pattern.
+        public function addRing(x:Number, z:Number, r0:Number, r1:Number,
+                                y:Number, sides:int):void
+        {
+            if (sides < 3 || r1 <= r0) return;
+            var i:int;
+            var inv:Number = 0.5 / r1;
+            for (i = 0; i < sides; i++)
+            {
+                var a0:Number = i * Math.PI * 2 / sides;
+                var a1:Number = (i + 1) * Math.PI * 2 / sides;
+                var c0:Number = Math.cos(a0), s0:Number = Math.sin(a0);
+                var c1:Number = Math.cos(a1), s1:Number = Math.sin(a1);
+                this._ensure(4);
+                var b:int = this._pos.length / 3;
+                this._push(x + c0 * r0, y, z + s0 * r0, 0, 1, 0, 0.5 + c0 * r0 * inv, 0.5 + s0 * r0 * inv);
+                this._push(x + c0 * r1, y, z + s0 * r1, 0, 1, 0, 0.5 + c0 * r1 * inv, 0.5 + s0 * r1 * inv);
+                this._push(x + c1 * r1, y, z + s1 * r1, 0, 1, 0, 0.5 + c1 * r1 * inv, 0.5 + s1 * r1 * inv);
+                this._push(x + c1 * r0, y, z + s1 * r0, 0, 1, 0, 0.5 + c1 * r0 * inv, 0.5 + s1 * r0 * inv);
+                // (inner i, outer i+1, outer i) is the CCW order seen from +Y.
+                this._idx.push(b, b + 2, b + 1, b, b + 3, b + 2);
+            }
+        }
+
+        // One free triangle with its own face normal (the food cart's striped
+        // canopy is 8 flat fan wedges + valance; the reference uses
+        // computeVertexNormals on a non-indexed buffer, which is this).
+        public function addTri(ax:Number, ay:Number, az:Number,
+                               bx:Number, by:Number, bz:Number,
+                               cx:Number, cy:Number, cz:Number):void
+        {
+            var ux:Number = bx - ax, uy:Number = by - ay, uz:Number = bz - az;
+            var vx:Number = cx - ax, vy:Number = cy - ay, vz:Number = cz - az;
+            var nx:Number = uy * vz - uz * vy;
+            var ny:Number = uz * vx - ux * vz;
+            var nz:Number = ux * vy - uy * vx;
+            var l:Number = Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (l < 1e-9) return;
+            nx /= l; ny /= l; nz /= l;
+            this._ensure(3);
+            var b:int = this._pos.length / 3;
+            this._push(ax, ay, az, nx, ny, nz, 0, 0);
+            this._push(bx, by, bz, nx, ny, nz, 1, 0);
+            this._push(cx, cy, cz, nx, ny, nz, 1, 1);
+            this._idx.push(b, b + 1, b + 2);
+        }
+
         // ----------------------------------------------------------------- chunks
 
         // Close the current chunk and start a new one. Called by _ensure when the

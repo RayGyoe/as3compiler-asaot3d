@@ -17,7 +17,10 @@
 package city
 {
     import flash.display.BitmapData;
+    import flash.geom.Matrix;
     import flash.geom.Rectangle;
+    import flash.text.TextField;
+    import flash.text.TextFormat;
 
     import asaot.three.textures.Texture;
 
@@ -943,6 +946,214 @@ package city
             var g:int = int(ag + (bg - ag) * t);
             var bl:int = int(ab + (bb - ab) * t);
             return (r << 16) | (g << 8) | bl;
+        }
+
+        // ---- batch 19: street prop art -------------------------------------
+
+        // The subway entrance atlas: the reference paints ONE 1024x1024 canvas
+        // (street-props.js:102-118) and maps six planes into it with atlasPlane():
+        // the green rail decal above the posts, the painted stairwell (the sidewalk
+        // stays intact), the dark side bands, and the black "Subway" sign with its
+        // white rule. Canvas fills and the linear gradient become fillRect rows
+        // here; the lettering is a real TextField drawn through BitmapData.draw.
+        public static function subwayAtlas():Texture
+        {
+            var W:int = 1024;
+            var bmp:BitmapData = new BitmapData(W, W, true, 0x00000000);
+            // fillRect on a TRANSPARENT BitmapData takes the colour's own alpha
+            // (BitmapData_fillRect: a = color >> 24), so every fill here carries
+            // 0xFF000000 -- the atlas background stays alpha 0 for alphaTest 0.1.
+            var green:uint = 0xff254938;
+            var x:int;
+            for (x = 12; x < W; x += 32)
+            {
+                bmp.fillRect(new Rectangle(x, 0, 5, 256), green);
+            }
+            bmp.fillRect(new Rectangle(0, 57, W, 5), green);
+            bmp.fillRect(new Rectangle(0, 211, W, 5), green);
+
+            // Stairwell: linear gradient 272 -> 752 (#090d0c, .45 #252b2a, 1 #6b706c)
+            // clipped to the rect (0, 264, 504, 496).
+            var y:int;
+            for (y = 264; y < 760; y += 2)
+            {
+                bmp.fillRect(new Rectangle(0, y, 504, 2), _stairRow(y));
+            }
+            // 15 treads: dark 5 px (alpha .8 -> .45) + light 2 px (alpha .015 -> .183),
+            // each composited over whatever the row already holds.
+            var i:int;
+            for (i = 0; i < 15; i++)
+            {
+                var ty:Number = 290 + Math.pow(i / 14, 1.4) * 449;
+                var inset:Number = 96 - i / 14 * 82;
+                var ix:int = int(inset);
+                var tw:int = int(504 - inset * 2);
+                var j:int;
+                var a:Number = 0.8 - i * 0.025;
+                for (j = 0; j < 5; j++)
+                {
+                    var yy:int = int(ty) + j;
+                    if (yy < 264 || yy >= 760) continue;
+                    bmp.fillRect(new Rectangle(ix, yy, tw, 1),
+                                 0xff000000 | mixColor(uint(bmp.getPixel32(250, yy)) & 0xffffff, 0x080d0b, a));
+                }
+                a = 0.015 + i * 0.012;
+                for (j = 5; j < 7; j++)
+                {
+                    yy = int(ty) + j;
+                    if (yy < 264 || yy >= 760) continue;
+                    bmp.fillRect(new Rectangle(ix, yy, tw, 1),
+                                 0xff000000 | mixColor(uint(bmp.getPixel32(250, yy)) & 0xffffff, 0xd2d7cd, a));
+                }
+            }
+            // Dark side bands: trapezoids (0,264)-(105,264)-(14,760)-(0,760) and mirror.
+            var sideCol:uint = 0xff18201c;
+            for (y = 264; y < 760; y++)
+            {
+                var wl:int = int(105 + (14 - 105) * (y - 264) / (760 - 264));
+                bmp.fillRect(new Rectangle(0, y, wl, 1), sideCol);
+                bmp.fillRect(new Rectangle(504 - wl, y, wl, 1), sideCol);
+            }
+
+            // Sign panel: #111615 plate, #f2f1e8 rule, "Subway" bold 70 centred.
+            bmp.fillRect(new Rectangle(520, 264, 504, 108), 0xff111615);
+            bmp.fillRect(new Rectangle(534, 274, 476, 3), 0xfff2f1e8);
+            _drawText(bmp, "Subway", 520, 264, 504, 108, "_sans", 70, true, 0xf2f1e8, 14);
+
+            var tex:Texture = new Texture(bmp);
+            tex.wrapS = Texture.ClampToEdgeWrapping;
+            tex.wrapT = Texture.ClampToEdgeWrapping;
+            tex.magFilter = Texture.LinearFilter;
+            tex.minFilter = Texture.LinearMipmapLinearFilter;
+            tex.generateMipmaps = true;
+            tex.colorSpace = Texture.SRGBColorSpace;
+            return tex;
+        }
+
+        // The food cart's menu board (reference street-props.js:158-190): cream
+        // field, red header band with "HOT DOGS", the green sub-line, then the
+        // painted bun / sausage / mustard squiggle.
+        public static function cartMenu():Texture
+        {
+            var W:int = 512;
+            var H:int = 256;
+            var bmp:BitmapData = new BitmapData(W, H, false, 0xeee8d2);
+            bmp.fillRect(new Rectangle(0, 0, W, 75), 0xb62920);
+            _drawText(bmp, "HOT DOGS", 0, 0, W, 75, "_sans", 55, true, 0xfff5dc, 6);
+            _drawText(bmp, "HALAL • PRETZELS", 0, 87, W, 48, "_sans", 35, true, 0x41634b, 0);
+            _roundRect(bmp, 144, 158, 224, 58, 29, 0xd79a47);
+            _roundRect(bmp, 151, 173, 210, 29, 14, 0x934121);
+            // mustard: 5 px stroke of y = 187 + sin(x * 0.12) * 7, one sample per 7 px
+            var x:int;
+            for (x = 165; x <= 347; x++)
+            {
+                var xa:int = 165 + ((x - 165) / 7) * 7;
+                var y0:Number = 187 + Math.sin(xa * 0.12) * 7;
+                var y1:Number = 187 + Math.sin((xa + 7) * 0.12) * 7;
+                var yf:Number = y0 + (y1 - y0) * ((x - xa) / 7);
+                bmp.fillRect(new Rectangle(x, int(yf - 2.5 + 0.5), 1, 5), 0xefd551);
+            }
+            var tex:Texture = new Texture(bmp);
+            tex.wrapS = Texture.ClampToEdgeWrapping;
+            tex.wrapT = Texture.ClampToEdgeWrapping;
+            tex.magFilter = Texture.LinearFilter;
+            tex.minFilter = Texture.LinearMipmapLinearFilter;
+            tex.generateMipmaps = true;
+            tex.colorSpace = Texture.SRGBColorSpace;
+            return tex;
+        }
+
+        // Cast-iron tree grate. The reference's createTreeGrateMaterial is a
+        // world-space procedural fill (tsl-materials.js:2000-2003):
+        //   slots = smoothstep(0.35, 0.52, fract(r * 11))
+        //   ribs  = smoothstep(0.25, 0.45, abs(sin(x*14) * cos(z*14)))
+        //   mix(0x141312, 0x3b3936, max(slots, ribs))
+        // There are no vertex colours here, so the same three lines are baked into
+        // a 64 px bitmap sampled through the ring's uv, which CityGeo.addRing spans
+        // over the outer diameter (1.64 m) in metres of the same pattern.
+        public static function grate():Texture
+        {
+            var S:int = 64;
+            var span:Number = 1.64;
+            var bmp:BitmapData = new BitmapData(S, S, false, 0x141312);
+            var j:int;
+            var i:int;
+            for (j = 0; j < S; j++)
+            {
+                var wz:Number = (j + 0.5) / S * span - span * 0.5;
+                for (i = 0; i < S; i++)
+                {
+                    var wx:Number = (i + 0.5) / S * span - span * 0.5;
+                    var r:Number = Math.sqrt(wx * wx + wz * wz);
+                    var slots:Number = _sstep(0.35, 0.52, r * 11 - Math.floor(r * 11));
+                    var ribs:Number = _sstep(0.25, 0.45, Math.abs(Math.sin(wx * 14) * Math.cos(wz * 14)));
+                    var t:Number = slots > ribs ? slots : ribs;
+                    bmp.fillRect(new Rectangle(i, j, 1, 1), mixColor(0x141312, 0x3b3936, t));
+                }
+            }
+            var tex:Texture = new Texture(bmp);
+            tex.wrapS = Texture.ClampToEdgeWrapping;
+            tex.wrapT = Texture.ClampToEdgeWrapping;
+            tex.magFilter = Texture.LinearFilter;
+            tex.minFilter = Texture.LinearMipmapLinearFilter;
+            tex.generateMipmaps = true;
+            tex.colorSpace = Texture.SRGBColorSpace;
+            return tex;
+        }
+
+        // One centred line of text rasterised into a bitmap (the route Starling's
+        // TrueTypeCompositor uses: BitmapData.draw(TextField)). `dy` shifts the
+        // block down so the baseline lands where the canvas fillText put it.
+        private static function _drawText(bmp:BitmapData, text:String, x:int, y:int,
+                                          w:int, h:int, font:String, size:int,
+                                          bold:Boolean, color:uint, dy:int):void
+        {
+            var tf:TextField = new TextField();
+            tf.width = w;
+            tf.height = h;
+            var fmt:TextFormat = new TextFormat(font, size, color, bold);
+            fmt.align = "center";
+            tf.defaultTextFormat = fmt;
+            tf.text = text;
+            bmp.draw(tf, new Matrix(1, 0, 0, 1, x, y + dy));
+        }
+
+        // BitmapData has no roundRect (that is Graphics-only in AIR), so the two
+        // rounded bars of the hot-dog drawing are row spans computed from the
+        // corner radius.
+        private static function _roundRect(bmp:BitmapData, x:int, y:int, w:int, h:int,
+                                           r:Number, color:uint):void
+        {
+            var row:int;
+            for (row = 0; row < h; row++)
+            {
+                var yy:Number = row + 0.5;
+                var d:Number = 0;
+                if (yy < r) d = r - yy;
+                else if (yy > h - r) d = yy - (h - r);
+                var inset:int = 0;
+                if (d > 0) inset = int(r - Math.sqrt(r * r - d * d) + 0.5);
+                if (w - 2 * inset <= 0) continue;
+                bmp.fillRect(new Rectangle(x + inset, y + row, w - 2 * inset, 1), color);
+            }
+        }
+
+        private static function _sstep(e0:Number, e1:Number, x:Number):Number
+        {
+            var t:Number = (x - e0) / (e1 - e0);
+            if (t < 0) t = 0;
+            if (t > 1) t = 1;
+            return t * t * (3 - 2 * t);
+        }
+
+        // One row of the stairwell gradient (canvas y 272 -> 752).
+        private static function _stairRow(y:int):uint
+        {
+            var t:Number = (y + 1 - 272) / (752 - 272);
+            if (t <= 0) return 0xff090d0c;
+            if (t >= 1) return 0xff6b706c;
+            if (t < 0.45) return 0xff000000 | mixColor(0x090d0c, 0x252b2a, t / 0.45);
+            return 0xff000000 | mixColor(0x252b2a, 0x6b706c, (t - 0.45) / 0.55);
         }
 
         private static function tiled(bmp:BitmapData, wrap:int):Texture

@@ -6119,3 +6119,56 @@ E 组只落了高层 kit 类（§50.6 第 7 项），E1–E6 是 vendor/编译�
   1200 m、`cam.near = 1 / far = 3000` ⇒ 1 个深度单位 = 2999 m，`-0.0012` 就是 **3.6 m**：比它矮的
   遮挡体（车 1.5 / 行人 1.8 / 邮箱 1.25 / 蒸汽筒 2.8 m）全部没影子，建筑（10 m+）不受影响所以多年
   没暴露。调 bias 前先乘 depth span；`-0.0002`（0.6 m）在 400 m 立面（normalBias 0.45 m）上无 acne。
+
+### 53.10 第十九批：街面物件实体化（一）—— 地铁口 / 热狗车 / 树池（D305–D309、R149–R151）
+
+按用户「100% 原样复刻 three.js 版」的指令，先把差距写成 `apps/nyc-m36/docs/threejs-gap.md`（10 域带
+参考 file:line 与常量），再按 §3 的批次依赖顺序施工。本批是参考的 `js/subway-entrances.js` +
+`js/street-props.js` + `js/street-details.js` 里街面物件的第一组。
+
+- **D305 · 差距文档先行、批次按依赖序**：`apps/nyc-m36/docs/threejs-gap.md` §2 逐域（世界数据 / 街面 /
+  立面 / 光照 / 车辆 / 行人 / 后期 / 相机 / UI / 音频 / 性能）列参考常量与 file:line，§3 排 19–28 批
+  （数据 → 渲染层 → 街面 → 系统 → 外围），§4 列出引擎硬边界做不了的 11 项（TSL 节点图、WebGPU SSBO 蒙皮、
+  ~240 聚簇实灯、alphaToCoverage+maskShadowNode、FSR1、PMREM 15 Hz、localStorage、手柄/触屏/web 键、
+  WebAudio HRTF、真 SSR、精确两级联阴影）。「100% 原样」= 同一份数据、同一套常量、同一种行为；
+  TSL 节点图按视觉结果与常量用 GLSL ES 3.00 重写，不逐句翻译；做不了的登记在 §4，不静默降级。
+- **D306 · 纹理 v 方向（R149 的落点）**：本渲染器的纹理 **`v = 1` 是位图的第一行（top）**，three.js 的
+  图集是 bottom-up ⇒ `CityBuilder._plane()` 的 atlas-plane 映射写成 `v = 1 − top − h`（底角）/ `1 − top`
+  （顶角）。实测判据：写反时热狗车的菜单贴图整块倒挂（`temp/b19-cart-crop.png` 之前那版）。
+- **D307 · 街面物件的 Y 基准**：参考把人行道写成 y = 0.22 并在此之上摆物件（井框 −0.39、池沿 0.19、土 0.20…），
+  本应用 `City.SIDEWALK_Y = 0.15` ⇒ `_siteBox` / `_siteDome` / `_atlasPlane` 统一加
+  `City.SIDEWALK_Y − 0.22`（`buildFoodCarts` 里同名 `gy`）。不这样做地铁口顶面在 0.37 悬空 7 cm
+  （第一版截图可见）。
+- **D308 · 透明 BitmapData 的 fillRect 取颜色自身的 alpha（R150）**：`BitmapData_fillRect` 在
+  `transparent == true` 的位图上写 `a = color >> 24`（不透明位图才强制 0xFF）⇒ 图集里所有不透明填充
+  一律要写 `0xff000000 | 0xrrggbb`。不写的结果是 alpha 0：`alphaTest 0.1` 的 `subway-details` 整幅图集
+  被裁掉，整条地铁口只剩井框（第一版截图只剩灰框）。
+- **D309 · 地铁口占位与热狗车站点共用 `occ`**：`subwaySites()` 的结果（6 float/站）既用于建模，也被
+  `_cartFits()` 当作已占用 OBB 拒绝热狗车；顺序与参考一致（先地铁口、再道具）。站点候选不是硬编码
+  坐标而是按参考的螺旋搜索（16 m 街块 / 20 m 建筑 / 12 m 盘 / 0.75 m 网格 / 3×9 包含性），所以 fixture 的
+  136 个调查点落成 135 个入口和 9 个热狗车站（10 个参考 `cartLocations` 里 Flatiron Plaza 映到 z 1280.6，
+  出 950 m 窗）。
+- **R149**：three.js 的 `Texture.flipY` 默认 true（位图第 0 行对应 v = 0），而本渲染器上传的位图第 0 行
+  对应 **v = 1**（GLES 直通臂的 `gl_Position.y` 取反与 RT 顶行在前同源，D250）。所以任何「图集矩形」式
+  uv 重映射（`_plane`）都要 `v = 1 − top − h`。测法：同一张图在两个方向各看一次，字是否正立。
+- **R150**：`BitmapData_fillRect` 在 **transparent** 位图上取 `color` 的 alpha 通道作为写入值（`a = color >> 24`），
+  只有非透明位图才强制 `0xFF`。`BitmapData.draw(TextField)` 产出的也是 straight ARGB（Skia `MakeN32Premul`
+  光栅结果），可作 atlas 源。新增图集凡用 `fillRect` 都要 `0xff000000 | rgb`。
+- **R151**：D3D12 的常量区域预算（`S3D_DRAWS_PER_FRAME`，同时是每帧 `s3d_upload_constants` 的区域数，
+  顶点/片元各一次）会被「一个 80 网格场景画三遍（主 pass + 平面反射 + 阴影视锥）」用超；超了只
+  **打印一次** `constant regions exhausted (512 uploads in one frame) -- reusing the first region`，
+  然后每笔 draw 读区域 0 的陈旧常量（静默错画面，帧时看不出来）。给场景加网格/材质后要搜运行日志有没有这行。
+  as3compiler 阶段五百零三（v0.4.485，`7a11fe6`）把宏 512 → 1024 并加单测 pin。
+- **共同实现**：`CityGeo` 新增 `addCyl(x,z,y0,y1,r0,r1,sides)`（渐细无盖筒，用于消防栓 / 酱瓶）、
+  `addWheelX(cx,cy,cz,radius,length,sides)`（轴沿 X + 两端扇形封盖）、`addDome(cx,cy,cz,radius,sides,rings,upper)`
+  （半球，上半 / 下半分别成网格以配不同材质）、`addRing(x,z,r0,r1,y,sides)`（uv 铺满外径的单位方，给篦子）、
+  `addTri(ax…cz)`（独立面法线，给伞瓣）。`CityTextures` 新增 `subwayAtlas()` / `cartMenu()` / `grate()` 与
+  `_drawText`（TextField+TextFormat 居中）/ `_roundRect` / `_sstep` / `_stairRow`。`CityBuilder` 新增
+  `buildFoodCarts()`（9 站 / 逐件）与被重写的 `buildSubway()`，以及 `_stdMat` / `_siteBox` / `_siteDome` /
+  `_plane` / `_atlasPlane` / `_blockBoxes` / `_ringHas` / `_blockAt` / `_ringDist` / `_inPark2` / `_nearAvenue` /
+  `_nearStreet` / `_obbOverlap`（`subway-entrances.js:30-36` 逐字）/ `_subwayOffsets` / `subwaySites` /
+  `_propSite` / `_cartFits`。
+- **已知可见差异（两处，都记在 README 第十九批）**：① 参考的篦子环（y 0.225）低于土箱顶面（0.315），
+  从上看本来就被盖住，我们保持同一 y；② 我们的 `buildParks()` 把草坪铺到公园环边，参考的内缩成步道 ⇒
+  Bryant Park 里的 1 个入口的楼梯井渐变被草压住。都留待公园细节批次（21 / 28）。
+

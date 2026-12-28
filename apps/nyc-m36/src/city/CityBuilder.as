@@ -116,6 +116,7 @@ package city
             buildTrees(root);
             buildLamps(root);
             buildSubway(root);
+            buildFoodCarts(root);
             buildBillboards(root);
             buildCrown(root);
 
@@ -435,10 +436,11 @@ package city
                         // read as scenery repetition.
                         if ((count % 3) == 0)
                         {
-                            hydro.addPrism(px - tz * 1.0, pz + tx * 1.0, City.SIDEWALK_Y,
-                                           City.SIDEWALK_Y + 0.78, 0.17, 6);
-                            hydro.addPrism(px - tz * 1.0, pz + tx * 1.0, City.SIDEWALK_Y + 0.78,
-                                           City.SIDEWALK_Y + 0.95, 0.11, 6);
+                            // Batch 19: the reference hydrant is
+                            // CylinderGeometry(0.22, 0.26, 0.85, 8) centred at y 0.64,
+                            // i.e. 0.85 m tall standing on the 0.22 m sidewalk.
+                            hydro.addCyl(px - tz * 1.0, pz + tx * 1.0, City.SIDEWALK_Y,
+                                         City.SIDEWALK_Y + 0.85, 0.26, 0.22, 8);
                         }
                         if ((count % 4) == 0)
                         {
@@ -494,8 +496,9 @@ package city
             addChunks(root, greenLens, greenMat, "signal-green", false, false);
 
             var hydrantMat:MeshStandardMaterial = new MeshStandardMaterial();
-            hydrantMat.color.setHex(0x9d2e26);
-            hydrantMat.roughness = 0.75;
+            hydrantMat.color.setHex(0xb8241e);
+            hydrantMat.roughness = 0.5;
+            hydrantMat.metalness = 0.4;
             addChunks(root, hydro, hydrantMat, "hydrants", false, true);
 
             var binMat:MeshStandardMaterial = new MeshStandardMaterial();
@@ -1448,6 +1451,11 @@ package city
         private function buildTrees(root:Group):void
         {
             var trunks:CityGeo = new CityGeo(50000);
+            // Batch 19: kerbside tree pits -- surround, soil bed and (avenues only)
+            // a cast-iron ring grate at the foot of every STREET tree.
+            var pitsCurb:CityGeo = new CityGeo(24000);
+            var pitsSoil:CityGeo = new CityGeo(24000);
+            var grates:CityGeo = new CityGeo(16000);
             // Three leaf variants, so a row of street trees is not a row of clones.
             // Each is one mesh: the palette lives in the generated tile, and a
             // material colour per tree is not available (no vertex colour).
@@ -1462,6 +1470,28 @@ package city
             {
                 var x:Number = Number(trees[i]);
                 var z:Number = Number(trees[i + 1]);
+                // A curbside pit only: the tree must stand on a block, outside every
+                // park, within 5 m of that block's curb ring. The reference snaps
+                // its surveyed street trees onto the sidewalk (placeStreetTrees);
+                // this filter is the same idea on our stride-sampled fixture.
+                var pb:int = _inPark2(x, z) ? -1 : _blockAt(x, z);
+                if (pb >= 0 && _ringDist(_data.blocks[pb] as Array, x, z) <= 5.0)
+                {
+                    // rotation 0 (long axis z) on an avenue, 90 degrees on a cross
+                    // street -- whichever centreline is nearer.
+                    var onAve:Boolean = _nearAvenue(x) <= _nearStreet(z);
+                    if (onAve)
+                    {
+                        pitsCurb.addBox(x, City.SIDEWALK_Y - 0.03, z, 1.7, 0.22, 2.6, 0);
+                        pitsSoil.addBox(x, City.SIDEWALK_Y - 0.02, z, 1.35, 0.23, 2.25, 0);
+                        grates.addRing(x, z, 0.24, 0.82, City.SIDEWALK_Y + 0.005, 12);
+                    }
+                    else
+                    {
+                        pitsCurb.addBox(x, City.SIDEWALK_Y - 0.03, z, 2.6, 0.22, 1.7, 0);
+                        pitsSoil.addBox(x, City.SIDEWALK_Y - 0.02, z, 2.25, 0.23, 1.35, 0);
+                    }
+                }
                 // Deterministic size jitter from the position: same tree, same size.
                 var seed:Number = (x * 12.9898 + z * 78.233) % 6.2831853;
                 // P1: 1.15x taller than the first pass -- a Manhattan street tree
@@ -1540,6 +1570,23 @@ package city
                 foliage.side = MeshStandardMaterial.DoubleSide;
                 addChunks(root, leaves[k], foliage, "leaves" + k, false, true);
             }
+
+            var pitCurbMat:MeshStandardMaterial = new MeshStandardMaterial();
+            pitCurbMat.color.setHex(0x484642);
+            pitCurbMat.roughness = 0.88;
+            addChunks(root, pitsCurb, pitCurbMat, "tree-pit-curb", false, true);
+
+            var pitSoilMat:MeshStandardMaterial = new MeshStandardMaterial();
+            pitSoilMat.color.setHex(0x241c14);
+            pitSoilMat.roughness = 0.96;
+            addChunks(root, pitsSoil, pitSoilMat, "tree-pit-soil", false, true);
+
+            var grateMat:MeshStandardMaterial = new MeshStandardMaterial();
+            grateMat.color.setHex(0xffffff);
+            grateMat.map = CityTextures.grate();
+            grateMat.roughness = 0.68;
+            grateMat.metalness = 0.45;
+            addChunks(root, grates, grateMat, "tree-grate", false, true);
         }
 
         // A foliage quad. The normal is UP, not the quad's own normal: three
@@ -1838,30 +1885,765 @@ package city
             addChunks(root, geo, crown, "crown", false, false);
         }
 
+        // ---- batch 19: subway entrance -----------------------------------------
+        // The reference builds each entrance from createSubwayEntranceParts()
+        // (street-props.js:43-130): a 2.1 x 1.22 x 6.2 frame of grey rails and
+        // green posts, six atlas planes (rail decal, painted stairwell, the
+        // "Subway" sign front and back) and two green/cream globe lamps on one
+        // 2.07 m front post. Placement is subway-entrances.js:createSubwayEntrances
+        // -- the surveyed MTA point is nudged onto a block's sidewalk inside a
+        // 12 m disk, box-collision tested against buildings and earlier entrances,
+        // and yawed to the nearest curb edge.
+        private static const SUB_HW:Number = 1.26;
+        private static const SUB_HL:Number = 3.21;
+
+        private var _subSites:Array = null;
+
         private function buildSubway(root:Group):void
         {
-            var rails:CityGeo = new CityGeo(50000);
-            var holes:CityGeo = new CityGeo(50000);
-            var list:Array = _data.subway;
+            var sites:Array = subwaySites();
+            trace("[CityBuilder] subway: " + sites.length + " of "
+                  + (_data.subway.length / 2) + " MTA entrances fitted");
+            if (sites.length == 0) return;
+
+            var frame:CityGeo = new CityGeo(20000);
+            var greenGeo:CityGeo = new CityGeo(20000);
+            var stepGeo:CityGeo = new CityGeo(4000);
+            var darkGeo:CityGeo = new CityGeo(4000);
+            var details:CityGeo = new CityGeo(12000);
+            var globeTop:CityGeo = new CityGeo(4000);
+            var globeBot:CityGeo = new CityGeo(4000);
+
             var i:int;
-            for (i = 0; i + 1 < list.length; i += 2)
+            for (i = 0; i < sites.length; i++)
             {
-                var x:Number = Number(list[i]);
-                var z:Number = Number(list[i + 1]);
-                rails.addBox(x, City.SIDEWALK_Y + 0.55, z, 2.4, 1.1, 1.6, 0);
-                holes.addBox(x, City.SIDEWALK_Y + 0.1, z, 1.6, 0.1, 1.1, 0);
+                var s:Object = sites[i];
+                // ---- structure (local y = 0 is the sidewalk top)
+                _siteBox(frame, s, 0, -0.39, 0, 2.1, 1.22, 6.2);
+                var sgn:int;
+                for (sgn = -1; sgn <= 1; sgn += 2)
+                {
+                    var rx:Number = sgn * 0.98;
+                    _siteBox(frame, s, rx, 0.285, 0, 0.14, 0.13, 6.2);
+                    _siteBox(greenGeo, s, rx, 1.32, 2.98, 0.09, 2.07, 0.09);
+                    _siteBox(greenGeo, s, rx, 0.84, -2.98, 0.09, 1.12, 0.09);
+                    _siteBox(greenGeo, s, rx, 0.84, 0, 0.09, 1.12, 0.09);
+                    _siteBox(greenGeo, s, rx, 0.46, 0, 0.07, 0.065, 6.02);
+                    _siteBox(greenGeo, s, rx, 1.37, 0, 0.07, 0.065, 6.02);
+                }
+                _siteBox(frame, s, 0, 0.285, -3.03, 1.96, 0.13, 0.14);
+                _siteBox(greenGeo, s, 0, 0.46, -2.98, 2.02, 0.065, 0.07);
+                _siteBox(greenGeo, s, 0, 1.37, -2.98, 2.02, 0.065, 0.07);
+                _siteBox(stepGeo, s, 0, 0.26, 2.98, 1.78, 0.08, 0.24);
+                _siteBox(darkGeo, s, 0, 1.66, -2.98, 1.9, 0.42, 0.09);
+
+                // ---- atlas planes: [left, top, w, h] in uv, the same rects the
+                // reference passes to atlasPlane().
+                _atlasPlane(details, s, 5.94, 0.88, 0, 0.008, 1, 0.234, 0.98, 0.915, 0, 0, Math.PI / 2);
+                _atlasPlane(details, s, 5.94, 0.88, 0, 0.008, 1, 0.234, -0.98, 0.915, 0, 0, Math.PI / 2);
+                _atlasPlane(details, s, 1.88, 0.88, 0, 0.008, 0.316, 0.234, 0, 0.915, -2.98, 0, 0);
+                _atlasPlane(details, s, 1.81, 5.92, 0.008, 0.266, 0.477, 0.469, 0, 0.235, 0, -Math.PI / 2, 0);
+                _atlasPlane(details, s, 1.86, 0.4, 520 / 1024, 264 / 1024, 504 / 1024, 108 / 1024,
+                            0, 1.66, -2.926, 0, 0);
+                _atlasPlane(details, s, 1.86, 0.4, 520 / 1024, 264 / 1024, 504 / 1024, 108 / 1024,
+                            0, 1.66, -3.034, 0, Math.PI);
+
+                // ---- globes: upper half green, lower half cream, radius 0.23
+                for (sgn = -1; sgn <= 1; sgn += 2)
+                {
+                    _siteDome(globeTop, s, sgn * 0.98, 2.57, 2.98, true);
+                    _siteDome(globeBot, s, sgn * 0.98, 2.57, 2.98, false);
+                }
             }
-            if (rails.isEmpty) return;
 
-            var green:MeshStandardMaterial = new MeshStandardMaterial();
-            green.color.setHex(0x2f4f3a);
-            green.roughness = 0.7;
-            green.metalness = 0.2;
-            addChunks(root, rails, green, "subway", false, true);
+            addChunks(root, frame, _stdMat(0x777c78, 0.64, 0.35, false), "subway-frame", true, true);
+            addChunks(root, greenGeo, _stdMat(0x254938, 0.64, 0.35, false), "subway-green", true, true);
+            addChunks(root, stepGeo, _stdMat(0xa5aaa5, 0.64, 0.35, false), "subway-step", true, true);
+            addChunks(root, darkGeo, _stdMat(0x151a18, 0.64, 0.35, false), "subway-dark", true, true);
 
-            var dark:MeshBasicMaterial = new MeshBasicMaterial();
-            dark.color.setHex(0x14161a);
-            addChunks(root, holes, dark, "subway-holes", false, false);
+            var detailMat:MeshStandardMaterial = new MeshStandardMaterial();
+            detailMat.name = "subway-details";
+            detailMat.map = CityTextures.subwayAtlas();
+            detailMat.roughness = 0.8;
+            detailMat.alphaTest = 0.1;
+            detailMat.side = MeshStandardMaterial.DoubleSide;
+            addChunks(root, details, detailMat, "subway-details", true, true);
+
+            var globeA:MeshStandardMaterial = new MeshStandardMaterial();
+            globeA.color.setHex(0x3b9761);
+            globeA.roughness = 0.4;
+            globeA.emissive.setHex(0xb7d9ba);
+            globeA.emissiveIntensity = 0.18;
+            addChunks(root, globeTop, globeA, "subway-globe-top", false, false);
+
+            var globeB:MeshStandardMaterial = new MeshStandardMaterial();
+            globeB.color.setHex(0xe2e6ce);
+            globeB.roughness = 0.4;
+            globeB.emissive.setHex(0xb7d9ba);
+            globeB.emissiveIntensity = 0.18;
+            addChunks(root, globeBot, globeB, "subway-globe-bottom", false, false);
+        }
+
+        // ---- batch 19: NYC hot dog / halal carts -------------------------------
+        // Ten corners in the reference's old (pre-grid-mapping) frame
+        // (street-details.js:738-750). fromOldFrame() has been evaluated for each
+        // (city-config.js: OLD_AVE_X / OLD_ST_Z, row-scale 0.6 / 0.68); nine fall
+        // inside our fixture window -- Flatiron Plaza maps to z 1280.6, past the
+        // 950 m edge.
+        private static const CART_SITES:Array = [
+            [-10.20, 538.77, "Empire State corner"],
+            [-10.20, 90.91, "NYPL / Bryant Park"],
+            [-320.20, 90.91, "6th Ave & 42nd"],
+            [-574.20, -53.02, "Times Square"],
+            [-574.20, -276.40, "Duffy Square"],
+            [321.20, -47.31, "Grand Central"],
+            [477.20, -47.31, "Chrysler Building corner"],
+            [-10.20, -332.94, "Rockefeller Center"],
+            [321.20, -571.34, "Seagram Plaza corner"]
+        ];
+
+        private function buildFoodCarts(root:Group):void
+        {
+            var sites:Array = [];
+            var i:int;
+            for (i = 0; i < CART_SITES.length; i++)
+            {
+                var raw:Array = CART_SITES[i] as Array;
+                var st:Object = _propSite(Number(raw[0]), Number(raw[1]), 3.5, 3.5);
+                if (st != null) sites.push(st);
+            }
+            trace("[CityBuilder] food carts: " + sites.length + " of "
+                  + CART_SITES.length + " sites fitted");
+            if (sites.length == 0) return;
+
+            // World y offset: the reference authors the cart at y = 0 with its wheel
+            // bottoms at the 0.22 m sidewalk top; ours is at City.SIDEWALK_Y (0.15),
+            // so every local y is shifted by SIDEWALK_Y - 0.22 to keep the wheels
+            // on the pavement.
+            var gy:Number = City.SIDEWALK_Y - 0.22;
+
+            // One geometry per reference vertex colour (vertex colours do not
+            // exist in this renderer): street-props.js:131-221.
+            var steelBody:CityGeo = new CityGeo(6000);    // 0xabb7b8
+            var steelLight:CityGeo = new CityGeo(8000);   // 0xe2e6df counter top + roof
+            var steelPost:CityGeo = new CityGeo(8000);    // 0xc9d3d1 canopy posts
+            var steelPan:CityGeo = new CityGeo(4000);     // 0x4f5b59 food pans
+            var steelLid:CityGeo = new CityGeo(4000);     // 0xced2c4 pan lids
+            var steelPole:CityGeo = new CityGeo(2000);    // 0xe0e1d4 umbrella pole
+            var trimWheel:CityGeo = new CityGeo(12000);   // 0x242a29
+            var trimRed:CityGeo = new CityGeo(3000);      // 0xd13120
+            var trimYellow:CityGeo = new CityGeo(3000);   // 0xf0bf20
+            var canopyBlue:CityGeo = new CityGeo(4000);   // 0x2361a4
+            var canopyYellow:CityGeo = new CityGeo(4000); // 0xf4bd33
+            var menu:CityGeo = new CityGeo(2000);
+            var glass:CityGeo = new CityGeo(2000);
+
+            for (i = 0; i < sites.length; i++)
+            {
+                var s:Object = sites[i];
+                var x:Number = Number(s.x);
+                var z:Number = Number(s.z);
+                steelBody.addBox(x, gy + 0.88, z, 1.3, 0.75, 2.04, 0);
+                steelLight.addBox(x, gy + 1.29, z, 1.5, 0.09, 2.2, 0);
+                steelLight.addBox(x, gy + 1.77, z - 0.32, 1.23, 0.06, 1.38, 0);
+                var sgn:int;
+                for (sgn = -1; sgn <= 1; sgn += 2)
+                {
+                    var px:Number = sgn * 0.58;
+                    steelPost.addBox(x + px, gy + 1.53, z - 0.97, 0.035, 0.45, 0.035, 0);
+                    steelPost.addBox(x + px, gy + 1.53, z + 0.33, 0.035, 0.45, 0.035, 0);
+                    trimWheel.addWheelX(x + px + sgn * 0.07, gy + 0.44, z - 0.73, 0.22, 0.12, 8);
+                    trimWheel.addWheelX(x + px + sgn * 0.07, gy + 0.44, z + 0.73, 0.22, 0.12, 8);
+                }
+                // recessed food pans and lids behind the serving counter
+                var pz:Array = [-0.7, -0.12];
+                var pi:int;
+                for (pi = 0; pi < 2; pi++)
+                {
+                    steelPan.addBox(x, gy + 1.355, z + Number(pz[pi]), 1.05, 0.045, 0.46, 0);
+                    steelLid.addBox(x, gy + 1.38, z + Number(pz[pi]), 0.94, 0.035, 0.36, 0);
+                }
+                // condiment bottles: red at x -0.43, yellow at x -0.22, z 0.77
+                trimRed.addCyl(x - 0.43, z + 0.77, gy + 1.335, gy + 1.545, 0.065, 0.055, 6);
+                trimRed.addCone(x - 0.43, z + 0.77, gy + 1.545, gy + 1.615, 0.035, 6);
+                trimYellow.addCyl(x - 0.22, z + 0.77, gy + 1.335, gy + 1.545, 0.065, 0.055, 6);
+                trimYellow.addCone(x - 0.22, z + 0.77, gy + 1.545, gy + 1.615, 0.035, 6);
+                // umbrella pole: r 0.027, 1.62 m, from y 1.29 to 2.91
+                steelPole.addCyl(x + 0.13, z - 0.17, gy + 1.29, gy + 2.91, 0.027, 0.027, 6);
+                // 8-wedge canopy, radius 1.58, apex 2.91, rim 2.46, valance to 2.32,
+                // blue/yellow alternating
+                var ci:int;
+                for (ci = 0; ci < 8; ci++)
+                {
+                    var a:Number = ci * Math.PI / 4;
+                    var ab:Number = (ci + 1) * Math.PI / 4;
+                    var x1:Number = Math.cos(a) * 1.58 + 0.13;
+                    var z1:Number = Math.sin(a) * 1.58 - 0.17;
+                    var x2:Number = Math.cos(ab) * 1.58 + 0.13;
+                    var z2:Number = Math.sin(ab) * 1.58 - 0.17;
+                    var cg:CityGeo = ((ci % 2) == 1) ? canopyYellow : canopyBlue;
+                    cg.addTri(x + 0.13, gy + 2.91, z - 0.17,
+                              x + x2, gy + 2.46, z + z2,
+                              x + x1, gy + 2.46, z + z1);
+                    cg.addTri(x + x1, gy + 2.46, z + z1,
+                              x + x2, gy + 2.46, z + z2,
+                              x + x2, gy + 2.32, z + z2);
+                    cg.addTri(x + x1, gy + 2.46, z + z1,
+                              x + x2, gy + 2.32, z + z2,
+                              x + x1, gy + 2.32, z + z1);
+                }
+                // menu boards (uv 0..1: the whole 512x256 card), whole card on all 3
+                _plane(menu, 1.18, 0.59, 0, 0, 1, 1, x, gy + 0.89, z + 1.026, 0, 0, 0);
+                _plane(menu, 1.7, 0.64, 0, 0, 1, 1, x - 0.656, gy + 0.89, z, 0, -Math.PI / 2, 0);
+                _plane(menu, 1.7, 0.64, 0, 0, 1, 1, x + 0.656, gy + 0.89, z, 0, Math.PI / 2, 0);
+                // sneeze-guard glass
+                _plane(glass, 1.14, 0.38, 0, 0, 1, 1, x, gy + 1.54, z + 0.33, 0, 0, 0);
+                _plane(glass, 1.26, 0.38, 0, 0, 1, 1, x - 0.58, gy + 1.54, z - 0.32, 0, -Math.PI / 2, 0);
+                _plane(glass, 1.26, 0.38, 0, 0, 1, 1, x + 0.58, gy + 1.54, z - 0.32, 0, Math.PI / 2, 0);
+            }
+
+            addChunks(root, steelBody, _stdMat(0xabb7b8, 0.36, 0.72, false), "cart-body", true, true);
+            addChunks(root, steelLight, _stdMat(0xe2e6df, 0.36, 0.72, false), "cart-light", true, true);
+            addChunks(root, steelPost, _stdMat(0xc9d3d1, 0.36, 0.72, false), "cart-post", true, true);
+            addChunks(root, steelPan, _stdMat(0x4f5b59, 0.36, 0.72, false), "cart-pan", true, true);
+            addChunks(root, steelLid, _stdMat(0xced2c4, 0.36, 0.72, false), "cart-lid", true, true);
+            addChunks(root, steelPole, _stdMat(0xe0e1d4, 0.36, 0.72, false), "cart-pole", true, true);
+            addChunks(root, trimWheel, _stdMat(0x242a29, 0.75, 0.0, true), "cart-wheel", true, true);
+            addChunks(root, trimRed, _stdMat(0xd13120, 0.75, 0.0, true), "cart-bottle-red", true, true);
+            addChunks(root, trimYellow, _stdMat(0xf0bf20, 0.75, 0.0, true), "cart-bottle-yellow", true, true);
+            addChunks(root, canopyBlue, _stdMat(0x2361a4, 0.75, 0.0, true), "cart-canopy-blue", true, true);
+            addChunks(root, canopyYellow, _stdMat(0xf4bd33, 0.75, 0.0, true), "cart-canopy-yellow", true, true);
+
+            var menuMat:MeshStandardMaterial = new MeshStandardMaterial();
+            menuMat.name = "cart-menu";
+            menuMat.map = CityTextures.cartMenu();
+            menuMat.roughness = 0.8;
+            addChunks(root, menu, menuMat, "cart-menu", true, true);
+
+            var glassMat:MeshStandardMaterial = new MeshStandardMaterial();
+            glassMat.color.setHex(0xb5dbd7);
+            glassMat.roughness = 0.15;
+            glassMat.metalness = 0.15;
+            glassMat.transparent = true;
+            glassMat.opacity = 0.25;
+            glassMat.depthWrite = false;
+            glassMat.side = MeshStandardMaterial.DoubleSide;
+            addChunks(root, glass, glassMat, "cart-glass", false, false);
+        }
+
+        // ---- batch 19 helpers --------------------------------------------------
+
+        private function _stdMat(hex:uint, rough:Number, metal:Number, doubleSided:Boolean):MeshStandardMaterial
+        {
+            var m:MeshStandardMaterial = new MeshStandardMaterial();
+            m.color.setHex(hex);
+            m.roughness = rough;
+            m.metalness = metal;
+            if (doubleSided) m.side = MeshStandardMaterial.DoubleSide;
+            return m;
+        }
+
+        // A box in a site's local frame: the offset is rotated by the site yaw and
+        // the box itself carries it too (three's Matrix4.makeRotationY(yaw).
+        // setPosition(x, y, z) applied to an axis-aligned BoxGeometry).
+        // Y: the reference authors every part in world-y on a 0.22 m sidewalk
+        // (site.y = ground - 0.22 = 0), so ly is absolute relative to the road --
+        // shift by SIDEWALK_Y - 0.22 to keep the base box flush with OUR 0.15 m
+        // sidewalk (first render had it 7 cm airborne, top at 0.37).
+        private function _siteBox(geo:CityGeo, s:Object, lx:Number, ly:Number, lz:Number,
+                                  sx:Number, sy:Number, sz:Number):void
+        {
+            var yaw:Number = Number(s.yaw);
+            var cs:Number = Math.cos(yaw);
+            var sn:Number = Math.sin(yaw);
+            geo.addBox(Number(s.x) + lx * cs + lz * sn, City.SIDEWALK_Y - 0.22 + ly,
+                       Number(s.z) - lx * sn + lz * cs, sx, sy, sz, yaw);
+        }
+
+        private function _siteDome(geo:CityGeo, s:Object, lx:Number, ly:Number, lz:Number,
+                                   upper:Boolean):void
+        {
+            var yaw:Number = Number(s.yaw);
+            var cs:Number = Math.cos(yaw);
+            var sn:Number = Math.sin(yaw);
+            geo.addDome(Number(s.x) + lx * cs + lz * sn, City.SIDEWALK_Y - 0.22 + ly,
+                        Number(s.z) - lx * sn + lz * cs, 0.23, 8, 2, upper);
+        }
+
+        // atlasPlane() from street-props.js:32-42: PlaneGeometry(w, h), its uv
+        // remapped into the atlas rect [rl, rt, rw, rh] (u = left + u*w,
+        // v = 1 - top - h + v*h in three's bottom-up uv), then rotateX, rotateY,
+        // translate -- with the site's yaw folded into rotateY. The remap holds as
+        // written: sampled in the built exe, a plane carrying the cart menu with
+        // v = 0 at its bottom corner drew the bitmap upside down, i.e. this
+        // renderer's v = 1 is the bitmap's FIRST row, exactly like a flipped
+        // three.js CanvasTexture. So bottom corners get 1 - rt - rh, top 1 - rt.
+        private function _plane(geo:CityGeo, w:Number, h:Number,
+                                rl:Number, rt:Number, rw:Number, rh:Number,
+                                cx:Number, cy:Number, cz:Number,
+                                rotX:Number, rotY:Number, yaw:Number):void
+        {
+            var rx:Number = Math.cos(rotX);
+            var rxs:Number = Math.sin(rotX);
+            var ry:Number = Math.cos(rotY + yaw);
+            var rys:Number = Math.sin(rotY + yaw);
+            var hw:Number = w * 0.5;
+            var hh:Number = h * 0.5;
+            var lx:Array = [-hw, hw, hw, -hw];
+            var ly:Array = [-hh, -hh, hh, hh];
+            var pts:Array = [
+                new Vector.<Number>(3), new Vector.<Number>(3),
+                new Vector.<Number>(3), new Vector.<Number>(3)
+            ];
+            var i:int;
+            for (i = 0; i < 4; i++)
+            {
+                var px:Number = Number(lx[i]);
+                var py:Number = Number(ly[i]);
+                var y1:Number = py * rx;
+                var z1:Number = py * rxs;
+                var x2:Number = px * ry + z1 * rys;
+                var z2:Number = -px * rys + z1 * ry;
+                var v:Vector.<Number> = pts[i] as Vector.<Number>;
+                v[0] = cx + x2;
+                v[1] = cy + y1;
+                v[2] = cz + z2;
+            }
+            geo.addQuadUV(pts[0] as Vector.<Number>, pts[1] as Vector.<Number>,
+                          pts[2] as Vector.<Number>, pts[3] as Vector.<Number>,
+                          rys * rx, -rxs, ry * rx,
+                          rl, 1 - rt - rh, rl + rw, 1 - rt - rh, rl + rw, 1 - rt, rl, 1 - rt);
+        }
+
+        private function _atlasPlane(geo:CityGeo, s:Object, w:Number, h:Number,
+                                     rl:Number, rt:Number, rw:Number, rh:Number,
+                                     lx:Number, ly:Number, lz:Number,
+                                     rotX:Number, rotY:Number):void
+        {
+            var yaw:Number = Number(s.yaw);
+            var cs:Number = Math.cos(yaw);
+            var sn:Number = Math.sin(yaw);
+            _plane(geo, w, h, rl, rt, rw, rh,
+                   Number(s.x) + lx * cs + lz * sn, City.SIDEWALK_Y - 0.22 + ly,
+                   Number(s.z) - lx * sn + lz * cs, rotX, rotY, yaw);
+        }
+
+        // ---- block lookup (batch 19) -------------------------------------------
+        // Subway entrance placement asks "is this point inside THIS block" dozens
+        // of times per raw entrance, so the 354 curb rings get bounding boxes once
+        // and only blocks whose box is near the query are point-tested.
+        private var _blkMinX:Vector.<Number> = null;
+        private var _blkMaxX:Vector.<Number> = null;
+        private var _blkMinZ:Vector.<Number> = null;
+        private var _blkMaxZ:Vector.<Number> = null;
+        private var _subOffs:Array = null;
+
+        private function _blockBoxes():void
+        {
+            if (_blkMinX != null) return;
+            var nb:int = _data.blocks.length;
+            _blkMinX = new Vector.<Number>(nb);
+            _blkMaxX = new Vector.<Number>(nb);
+            _blkMinZ = new Vector.<Number>(nb);
+            _blkMaxZ = new Vector.<Number>(nb);
+            var b:int;
+            for (b = 0; b < nb; b++)
+            {
+                var ring:Array = _data.blocks[b] as Array;
+                var n:int = ring.length / 2;
+                var x0:Number = Number.MAX_VALUE;
+                var x1:Number = -Number.MAX_VALUE;
+                var z0:Number = Number.MAX_VALUE;
+                var z1:Number = -Number.MAX_VALUE;
+                var k:int;
+                for (k = 0; k < n; k++)
+                {
+                    var x:Number = Number(ring[k * 2]);
+                    var z:Number = Number(ring[k * 2 + 1]);
+                    if (x < x0) x0 = x;
+                    if (x > x1) x1 = x;
+                    if (z < z0) z0 = z;
+                    if (z > z1) z1 = z;
+                }
+                _blkMinX[b] = x0;
+                _blkMaxX[b] = x1;
+                _blkMinZ[b] = z0;
+                _blkMaxZ[b] = z1;
+            }
+        }
+
+        // Even-odd point-in-ring (the same test onBlock() runs over all blocks).
+        private function _ringHas(ring:Array, x:Number, z:Number):Boolean
+        {
+            var n:int = ring.length / 2;
+            var inside:Boolean = false;
+            var j:int = n - 1;
+            var k:int;
+            for (k = 0; k < n; k++)
+            {
+                var xi:Number = Number(ring[k * 2]);
+                var zi:Number = Number(ring[k * 2 + 1]);
+                var xj:Number = Number(ring[j * 2]);
+                var zj:Number = Number(ring[j * 2 + 1]);
+                if (((zi > z) != (zj > z)) &&
+                    (x < (xj - xi) * (z - zi) / (zj - zi) + xi))
+                {
+                    inside = !inside;
+                }
+                j = k;
+            }
+            return inside;
+        }
+
+        // Index of the block whose curb ring holds (x, z), or -1.
+        private function _blockAt(x:Number, z:Number):int
+        {
+            _blockBoxes();
+            var nb:int = _data.blocks.length;
+            var b:int;
+            for (b = 0; b < nb; b++)
+            {
+                if (x < _blkMinX[b] || x > _blkMaxX[b] || z < _blkMinZ[b] || z > _blkMaxZ[b]) continue;
+                if (_ringHas(_data.blocks[b] as Array, x, z)) return b;
+            }
+            return -1;
+        }
+
+        // Distance from (x, z) to the nearest edge of a ring.
+        private function _ringDist(ring:Array, x:Number, z:Number):Number
+        {
+            var n:int = ring.length / 2;
+            var best:Number = Number.MAX_VALUE;
+            var k:int;
+            for (k = 0; k < n; k++)
+            {
+                var j:int = (k + 1) % n;
+                var ax:Number = Number(ring[k * 2]);
+                var az:Number = Number(ring[k * 2 + 1]);
+                var bx:Number = Number(ring[j * 2]);
+                var bz:Number = Number(ring[j * 2 + 1]);
+                var dx:Number = bx - ax;
+                var dz:Number = bz - az;
+                var len2:Number = dx * dx + dz * dz;
+                var t:Number = 0;
+                if (len2 > 1e-9) t = ((x - ax) * dx + (z - az) * dz) / len2;
+                if (t < 0) t = 0;
+                if (t > 1) t = 1;
+                var qx:Number = ax + dx * t;
+                var qz:Number = az + dz * t;
+                var d:Number = Math.sqrt((qx - x) * (qx - x) + (qz - z) * (qz - z));
+                if (d < best) best = d;
+            }
+            return best;
+        }
+
+        private function _inPark2(x:Number, z:Number):Boolean
+        {
+            var i:int;
+            for (i = 0; i < _data.parks.length; i++)
+            {
+                var p:Object = _data.parks[i];
+                if (_ringHas(p["ring"] as Array, x, z)) return true;
+            }
+            return false;
+        }
+
+        private function _nearAvenue(x:Number):Number
+        {
+            var best:Number = Number.MAX_VALUE;
+            var i:int;
+            for (i = 0; i < _data.avenues.length; i++)
+            {
+                var d:Number = Math.abs(x - Number((_data.avenues[i] as Object)["x"]));
+                if (d < best) best = d;
+            }
+            return best;
+        }
+
+        private function _nearStreet(z:Number):Number
+        {
+            var best:Number = Number.MAX_VALUE;
+            var i:int;
+            for (i = 0; i < _data.streets.length; i++)
+            {
+                var d:Number = Math.abs(z - Number((_data.streets[i] as Object)["z"]));
+                if (d < best) best = d;
+            }
+            return best;
+        }
+
+        // Oriented-box overlap, verbatim from the reference's overlaps() in its
+        // non-polygon branch (subway-entrances.js:30-36).
+        private function _obbOverlap(ax:Number, az:Number, ahx:Number, ahz:Number, acs:Number, asn:Number,
+                                     bx:Number, bz:Number, bhx:Number, bhz:Number, bcs:Number, bsn:Number):Boolean
+        {
+            var dx:Number = bx - ax;
+            var dz:Number = bz - az;
+            var c:Number = Math.abs(acs * bcs + asn * bsn);
+            var s:Number = Math.abs(acs * bsn - asn * bcs);
+            if (Math.abs(dx * acs - dz * asn) >= ahx + bhx * c + bhz * s) return false;
+            if (Math.abs(dx * asn + dz * acs) >= ahz + bhx * s + bhz * c) return false;
+            if (Math.abs(dx * bcs - dz * bsn) >= bhx + ahx * c + ahz * s) return false;
+            if (Math.abs(dx * bsn + dz * bcs) >= bhz + ahx * s + ahz * c) return false;
+            return true;
+        }
+
+        // The reference's offset spiral (subway-entrances.js:8-15): a 0.75 m grid
+        // inside a 12 m circle, nearest first. Built once.
+        private function _subwayOffsets():Array
+        {
+            if (_subOffs != null) return _subOffs;
+            var arr:Array = [];
+            var ix:int;
+            var iz:int;
+            for (ix = -16; ix <= 16; ix++)
+            {
+                for (iz = -16; iz <= 16; iz++)
+                {
+                    var dx:Number = ix * 0.75;
+                    var dz:Number = iz * 0.75;
+                    if (dx * dx + dz * dz > 144) continue;
+                    arr.push([dx, dz, dx * dx + dz * dz]);
+                }
+            }
+            var n:int = arr.length;
+            var i:int;
+            for (i = 1; i < n; i++)
+            {
+                var v:Array = arr[i] as Array;
+                var key:Number = Number(v[2]);
+                var j:int = i - 1;
+                while (j >= 0 && Number((arr[j] as Array)[2]) > key)
+                {
+                    arr[j + 1] = arr[j];
+                    j--;
+                }
+                arr[j + 1] = v;
+            }
+            _subOffs = arr;
+            return _subOffs;
+        }
+
+        private function subwaySites():Array
+        {
+            if (_subSites != null) return _subSites;
+            _blockBoxes();
+            var blocks:Array = _data.blocks;
+            var nb:int = blocks.length;
+            var raw:Array = _data.subway;
+            var out:Array = [];
+            var occ:Vector.<Number> = new Vector.<Number>();
+            var offs:Array = _subwayOffsets();
+            var i:int;
+            for (i = 0; i + 1 < raw.length; i += 2)
+            {
+                var sx:Number = Number(raw[i]);
+                var sz:Number = Number(raw[i + 1]);
+
+                // blocks whose box comes within 16 m of the surveyed point
+                var cand:Array = [];
+                var b:int;
+                for (b = 0; b < nb; b++)
+                {
+                    if (sx < _blkMinX[b] - 16 || sx > _blkMaxX[b] + 16 ||
+                        sz < _blkMinZ[b] - 16 || sz > _blkMaxZ[b] + 16) continue;
+                    cand.push(b);
+                }
+                if (cand.length == 0) continue;
+
+                var home:int = -1;
+                for (b = 0; b < cand.length; b++)
+                {
+                    if (_ringHas(blocks[cand[b]] as Array, sx, sz)) { home = int(cand[b]); break; }
+                }
+
+                // buildings whose footprint box is near the 12 m search disk
+                var near:Array = [];
+                var nbld:int = _data.buildings.length;
+                for (b = 0; b < nbld; b++)
+                {
+                    if (sx < _data.minX[b] - 20 || sx > _data.maxX[b] + 20 ||
+                        sz < _data.minZ[b] - 20 || sz > _data.maxZ[b] + 20) continue;
+                    near.push(b);
+                }
+
+                // nearest curb edges: (dist, yaw, block), insertion-sorted by dist
+                var ed:Array = [];
+                var ne:int = 0;
+                for (b = 0; b < cand.length; b++)
+                {
+                    var bi:int = int(cand[b]);
+                    if (home >= 0 && bi != home) continue;
+                    var ring:Array = blocks[bi] as Array;
+                    var n:int = ring.length / 2;
+                    var k:int;
+                    for (k = 0; k < n; k++)
+                    {
+                        var j2:int = (k + 1) % n;
+                        var ax:Number = Number(ring[k * 2]);
+                        var az:Number = Number(ring[k * 2 + 1]);
+                        var bx:Number = Number(ring[j2 * 2]);
+                        var bz:Number = Number(ring[j2 * 2 + 1]);
+                        var dx:Number = bx - ax;
+                        var dz:Number = bz - az;
+                        var len:Number = Math.sqrt(dx * dx + dz * dz);
+                        if (len < 0.1) continue;
+                        var t:Number = ((sx - ax) * dx + (sz - az) * dz) / len;
+                        if (t < 0) t = 0;
+                        if (t > len) t = len;
+                        var qx:Number = ax + dx * t / len;
+                        var qz:Number = az + dz * t / len;
+                        var dd:Number = Math.sqrt((qx - sx) * (qx - sx) + (qz - sz) * (qz - sz));
+                        if (home < 0 && dd > 12) continue;
+                        var yw:Number = Math.atan2(dx, dz) + ((t < len / 2) ? Math.PI : 0);
+                        var pos:int = ne;
+                        while (pos > 0 && Number(ed[(pos - 1) * 3]) > dd)
+                        {
+                            ed[pos * 3] = ed[(pos - 1) * 3];
+                            ed[pos * 3 + 1] = ed[(pos - 1) * 3 + 1];
+                            ed[pos * 3 + 2] = ed[(pos - 1) * 3 + 2];
+                            pos--;
+                        }
+                        ed[pos * 3] = dd;
+                        ed[pos * 3 + 1] = yw;
+                        ed[pos * 3 + 2] = bi;
+                        ne++;
+                    }
+                }
+                if (ne == 0) continue;
+
+                var block:int = int(ed[2]);
+                var dirs:Array = [];
+                for (k = 0; k < ne && dirs.length < 2; k++)
+                {
+                    if (int(ed[k * 3 + 2]) == block) dirs.push(Number(ed[k * 3 + 1]));
+                }
+                var poly:Array = blocks[block] as Array;
+
+                var site:Object = null;
+                var oi:int;
+                for (oi = 0; oi < offs.length && site == null; oi++)
+                {
+                    var ox:Number = sx + Number((offs[oi] as Array)[0]);
+                    var oz:Number = sz + Number((offs[oi] as Array)[1]);
+                    if (!_ringHas(poly, ox, oz)) continue;
+                    var di:int;
+                    for (di = 0; di < dirs.length && site == null; di++)
+                    {
+                        var yaw:Number = Number(dirs[di]);
+                        var cs:Number = Math.cos(yaw);
+                        var sn:Number = Math.sin(yaw);
+                        var hit:Boolean = false;
+                        var bb:int;
+                        for (bb = 0; bb < near.length && !hit; bb++)
+                        {
+                            var id:int = int(near[bb]);
+                            if (_obbOverlap(ox, oz, SUB_HW, SUB_HL, cs, sn,
+                                            (_data.minX[id] + _data.maxX[id]) * 0.5,
+                                            (_data.minZ[id] + _data.maxZ[id]) * 0.5,
+                                            (_data.maxX[id] - _data.minX[id]) * 0.5,
+                                            (_data.maxZ[id] - _data.minZ[id]) * 0.5,
+                                            1, 0))
+                            {
+                                hit = true;
+                            }
+                        }
+                        if (hit) continue;
+                        var o:int;
+                        for (o = 0; o < occ.length; o += 6)
+                        {
+                            if (_obbOverlap(ox, oz, SUB_HW, SUB_HL, cs, sn,
+                                            occ[o], occ[o + 1], occ[o + 2], occ[o + 3],
+                                            occ[o + 4], occ[o + 5]))
+                            {
+                                hit = true;
+                                break;
+                            }
+                        }
+                        if (hit) continue;
+                        // 3 columns x 9 rows of the 2.1 x 6.2 box must stay on the block
+                        var fits:Boolean = true;
+                        var col:int;
+                        for (col = -1; col <= 1 && fits; col++)
+                        {
+                            for (k = 0; k <= 8; k++)
+                            {
+                                var lx:Number = col * SUB_HW;
+                                var lz:Number = -SUB_HL + k * SUB_HL / 4;
+                                if (!_ringHas(poly, ox + lx * cs + lz * sn, oz - lx * sn + lz * cs))
+                                {
+                                    fits = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!fits) continue;
+                        occ.push(ox, oz, SUB_HW, SUB_HL, cs, sn);
+                        site = { x: ox, z: oz, yaw: yaw };
+                    }
+                }
+                if (site != null) out.push(site);
+            }
+            _subSites = out;
+            return _subSites;
+        }
+
+        // Keep a 3.5 x 3.5 m prop on one block, off building lots and clear of the
+        // fitted subway entrances; spiral out 2..40 m in 2 m rings when the raw
+        // corner is blocked (street-details.js:723-745).
+        private function _propSite(x:Number, z:Number, w:Number, d:Number):Object
+        {
+            var hw:Number = w * 0.5 + 0.15;
+            var hd:Number = d * 0.5 + 0.15;
+            if (_cartFits(x, z, hw, hd)) return { x: x, z: z };
+            var r:int;
+            var k:int;
+            for (r = 2; r <= 40; r += 2)
+            {
+                for (k = 0; k < 16; k++)
+                {
+                    var ang:Number = k / 16 * Math.PI * 2;
+                    var px:Number = x + Math.cos(ang) * r;
+                    var pz:Number = z + Math.sin(ang) * r;
+                    if (_cartFits(px, pz, hw, hd)) return { x: px, z: pz };
+                }
+            }
+            return null;
+        }
+
+        private function _cartFits(px:Number, pz:Number, hw:Number, hd:Number):Boolean
+        {
+            var b:int = _blockAt(px, pz);
+            if (b < 0) return false;
+            var dx:Array = [-hw, 0, hw];
+            var dz:Array = [-hd, 0, hd];
+            var i:int;
+            for (i = 0; i < 3; i++)
+            {
+                var j:int;
+                for (j = 0; j < 3; j++)
+                {
+                    if (_blockAt(px + Number(dx[i]), pz + Number(dz[j])) != b) return false;
+                }
+            }
+            // building lots: blocked() grows every building box by the pad
+            if (_data.blocked(px, pz, hw)) return false;
+            // fitted subway entrances, as their axis-aligned boxes
+            var sub:Array = subwaySites();
+            var k:int;
+            for (k = 0; k < sub.length; k++)
+            {
+                var s:Object = sub[k];
+                var cs:Number = Math.cos(Number(s.yaw));
+                var sn:Number = Math.sin(Number(s.yaw));
+                var ex:Number = Math.abs(cs) * SUB_HW + Math.abs(sn) * SUB_HL;
+                var ez:Number = Math.abs(sn) * SUB_HW + Math.abs(cs) * SUB_HL;
+                var sx:Number = Number(s.x);
+                var sz:Number = Number(s.z);
+                if (px + hw > sx - ex && px - hw < sx + ex &&
+                    pz + hd > sz - ez && pz - hd < sz + ez) return false;
+            }
+            return true;
         }
 
         // ----------------------------------------------------------------- helper

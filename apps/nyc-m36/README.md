@@ -404,6 +404,38 @@ gcmax 0.00、对象数恒定。设计记录在 `three-api-design.md` §52.8（D2
 gcmax 0.00、rss 530 MB；web 构建 11.73 MB、`verify-web --only nyc-m36 --shots` PASS（17 行、0 error）、
 `temp/web-fps.cjs` **60.15 fps**（worst gap 16.9 ms）。设计记录在 `three-api-design.md` §53.9（D302–D304、R147–R148）。
 
+### 第十九批：街面物件实体化（一）—— 地铁口 135、热狗车 9、树池 + 篦子、消防栓规格（2026-12-28）
+
+按 `docs/threejs-gap.md` §3 的批次顺序做第一次「对照参考源码逐件复刻」。参考源码在 `temp/refnew/slop`
+（`mrdoob/slop-newyork` @ `c6426ce`）：`js/subway-entrances.js`（`createSubwayEntrances` + `obbOverlap`）、
+`js/street-props.js`（`createSubwayEntranceParts` / `createFoodCartParts` / `createTreeGrateMaterial` /
+`subwayAtlas`）、`js/street-details.js`（`findPropSite` / `cartLocations` / 树池三段）。
+
+| 项 | 改了什么 | 实测 / 结果 |
+|---|---|---|
+| **地铁口（135 / 136）** | `CityBuilder.subwaySites()` 逐字移植 `createSubwayEntrances`：16 m 内的候选街块 → home block（唯一包含原点的环）→ 20 m 内的建筑 → 最近的街区路缘边（`yaw = atan2(dx,dz) + (t < len/2 ? PI : 0)`，按距离插入排序，同块前 2 条）→ 0.75 m 网格螺旋（12 m 盘内，按距离排）→ `_ringHas` 在块内 → 与建筑 OBB 相交（`SUB_HW 1.26 / SUB_HL 3.21` 对 AABB）→ 与先前入口 OBB 相交（`occ` 每站 6 float：cx,cz,hx,hz,cos,sin，**同一份 `occ` 被 `_cartFits` 复用**）→ 3 列 × 9 行（列 ±1.26、行 −3.21..+3.21 步 0.8025）必须都在同一块 → 落成。造型照 `createSubwayEntranceParts`：井框 2.1×1.22×6.2（y −0.39 埋入地面）、两条钢轨 0.14×0.13×6.2（y 0.285）、绿色栏杆柱 0.09²（±0.98，z −2.98/0/2.98，高 2.07 / 1.12 / 1.12）、横杆 0.07×0.065×6.02（y 0.46 / 1.37）、端栏、灰台阶 1.78×0.08×0.24（z 2.98）、深色端板 1.9×0.42×0.09（y 1.66）+ 6 张图集平面（两侧栏杆 5.94×0.88、端栏 1.88×0.88、楼梯井 1.81×5.92 平铺、前后两块牌 1.86×0.40）+ 2 只球形灯（±0.98, 2.57, 2.98；半径 0.23，上半 `0x3b9761` / 下半 `0xe2e6ce`，roughness 0.4、emissive `0xb7d9ba`×0.18、不投影不接收） | 136 个调查点 → 落成 **135**（1 个候选全被 OBB / 块包含性筛掉，与参考「fit 不到就跳过」同口径）；7 个新网格 `subway-frame / -green / -step / -dark / -details / -globe-top / -globe-bottom`，+1 套新贴图 `subway-details`（`alphaTest 0.1`、`DoubleSide`）|
+| **地铁口图集 `CityTextures.subwayAtlas()`** | 1024²（`street-props.js:102-118`）：绿条纹 `0xff254938`（顶栏）、楼梯井渐变 `_stairRow()`（272→752，15 级踏步）、侧带 `0xff18201c`、牌底板 `0xff111615` + `0xfff2f1e8` 细线 + `"Subway"` 70 px 居中。6 个平面的 uv 矩形是参考 `atlasPlane` 的原值（`0.234/0.915/0.316/0.008`、`0.266/0.477/0.469`、`520/1024 264/1024 504/1024 108/1024`） | 近景 `temp/b19-subTS-crop2.png`：栏杆绿条、楼梯踏步、牌底白字与细线、绿/奶白灯球都出；远看 `temp/nyc-b19a.png` |
+| **热狗车（9 / 9）** | `CityBuilder.buildFoodCarts()` 照 `createFoodCartParts`（`street-props.js:131-221`）逐件建：钢车身 1.3×0.75×2.04（`0xabb7b8`）、台面 1.5×0.09×2.2 + 顶板 1.23×0.06×1.38（`0xe2e6df`）、4 柱 `0xc9d3d1`、4 只 `addWheelX`（r 0.22，长 0.12，`0x242a29`）、2 个食物盘 `0x4f5b59` + 盖 `0xced2c4`、红黄酱瓶（`addCyl`+`addCone`）、伞杆 r 0.027（y 1.29→2.91，`0xe0e1d4`）、8 瓣蓝黄伞面（`0x2361a4` / `0xf4bd33`，r 1.58、顶 2.91、沿 2.46、垂边 2.32，`addTri` 逐面法线）、3 张菜单（`CityTextures.cartMenu()` 512×256：`0xeee8d2` 底、`0xb62920` 顶栏 + `"HOT DOGS"`、`"HALAL • PRETZELS"` `0x41634b`、`_roundRect` 面包/香肠 + `0xefd551` 芥末波浪）、3 张玻璃（透明 0.25、`depthWrite=false`、`DoubleSide`、`0xb5dbd7`）。站点：参考 10 个 `cartLocations` 用 `fromOldFrame`（`OLD_AVE_X/OLD_ST_Z`）换到本坐标系，**9 个落在 fixture 窗口内**（Flatiron Plaza 映到 z 1280.6，出 950 m 窗）；`_propSite` 在 3.5 m 半宽内 16 向 × 2..40 m 螺旋找不压楼、不压地铁口、同一街块的位置 | 9 / 9 全落成；近景 `temp/nyc-cart.png` / `temp/b19-cart-crop.png` / `temp/b19-menu-crop.png`（菜单字、伞瓣、轮、玻璃都出）|
+| **树池 + 篦子** | `buildTrees()` 给「不在公园、到街块环 ≤ 5.0 m」的树加池：大道树 = 路缘 1.7×0.22×2.6（`0x484642`，rough 0.88）+ 土 1.35×0.23×2.25（`0x241c14`，rough 0.96）+ `addRing(0.24, 0.82)`（`CityTextures.grate()` 64²，`createTreeGrateMaterial` 的同一条公式 `smoothstep(0.35,0.52,fract(r*11))` / `smoothstep(0.25,0.45,|sin(x*14)·cos(z*14)|)`，`0x141312`→`0x3b3936`，外径 1.64 m）；横街树只有旋转后的方池、没有篦子 | 3 个新网格 `tree-pit-curb / tree-pit-soil / tree-grate`；近景 `temp/b19-pit2-crop.png`（池沿、土面）|
+| **消防栓规格** | 改成 `addCyl(px − tz, pz + tx, SIDEWALK_Y, SIDEWALK_Y + 0.85, 0.26, 0.22, 8)`（渐细 8 边筒）+ 材质 `0xb8241e` rough 0.5 / metal 0.4（旧 `0x9d2e26` / 0.75） | 与街面其它比色一致 |
+| **文字贴图能力（新口径）** | `BitmapData.draw(TextField)` 在本渲染器上可用（Skia `MakeN32Premul` 光栅 → 直 ARGB），`TextFormat.align = "center"` 生效；两条踩过的坑见 R149 / R150 | `CityTextures._drawText()` 成为后续所有街牌/菜单/路名的公共工具 |
+| **引擎侧：D3D12 常量区域预算 512 → 1024** | 本批把静态网格 57 → **86**、原生材质 58 → **79**，一帧（主 pass + 平面反射 + 阴影视锥各画一遍）的 `s3d_upload_constants` 次数超过 `S3D_DRAWS_PER_FRAME`（512，同时是每帧区域预算，顶点/片元各算一次）⇒ 日志出现 `stage3d_d3d: constant regions exhausted (512 uploads in one frame) -- reusing the first region`，此后每笔 draw 读区域 0 的旧常量。**在 as3compiler 根上修**：阶段五百零三（v0.4.485，`7a11fe6`）把宏提到 1024 并加单测 pin | `nyc-m36` 日志不再出现该行；`docs/zh-cn|en/native-shader.md` §6.26 |
+
+两处「与参考的可见差异」（都保留原样或留到后续批次）：
+
+1. **篦子环在参考里就是被土箱盖住的**：参考的土箱中心 y 0.20、高 0.23 ⇒ 顶面 0.315，而篦子环 y 0.225，
+   从上方看永远在土面之下。我们保持同一个 y（`SIDEWALK_Y + 0.005`），所以近景也只看到池沿与土面。
+2. **Bryant Park 里的 1 个入口站在草地上**：参考的 Bryant Park 草坪是从公园环内缩的（外圈是步道），
+   我们的 `buildParks()` 把草坪铺到环边（y = `SIDEWALK_Y + 0.04`）⇒ 那个入口的楼梯井渐变平面
+   （`SIDEWALK_Y − 0.22 + 0.235`）被草坪压住，其余部件（栏杆、牌、灯球）正常（`temp/b19-subC-crop.png`）。
+   公园细节归 §3 的第 21 / 28 批。
+
+回归：静态网格 57 → **86**、`42 → 63 materials mirrored`、`55 → 79 materials native`、阴影遮挡体
+`27 → 45 casters（7 instanced）`；30 s `ASC_FRAME_STATS`（`temp/nyc-b19f2.log`）p50 17 / p95 18 / p99 20 ms、
+over17ms **45–52 / 512**、gcmax 0.00、rss 601 MB；web 构建 11.81 MB、`verify-web --only nyc-m36 --shots`
+PASS（19 行、0 error）、`temp/web-fps.cjs` **60.2 fps**（worst gap 16.9 ms）。设计记录在
+`three-api-design.md` §53.10（D305–D309、R149–R151）。
+
 ## 键位
 | 键 | 作用 |
 |---|---|
