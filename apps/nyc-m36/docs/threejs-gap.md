@@ -23,7 +23,7 @@
 | 行人 | 480 个 15 骨人物、34 vec4/人 GPU 姿态、IK 步态、过街排队、避让、交谈、撞倒 → 17 点 ragdoll → 起身 | 1,260 个 5 盒方块人，步态只有相位 | **C** |
 | 光照 | 4 个时间预设（golden 6°/19:50、midday 71°/12:57、twilight 月 8°、midnight 月 22°）+ 2 s 过渡 + 两级联阴影 + ~240 聚簇灯 | 22 批已对齐：4 预设精确常量 + 2 s 混合过渡（`LightPresets` / `SkyRig.applyLightState`：光/半球/天穹/雾/interiorGlow/湿路/探针）；24 h 时钟保留；两级联阴影与 ~240 聚簇灯见 §4 | **B** |
 | 后期 | SSR(0.5) + GTAO(2.0 m) + FSR1 + bloom + split-tone/对比/饱和/暗角 + ACES；每个预设一套 LOOK | FS 内直接 ACES（6 算子可切）+ 自己的平面反射/探针；22 批把 4 套 LOOK 常量收进 `LightPresets`，exposure 折进光常量，屏幕空间 LOOK（对比/饱和/平衡/暗角/bloom）登记 §4 | **B** |
-| 相机/控制 | 4 玩家模式（走/车/自行车/直升机）+ 3 跟随相机 + 8 场景相机 + 拖动/滚轮 orbit | 轨道相机 + F 步行 + C 跟车 + V 驾驶 + 6 预设 | **B** |
+| 相机/控制 | 4 玩家模式（走/车/自行车/直升机）+ 3 跟随相机 + 8 场景相机 + 拖动/滚轮 orbit | 25 批已对齐：4 模式（独立物理 + 实体模型）、3 跟随 + 8 场景共 11 机位、orbit 参数（0.0065 / −0.32..0.68 / 0.45..2.4 / 4 s 回中）、9 传送、参考键位；放样玩家车身 / 手柄触屏 / localStorage → §4 | **B** |
 | UI/地图 | DOM HUD（品牌/工具条/传送/街牌/小地图/模式切换/速度表/相机切换）+ 全屏地图（缩放/平移/搜索/传送） | 文本 HUD + asaotui 面板 + 172 px 迷你地图 | **B–C** |
 | 音频 | 全程序化 WebAudio：风床/引擎 5 档/警笛/喇叭/碰撞/脚步/人声/信号滴答 + 3 射线遮挡 + 多普勒 | 1 条 4 s 合成环境声循环 | **C** |
 | 剔除/LOD | 分块距离剔除 + 阴影代理 + 细节 560 m 流式 | 无（静态焊死，frustumCulled=false） | **C** |
@@ -93,7 +93,7 @@
 | 行为 | 边-车道坐标 + 三次贝塞尔转向；IDM；红绿灯（`signalPhase`）与横街让行；左转等待；MOBIL 变道；弯道限速；避让玩家（2.2 s 预测）；碰撞/打滑/双闪 | **已对齐**（23 批）：`RoadNetwork`（277 交叉 / 218 信号）+ `Traffic`（IDM / `mayEnter` / MOBIL / 占位池 / 弯道限速 / 避让 / 再生） | 车-车 / 车-人刚体接触 → §4 |
 | 高速车流 | 滨河高速 4 车道 × 2 条，每 24–74 m 一辆，IDM | 无（本 fixture 没有高速） | 缺（第 28 批全岛高速） |
 | 灯光 | 头灯 96 聚光 + 28 高速 + 尾灯/刹车/转向灯/警灯红蓝频闪 | **已对齐灯态**（23 批）：自发光灯箱（头 L/R、尾 L/R、转向 ×4、出租车顶灯、公交目的地牌、警灯红/蓝），刹车 / 0.8 s 转向灯 / `shaken` 双闪 / 警灯 `fract(t*1.75+phase*0.61803)` | 实灯（SpotLight / PointLight）→ §4 |
-| 玩家车 | 放样出租车 + 车门贴花 + 车牌 + 独立物理（`CAR_DRIVE`）+ 车灯 | 仍用 AI 车队的一辆（`V` 摘出 / 放回最近车道）；`hitTraffic` 碰到前车停住 | 近似（独立玩家物理 → §4） |
+| 玩家车 | 放样出租车 + 车门贴花 + 车牌 + 独立物理（`CAR_DRIVE`）+ 车灯 | **已对齐物理**（25 批）：`Controllers.updateCar` 按 `CAR_DRIVE` 驱动（速度 36 / 倒车 10.5 / 加速 4.5 / 制动 9 / 轴距 2.76 / 侧倾弹簧），`PlayerRender` 盒批绘制；放样车身 / 贴花 / 车牌 → §4 | 物理对齐，模型盒近似 |
 
 ### 2.5 行人
 
@@ -128,10 +128,10 @@
 
 | 项 | 参考（`controllers.js`/`cameras.js`） | 我们 | 差距 |
 |---|---|---|---|
-| 模式 | person/car/cyclist/helicopter 4 种（数字键 1–4），各有物理与实体模型 | 轨道相机；F 步行、V 驾驶、C 跟车 | 缺骑行者/直升机/第三人称人物 |
-| 相机 | follow: chase/action/pov（5/6/7）；scenic: centralPark/fifthAve(8)/timesSquare(9)/chryslerGCT(0)/observatory/bryantPark/waterfront/drone；V 轮换 | 6 预设（1–6） | 缺 5 个机位 + 3 种跟随 |
-| 输入 | WASD/方向键 + Space/E/Q/C、拖动 orbit（偏航 0.0065/px、俯仰夹 −0.32..0.68）、滚轮 0.45..2.4、4 s 自动回中 | WASD/QE/Shift、拖动、滚轮 | 近似 |
-| 传送 | 9 个地点（empire/timessq/chrysler/grandcentral/bryant/flatiron/centralpark/henge/owtc） | 6 预设 | 缺 |
+| 模式 | person/car/cyclist/helicopter 4 种（数字键 1–4），各有物理与实体模型 | **已对齐**（25 批）：`PlayerEntity` + `ModeInput` + `Controllers`（880 行：走 / 车 / 单车 / 直升机四套 `update*`、`CAR_DRIVE` / `BICYCLE_DRIVE`、`Colliders` 48 m 栅格 AABB、`PlayerRender` 画当前模式实体 + `PedRig.ride` 骑手与头盔）；数字键 1–4 切换 | 放样车身 / 圆环轮 / 旋翼扫掠 → §4 |
+| 相机 | follow: chase/action/pov（5/6/7）；scenic: centralPark/fifthAve(8)/timesSquare(9)/chryslerGCT(0)/observatory/bryantPark/waterfront/drone；V 轮换 | **已对齐 11 机位**（25 批）：`Cameras`（574 行）`PRESETS` 11 条 id / fov / category、`setPreset(id, snap)` / `cycle` / `resetOrbit` / `resetForTeleport`、跟随弹簧 + `SPEED_FOV 0.35` / 上限 14、场景机位 sway / 巡游 / drone 导播；键 5–0 取 chase/action/pov/fifthAve/timesSquare/chryslerGCT，V（Shift+V）轮换 11 个 | Bryant Park 草坪盒由 fixture 公园环推导（§4） |
+| 输入 | WASD/方向键 + Space/E/Q/C、拖动 orbit（偏航 0.0065/px、俯仰夹 −0.32..0.68）、滚轮 0.45..2.4、4 s 自动回中 | **已对齐**（25 批）：`ModeInput` 六通道（W/↑、S/↓、A/←、D/→、Space/E、Q/C）+ `stage` 的 `MOUSE_DOWN/MOVE/UP/WHEEL` 经面板 `blocksPointer` 过滤后调 `Cameras.beginDrag/drag/endDrag/wheel`；`wheel` 取 `-e.delta`（AIR 与 DOM 符号相反） | 无手柄 / 触屏 / 双指捏合事件（`pinch` 方法在，平台无多点事件，§4） |
+| 传送 | 9 个地点（empire/timessq/chrysler/grandcentral/bryant/flatiron/centralpark/henge/owtc） | **已对齐 9 处**（25 批）：`TELEPORT_NAMES / _X / _Z / _H`（参考 `TELEPORT_LOCATIONS` 在 fixture 坐标系的解析值），`Shift+1..9` → `Controllers.teleportActiveTo` + `Cameras.resetForTeleport`；HUD 传送 popover 归 26 批 | 键位入口（无按钮） |
 | 持久化 | `localStorage['nyc-player-state']` 每 5 s + pagehide | 无 | 缺 |
 
 ### 2.9 UI/地图
@@ -168,7 +168,7 @@
 | **22** ✅ | 光照预设与调色 | 4 预设精确常量 + 2 s 混合过渡（`LightPresets` / `SkyRig.applyLightState`）；光/半球/天穹/雾/interiorGlow/湿路/探针映射（`City.setInteriorGlow`）；`P` 键 + 面板 CLOCK 四按钮；LOOK 的 exposure 折进标定常数，对比/饱和/平衡/暗角/bloom 登记 §4 | 21 |
 | **23** ✅ | 车辆系统 | 200 车 + 12 公交（循环再生、IDM、路口转向、红绿黄灯/让行、变道、6 车型 + 公交、警车/boro、转向灯/警灯）；`iColor` 逐实例颜色；`RoadNetwork` 277 交叉 / 218 信号 + 贝塞尔连接线；动态灯 / SAT 接触 / 放样车身 / 高速 → §4 | 20（信号） |
 | **24** ✅ | 行人 | 480 人：`PedNav` 2 m 栅格 + `PedRoutes` + `PedRig`（15 骨、步态表、足部 IK、外观打包、起身）+ `PedRender`（每骨盒体 + `iRot` @6、近 16 / 远 6、30 m）+ `Ragdoll`（17 点 PBD）+ `PedMover`/`VehShape` + `Crowd`（2078 行 port：生成 / 热点 / 5 m 哈希 / 过街 / 避让 / 交谈 / 撞倒 / 起身）；Traffic 的 `pedestrianOn`/`pedsOut`/`fallenGap`/`gatherMovers`/`feelFallen` 接回真实行人；放样人体 / morph / 影子 → §4 | 23 |
-| 25 | 控制与相机 | 4 模式（走/车/自行车/直升机）+ 3 跟随 + 8 场景 + 传送 9 处 + orbit 参数 + 键位（1–0, V, M, H, N, B） | 23 |
+| **25** ✅ | 控制与相机 | 4 模式（走/车/自行车/直升机）+ 3 跟随 + 8 场景 = 11 机位 + 传送 9 处 + orbit 参数 + 参考键位（1–0, V, M, H, N, B）+ `Traffic.setPlayerEntity` 离散玩家；放样玩家模型 / 手柄触屏 → §4 | 23, 24 |
 | 26 | UI/地图/加载 | HUD 布局对齐、小地图 288×184（街名/路线/箭头/FOV）、全屏地图（缩放/平移/搜索/传送）、传送 popover | 25 |
 | 27 | 音频 | PCM 合成库（风/引擎档位/警笛/喇叭/碰撞/脚步/人声）+ 事件触发 + 简单遮挡/多普勒 | — |
 | 28 | 全岛数据与地标 | 37k 楼（含 year/holes）、70k 树、530 地铁口、132 街/22 大道/2 高速、2,691 街区；11 地标模型；Central Park 细节； piers 25；boroughs/水域/6 桥/tram/18 签名塔；分块剔除 + LOD（§2.11） | 21（否则放不下） |
@@ -182,6 +182,8 @@
 **批次 22 完成记录（2026-12-29）**：4 套 TIME_PRESETS 与 4 套 LOOK 原值进 `LightPresets`；`blendStates` 照参考（线性标量/颜色、`skyExposure` 对数、方向 slerp、日月切换 |1−2t| 淡出淡入）；`NycM36` 2 s `t*t*(3−2t)` 过渡；`SkyRig.applyLightState` 映射主光（×0.47）/ 半球光（拆 Ambient + fill，`hemiK` 夜间抬升）/ 天穹渐变 + 夜光层 / 雾（density 缩放 near/far）；`City.setInteriorGlow` 让窗按 `uInteriorGlow` 线性、路灯/灯池/god ray 走 24 h 曲线；`roadWetness` → `reflectStrength`、`envIntensity` → `probeStrength`；`P` 键 + 面板 CLOCK 四按钮（滑杆/`[`/`]`/`N` 退出预设）。顺带删掉 `City.as` 第 20 批遗留的重复 `godRays` 块。屏幕空间 LOOK（对比/饱和/平衡/暗角/bloom）、Preetham skyExposure、`canyonBounce` consumer 记入 §4。
 
 **批次 23 完成记录（2026-12-29）**：逐实例颜色 `iColor` 成为统一通路（`CityNative.VS_INSTANCED_COLOR` / `UNLIT_INST_COLOR_VS`，`FS`/`UNLIT_FS` 乘 `vColor.rgb`；`CityBuilder` 旧批次补白色流、`DynMesh.colorAt`）。新 `TrafficTypes.as`（TVeh/TRoadEdge/TRoadNode/TRoadCurve/TRoadMove/TOcc）、`RoadNetwork.as`（节点 = 大道×横街 277 交叉，其中 218 个信号来自 `City.signalNodes`；`otherHalf + CROSSWALK 2.5` 收边；参考 `laneOffsets` / 横街双车道规则；move + 车道映射；三次贝塞尔连接线 + 17 点弧长 LUT + 曲率）、`TrafficRender.as`（7 条 `DynMesh` 逐实例颜色；灯箱色经 `ACES(exposure 1.30)` + sRGB）、`Traffic.as` 重写（~2100 行：IDM、`mayEnter` 让行、MOBIL 变道、占位池、玩家避让、再生、灯态；行人钩子 `pedestrianOn`/`pedsOut` 暂 stub `false` 待 24 批）。`Array.sort(callback)` 不可用 ⇒ 插入排序。长跑 70 s：`placed=212` 恒定、`nan=0`、`blk=0`，`wait` 随 60 s 信号周期起伏无死锁。动态灯（96 聚光 + 6 点光）、车-车/车-人 SAT 接触与撞车双闪、放样车身 / livery / 轮辐 / 内饰、90 m proxy LOD、接触阴影平面、火花、高速车流记入 §4。
+
+**批次 25 完成记录（2026-12-29）**：控制与相机全线落地（设计 D335–D339）。新文件 `PlayerEntity.as`（134 行：实体记录 + `resetState`）、`ModeInput.as`（33 行：六通道输入）、`Colliders.as`（429 行：48 m 栅格 AABB，`near/buildingContact/groundHeight/resolve`）、`Controllers.as`（880 行：4 实体 + 两 rig、`CAR_DRIVE`/`BICYCLE_DRIVE`、`driveSpeed`、`updatePerson/Car/Cyclist/Helicopter`、`teleportActiveTo/findTeleportPosition`、`renderBobY`）、`Cameras.as`（574 行：`PRESETS` 11 / `COUNT 11`、`setPreset/cycle/resetOrbit/resetForTeleport/onResize/beginDrag/drag/pinch/endDrag/wheel/update`、`SPEED_FOV 0.35` / 上限 14）、`PlayerRender.as`（839 行：4 条 `DynMesh` + 4 槽 `PedRender`，只画当前模式）。`PedRig.as` 新增 `ride()` + `headPosition/headQuaternion`（2775 → 2878 行）。`Traffic.setPlayerEntity`（`_extPlayer`）让离散玩家实体成为车流避让对象，`gatherMovers` 同步。`NycM36` 退役 `OrbitControls` + `F/C/V` + 6 预设（删 `applyPreset/pickView/beginChase/chaseCamera/fly/walkMove` 旧实现），改参考键位（1–4 模式、5–0 相机、V/Shift+V 轮换、N 声音、B 鸣笛占位、H、M、Shift+1..9 传送、[ ] / P / L / G / R / T / S 保留）、`stage` 鼠标四事件转发 `Cameras`、`onViewportResize` → `_cam.onResize`、速度表只在跟随相机显示（km/h + 直升机 ft）、面板 CAMERA 选择 6 → 11 项。性能：玩家初版每帧 18 ms（`PedRender` 22 条 × `CAP 512` 整批上传 ×2），加 `DynMesh.usedCount()`、`PedRender(root, cap)` + `commitPart`（空批不提交并隐藏）、玩家 `PedRender(group, 4)` 后回到 `p50 17 p95 21 p99 22 over17ms 71–77`（批 24 为 7–22，增量 = 1 个玩家 rig + 8 次 draw）。验证：原生日志 `77 materials native (lit + unlit)`、`NycM36 player: mode car, camera chase`；实拍 `temp/b25a.png`（第三人称出租）/ `b25b.png`（行人）/ `b25c.png`（单车）/ `b25d.png`（直升机 ALT 315 ft）/ `b25k.png`（5/11 第五大道机位）/ `b25l.png`（按住 W 5 s → 52 km/h D）/ `b25m.png`（3/11 驾驶舱）；web 12.83 MB / 73.0 s，`verify-web` PASS（59.3 fps）；`regress-b17` 3/3。放样玩家车身（出租 / 单车 / 直升机）、圆环轮对与轮辐、旋翼扫掠、头盔曲面、Bryant Park 草坪盒数据、`feelFallen` 对离散玩家的写回、手柄 / 触屏 / 捏合、玩家状态持久化记入 §4。
 
 **批次 24 完成记录（2026-12-29）**：行人系统全线落地（设计 D330–D334）。新文件 `PedNav.as`（2 m 栅格 `901×1226`，`_bld`/`_blk` 两张 `Vector.<int>` + 公园环，`blockAt/blockedAt/parkAt/onSidewalk/walkable/groundAt`）、`Ped.as`（状态记录）、`PedRoutes.as`（`along` 内缩 1.7/2.8 m、`across` 信号路口、`links` 32 m/0.2/20 m、`next(4 args)` 目标加权、`detour` 9 列 DP 条带）、`PedRig.as`（2775 行：15 骨、`GAIT_*`/`IDLE_*` 逐字、足部 IK、空中段、`personAppearance` 12 浮点打包、`PRONE_RISE`/`SUPINE_RISE`）、`PedRender.as`（16 近 / 6 远盒体 + 共享材质，`iColor` + `iRot` 通道）、`Ragdoll.as`（1134 行：`MASS/RADIUS/RIGID/RANGE/JOINT_*`、`SUBSTEP 1/120`、`ITERATIONS 4`、`TONE 14`、`SOFT_*`、`step(dt, nav, movers)`）、`PedMover.as` + `VehShape.as`（`BODY_SPECS` 盒体替代 8 cm 高度场）、`Crowd.as`（重写 2078 行：全程 port `pedestrian-system.js`）。基础设施：`CityNative.VS_INSTANCED_COLOR_ROT`（`iRot` @6）、`CityNativeSet.mirror(..., rot)`、`CityNative.addTree` 按 `iRot` 属性挑变体、`DynMesh` 的 `iRot` 流与 `partAt`、`TRoadNode.walkers/curb`、`Traffic` 的 `walkOn/mayCross/pedestrianOn/pedsOut/fallenGap/gatherMovers/feelFallen` + 宿主访问器（`crowd` 字段）、`NycM36` 改 `new Crowd(d, _traffic)`。验证：原生 512 帧 `p50 17 p95 17 p99 18–20 over17ms 7–22`、`gcshare 0–0.2 %`、`rss 689–708 MB`；日志 `200 cars + 12 buses, 480 pedestrians`、`72 materials native (lit + unlit)`；街景 `temp/b24d-crop.png` / `temp/b24g-crop.png`；临时 DBG（已撤回）驾驶全油门撞人 `temp/nyc-b24e.log`：f=600 `fallen=1` → 躺 ~7 s → f=1080 `fallen=0`，车辆按 `fallenGap` 刹停；web 12.74 MB / 66.7 s，`verify-web` PASS（59.5 fps）；`regress-b17` 3/3。放样人体、性别/发型 morph、长发壳、手指、袖口裁线、行人影子（`maskShadowNode`）、撞击火花（`setHitListener`）、撞击回弹只沿车向、建筑刚性碰撞体、`canDodge` 未带 `shift`、`pedGround` 每帧函数对象记入 §4。
 
@@ -223,4 +225,7 @@
 | 放样车身（~45 截面）、livery 贴花、轮辐、座舱内饰、车牌 `7Y48` | 本 kit 无放样几何与 TSL 车漆着色器；23 批用 `BODY_SPECS` 尺寸的盒 + 梯形座舱 + 车顶盖重建，车牌 / 贴花只做纯色（批 23 登记） |
 | 90 m proxy LOD、车底接触阴影平面、碰撞火花 | 无代理网格通道 / 无粒子系统；23 批车辆始终画全细节，阴影走 `CityShadow` 实例化遮挡（批 23 登记） |
 | 高速车流（滨河高速 4 车道 × 2 条，每 24–74 m 一辆，IDM） | 本 fixture 只有中城网格，没有高速数据；随第 28 批全岛数据（`boroughs.js` 高速）一起做 |
-| 玩家车独立物理（`CAR_DRIVE` 放样出租车 + 车门贴花 + 车牌 + 独立约束） | 仍复用 AI 车队的一辆，走 `Traffic.drivePlayerCar` 简化驾驶（速度 / 转向 / 前车停）；独立玩家物理与车辆接触一并另排（批 23 登记） |
+| 放样玩家车身（出租放样壳 + 车门贴花 + 车牌、单车车架与圆环轮对 / 轮辐、直升机放样机身与旋翼扫掠模糊 / 运动 uniform、头盔曲面） | 本 kit 无放样几何（出租 / 直升机的目标就是 `createLoftedCarMaterial` 与 `helicopter.js` 轮廓放样）与圆环几何；25 批用 `PlayerRender` 盒批（`SHAPE_TAPER` 座舱、`SHAPE_CYL_X` 轮、4 片旋翼 2 交叉盒）+ `PedRig.ride` 骑手重建，外观与 AI 车队同口径（批 25 登记） |
+| 场景机位的草坪 / 地标数据（`bryantParkLawn`、观景点机位走 `landmarks.js`） | 本 app 没有 `landmarks.js` 数据；25 批 `Cameras` 的 Bryant Park 机位用 fixture 公园环（x −292.9..−10.6、z 15.3..153.7、顶 0.19）推导草坪盒，其它场景机位按参考常量（批 25 登记） |
+| `feelFallen()` 对离散玩家实体的冲量写回 | 离散玩家实体在 `Controllers`（不是 `Traffic._driveV`），`Traffic` 只读其位置 / 速度；被倒地行人撞到的冲量不写回（批 25 登记） |
+| 双指捏合与手柄输入（`Cameras.pinch` / `applyGamepadInput`） | 平台无多点触控事件与 Gamepad 后端；`pinch(previous, distance)` 方法已就位但无人调用，手柄整段不移植（批 25 登记） |

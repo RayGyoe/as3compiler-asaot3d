@@ -158,6 +158,13 @@ package city
             _used = 0;
         }
 
+        // Batch 25: how many slots this frame wrote. commit() blanks the rest, and
+        // callers hide a batch whose count is 0 so the empty draw call disappears.
+        public function usedCount():int
+        {
+            return _used;
+        }
+
         // Write one yaw-rotated shape into the next slot.
         public function box(cx:Number, cy:Number, cz:Number,
                             sx:Number, sy:Number, sz:Number, yaw:Number):void

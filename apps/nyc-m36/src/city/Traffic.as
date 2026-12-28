@@ -177,6 +177,10 @@ package city
         private var _moverPool:Array = new Array();
         private var _playerMover:PedMover = null;
         private var _lastJump:Boolean = false;
+        // Batch 25: the player entity is now the player-mode controller (person /
+        // car / cyclist / helicopter), fed from NycM36 every frame instead of the
+        // drive-mode fleet car.
+        private var _extPlayer:Boolean = false;
         private var _nearX:Number = 1e9;
         private var _nearZ:Number = 1e9;
 
@@ -1799,8 +1803,30 @@ package city
 
         // ------------------------------------------------------------ player car
 
+        // Batch 25: the host writes the active player entity (reference traffic.js
+        // reads getActiveEntity()). Values are the entity position, heading unit
+        // vector, world velocity, yaw rate and the half extents of its collision box.
+        public function setPlayerEntity(active:Boolean, x:Number, z:Number, fx:Number, fz:Number,
+                                        vx:Number, vz:Number, yawRate:Number, halfW:Number, halfL:Number):void
+        {
+            _extPlayer = active;
+            if (!active) return;
+            _playerActive = true;
+            _px = x;
+            _pz = z;
+            _pfx = fx;
+            _pfz = fz;
+            _pvx = vx;
+            _pvz = vz;
+            _pyawRate = yawRate;
+            _pHalfW = halfW;
+            _pHalfL = halfL;
+            _pSpeed = Math.sqrt(vx * vx + vz * vz);
+        }
+
         private function updatePlayerEntity(dt:Number):void
         {
+            if (_extPlayer) { _playerActive = true; return; }
             if (!driveActive || _driveCar < 0 || _driveCar >= _vehs.length)
             {
                 _playerActive = false;
@@ -2110,7 +2136,7 @@ package city
         {
             var n:int = 0;
             _playerMover = null;
-            if (_playerActive && driveActive)
+            if (_playerActive && (driveActive || _extPlayer))
             {
                 var pm:PedMover = takeMover(n, dt);
                 n++;
@@ -2164,6 +2190,7 @@ package city
         {
             var m:PedMover = _playerMover;
             if (m == null || !driveActive) return;
+            // Batch 25: an external player entity has no _driveV to push back on.
             if (m.jx == 0 && m.jz == 0 && m.jy == 0) return;
             var sn:Number = Math.sin(m.heading);
             var cs:Number = Math.cos(m.heading);

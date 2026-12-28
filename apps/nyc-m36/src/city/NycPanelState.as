@@ -15,16 +15,20 @@ package city
 {
     public class NycPanelState
     {
-        // The same six viewpoints the number keys select. Kept here as well
-        // because the select must show a label, and a label list that does not
-        // line up with the app's PRESET_NAMES is a silent off-by-one.
+        // Batch 25: the 11 camera presets of reference cameras.js, in CAMERA_PRESETS
+        // order (the select hands back an index that indexes Cameras.PRESETS).
         public static const VIEWS:Array = [
-            "1  Fifth Ave / ESB",
-            "2  Times Square",
-            "3  ESB observation deck",
-            "4  Bryant Park",
-            "5  Helicopter",
-            "6  Central Park south"
+            "1  3rd-Person Chase",
+            "2  Low-Angle Action",
+            "3  First-Person / Cockpit",
+            "4  Central Park Oasis",
+            "5  5th Ave & Empire State",
+            "6  Times Square Crossroads",
+            "7  42nd St · Chrysler & GCT",
+            "8  Empire State 86th Deck",
+            "9  Bryant Park & NYPL",
+            "10 East River & Skyline",
+            "11 Auto-Director Aerial"
         ];
 
         // Tone-mapping operators the panel offers. The select hands back an INDEX,

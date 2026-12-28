@@ -6537,3 +6537,84 @@ pitch/roll` 合并，`knocks = v.speed > 3`）、`feelFallen()`（把 `(jx·sin 
 `temp/nyc-b24e.log`：`fallen` 0 → 1（f=600）→ 躺 ~7 s（f=1020 仍 1）→ f=1050 `spd=0` → f=1080 起身回到 0，
 车辆按 `fallenGap` 刹停；web 12.74 MB / 66.7 s，`verify-web` PASS（59.5 fps）；`regress-b17`
 `scene-m20 shadow-m13 instancing-m40` 3/3。
+
+## 53.16 第二十五批：控制与相机（参考 `controllers.js` / `cameras.js` / `colliders.js`）
+
+参考源码 `temp/refnew/slop/js/`：`controllers.js`（1456 行：4 实体、`ThirdPersonControllerManager`、
+`CAR_DRIVE` / `BICYCLE_DRIVE`、`updatePerson/Car/Cyclist/Helicopter`、`teleportActiveTo`）、`cameras.js`
+（378 行：11 个 `CAMERA_PRESETS`、orbit 状态机、`applyGamepadInput`、`bindPointerControls`）、`colliders.js`
+（48 m 栅格 AABB）、`main.js` 的键位 / `selectMode` / `selectCamera` / `cycleCamera` / `teleportTo`。
+**常量与行为照参考**；做不到可视化等价处登记 `threejs-gap.md` §4。
+
+**D335 4 个玩家实体各有独立物理（`PlayerEntity` / `ModeInput` / `Controllers` / `Colliders`）。**
+旧的 `OrbitControls` + `F` 步行（1.7 m 视高）/ `C` 跟车 / `V` 驾驶车队车的整段退役；改由 `Controllers(data, nav)`
+持有 4 个 `PlayerEntity`（人 / 出租 / 单车 / 直升机，半径 0.48 / 1.35 / 0.65 / 4.5），各有 `update*`：
+- 人：`PedRig` 驱动（`personRig = new PedRig(4.2, 1.0, false, 1.02, 0.18, 1.0, 1)`），走速 4.2、起跳 0.085 s
+  下蹲（`jumpPrep`）、`verticalVel` + 落地缓冲、地面由 `getGroundHeight(x, z, mode)` 取（`PedNav.groundAt` 或
+  `Colliders.groundHeight`）。
+- 车：`CAR_DRIVE {speed:36, reverseSpeed:10.5, acceleration:4.5, powerSpeed:14.5, rolling:0.18, drag:0.0012,
+  coast:0.6, brake:9, wheelbase:2.76, grip:9.5, cornering:10.5}`，全部走 `driveSpeed(speed, throttle, dt, drive)`；
+  转向 `steerAngle`（轴距自行车模型）、`wheelSpin`、车身 `pitch/roll/heave` 各自二阶弹簧（68 / 11.2，夹 ±0.22 /
+  ±0.26）；`brakeHold`（0.35 s）让 S 先刹停再倒车。
+- 单车：`BICYCLE_DRIVE {speed:19, reverseSpeed:4.5, acceleration:6.5, powerSpeed:10.5, rolling:0.1, drag:0.004,
+  coast:0.45, brake:10.5}`，`leanAngle` 随转向、`pedalPhase` 随速度，`riderRig = new PedRig(12.8, 1.0, false,
+  0.97, 0.1, 1.0, 1)`。
+- 直升机：偏航 1.45 rad/s、升降加速度夹高度 `0.25..380`、倾斜由速度差平滑（`easeRate`），`renderBobY =
+  sin(elapsed * 2.6) * 0.18` 是 `Controllers` 字段（参考挂在 `tiltPivot.position.y` 上，实体 `y` 不写）。
+  输入统一走 `ModeInput` 六通道（`forward/backward/left/right/up/down`，`NycM36` 每帧从 `keys` 写）。
+`Colliders` 是 `colliders.js` 的 48 m 栅格 AABB 集合（本 fixture 的 3,384 栋建筑矩形 + 街区路缘，没有参考的
+碰撞网格与锥体通道 ⇒ 只做 AABB）：`near(x, z, r)` / `buildingContact` / `groundHeight` / `resolve`（推出 + 沿墙滑）
+/ `static collisionBody` / `lastSparkVn`（火花没有 consumer）。
+
+**D336 相机系统是 11 条预设 + orbit 状态机（`Cameras`，574 行）。** `PRESETS` 是参考 `CAMERA_PRESETS` 的 11 条
+：chase（id `chase`, follow, fov 56）、action（60）、pov（68）、centralPark（52）、fifthAve（48）、timesSquare
+（58）、chryslerGCT（50）、observatory（52）、bryantPark（52）、waterfront（46）、drone（50）；`COUNT 11`。
+状态 `activePreset` / `orbitYawOffset 0` / `orbitPitchOffset 0.09` / `zoomMultiplier 1` / `initialized` /
+`currentX/Y/Z` / `lookX/Y/Z`。follow 相机按实体 `chaseDistance / chaseHeight / cameraTargetY` 弹簧跟随，FOV =
+`fov + min(SPEED_FOV * speed, 14)`（`SPEED_FOV 0.35`）；场景相机每秒轻微 sway / 巡游，`drone` 自动导播；orbit：
+`beginDrag()` / `drag(dx, dy)`（偏航 0.0065 rad/px、俯仰 0.005 夹 −0.32..0.68）/ `endDrag()` / `wheel(deltaY)`
+（缩放 0.45..2.4）/ `pinch(previous, distance)`（方法在，平台无多点事件）/ 拖动后 4 s 自动回中；
+`setPreset(id, snap)`（`snap=false` 平滑过渡）、`cycle(step)`、`resetOrbit`、`resetForTeleport`、`onResize(w, h)`。
+**两处载体差异**：① 参考的 `bryantParkLawn` 来自 `landmarks.js`（本 app 没有）⇒ Bryant Park 机的草坪盒用本
+fixture 的公园环推导（x −292.9..−10.6、z 15.3..153.7、顶 0.19），参考自己的偏移（minX + 18、top + 1.7、
+maxX + 260、z − 60）照搬；② 相机是宿主 `PerspectiveCamera`，near / far 保持 `NycM36` 的 0.35 / 16000，
+构造函数只应用首预设 FOV（56）。参考的 DOM 指针监听与 `applyGamepadInput` 不移植：`NycM36` 在 `stage` 上挂
+`MOUSE_DOWN / MOUSE_MOVE / MOUSE_UP / MOUSE_WHEEL`（先过 `_panelView.blocksPointer`），转调 `Cameras` 的方法；
+AIR 的 `delta` 正方向是向上（与 DOM `deltaY` 相反）⇒ `wheel(-e.delta)`。
+
+**D337 玩家模型是盒批 + `PedRig.ride` 骑手（`PlayerRender`，839 行）。** 参考的出租（`createLoftedCarMaterial`
+ + 车门贴花 + 车牌 `7Y48`）、单车（圆环轮对 / 轮辐）、直升机（`helicopter.js` 轮廓放样 + 旋翼扫掠 + 航行灯频闪）
+都是独立放样 / 圆环几何；本 kit 没有放样与圆环 ⇒ `PlayerRender` 建 `player` 组 + 4 条 `DynMesh`：`body`（41 槽：
+车身板 / 底条 / 顶盖 / 车顶灯 / 车架管 / 座椅 / 机头·客舱上下段·整流罩·尾梁·垂尾·平尾端板·滑橇·横管·排气 / 主旋翼 4 片（2
+交叉盒）·尾旋翼 2 片·桅杆·桨盘·轮毂）、`glass`（1 槽 `SHAPE_TAPER`：出租玻璃舱）、`cyl`（12 槽 `SHAPE_CYL_X`：
+出租 4 轮 + 毂、单车 2 轮 + 前叉）、`lamps`（14 槽基础材质：头 / 尾 / 转向 / 顶灯 / 单车灯 / 航行灯 / 频闪）
+，外加一个 **4 槽 `PedRender`**（玩家行人 + 骑手，`cap 4` 而不是人群的 512）。`draw(ctl, dt, elapsed)` **只画
+当前模式**（`ctl.activeMode`），四组变换与参考一致：出租 `qY(heading) * qX(pitch) * qZ(roll)` + `heaveY`；单车
+车轮绕 `x` 轴 `wheelSpin`、车架 + `leanAngle`；直升机 `qY(heading) * qX(pitch) * qZ(roll)` + `bobY`，主旋翼
+`MAIN_RATE` / 尾旋翼 `TAIL_RATE` 由 `dt` 积分 `mod 2π`（`dt` 夹 0.1 防长卡顿跳相）、4 片桨 = 2 个交叉盒；骑手与
+头盔走 `PedRig.ride(bx, by, bz, heading, lean, crank)`（移植 `pedestrians.js:2609-2656`：车架坐标系 `qY(heading)
+ * qZ(lean)`、座 (0, 0.98, −0.28)、把 (0, 0.98, 0.4)、握把半宽 0.22、中轴 (0, 0.34, −0.145)、曲柄 0.17），
+`headPosition(3)` / `headQuaternion(4)` 是 `PedRig` 的新公开字段，头盔盒（球体按 0.95 / 0.68 / 1.28 缩放）由
+`PlayerRender.writeHelmet()` 按 `R(headQ) * (0, 0.175, −0.012)` 定位。灯光颜色按参考的 `NIGHT_MIX` 曲线：头灯
+1.3 + 1.6·n、尾灯 0.24 + 0.55·n（刹车 2.3、倒车 1.1）、顶灯 1.0 + 0.9·n，经 `ACES(exposure 1.30)` + sRGB 烤进
+`iColor`（与 `TrafficRender` 同一函数 `unlit()`）。出租渲染用的实体字段是 `PlayerEntity` 的 `pitch / roll /
+heaveY / braking / reversing`（worker 稿曾写 `tiltPitch / tiltRoll / renderBobY`，编译期修成实体字段 +
+`Controllers.renderBobY` 参数）。
+
+**D338 离散玩家实体接入 `Traffic`（`setPlayerEntity`）。** 参考 `traffic.js` 读 `getActiveEntity()`；我们的
+`Traffic` 原本只认驾驶模式的车队车（`driveActive` → `_driveCar`）。本批新增 `setPlayerEntity(active, x, z, fx,
+fz, vx, vz, yawRate, halfW, halfL)` 与 `_extPlayer`：`updatePlayerEntity(dt)` 在 `_extPlayer` 时直接保留宿主写的
+字段；`gatherMovers(dt)` 的玩家 mover 门变为 `_playerActive && (driveActive || _extPlayer)`（`knocks = speed > 3`、
+`mass 1700`）；半宽 / 半长按模式给（出租 0.86 / 2.18、人 0.48 / 0.48、单车 0.65 / 0.65、直升机 2.4 / 3.5）。
+`NycM36` 每帧在 `traffic.update(dt)` 之前写 `setPlayerEntity(true, pe.x, pe.z, sin(h), cos(h), pe.vx, pe.vz,
+`pe.angularVel, hw, hl)`，焦点改跟玩家（`setFocus(pe.x, pe.z)`）而不是相机目标，`setCamera` 取 `Cameras.lookX/Y/Z`
+与 `55°` FOV。**未做**：`feelFallen()` 对被撞的离散玩家不写回冲量（`Traffic` 不能改实体，§4）。
+
+**D339 性能：空实例批不提交、不画（`DynMesh.usedCount` / `PedRender(root, cap)` / `commitPart`）。** 25 批初版
+每帧固定落在 18 ms（batch 24 的 17 ms）：`PedRender` 每个实例 22 条 `DynMesh`（16 近 + 6 远）× `CAP 512`，
+每帧 `commit()` 把 4 条流整批上传（约 0.5 MB/帧 × 2 个 PedRender：Crowd 与玩家），且空批也有 draw call。改法：
+① `DynMesh.usedCount():int` 暴露 `_used`；② `PedRender(root, cap = CAP)` 可选槽数，玩家用 `cap 4`；
+③ `PedRender.end()` 与 `PlayerRender` 提交前调 `commitPart(m)` / `show(m)`：`used == 0 && !visible` 直接跳过，
+否则 `commit()`（把旧槽清零）并 `mesh.visible = used > 0`。实测 512 帧 `p50 17 p95 21 p99 22 over17ms 71–77`、
+`gcshare 0–0.2 %`（初版 409–433）；剩下的增量 = 玩家 1 个 rig + 当前模式 8 次 draw，不再碰 `CAP 512` 的整批上传。
+拆解实测：关掉 `_pview.draw` 回到 `p50 17`、`over17ms 81–105`（sim 侧 0 改动）。

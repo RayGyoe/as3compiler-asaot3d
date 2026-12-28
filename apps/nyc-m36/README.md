@@ -19,6 +19,8 @@ AGAL 回退**已删除**：拿不到原生通道时 `NycM36` 直接抛错——�
 
 3384 栋真实建筑、212 辆车（200 车 + 12 公交）、480 个行人、1213 棵行道树、约 500 座屋顶水塔 + 全城底商，
 加路缘石 / 接触阴影 / 红绿灯 / 消防栓 / 垃圾桶，原生 R32F 阴影 + 湿路平面反射。
+玩家可在 4 种模式间切换（行人 / 出租 / 单车 / 直升机，独立物理，参考 `controllers.js`），相机有 11 个预设
+（3 跟随 + 8 场景，参考 `cameras.js`）。
 全部材质走原生通道，HUD 的 `calls 0 tris 0`（AGAL 计数）就是「一条都没回退」的读数。
 1280×720 下约 60 fps（Windows / D3D12 后端）。右侧是
 asaotui 控制面板（就地链接的 `../asaotui`，不是复制进来的副本）。
@@ -574,24 +576,64 @@ web 构建 **12.74 MB**（66.7 s）、`verify-web --only nyc-m36 --shots` PASS�
 `temp/regress-b17.cjs scene-m20 shadow-m13 instancing-m40` 3/3 ok。
 
 ## 键位
+第二十五批起是参考 `main.js` 的键位表。
+
 | 键 | 作用 |
 |---|---|
-| `1`–`6` | 观景点：第五大道街面 / 时代广场 / 帝国大厦观景台 / Bryant Park / 航拍 / 中央公园南 |
-| `[` `]` | 时刻 −/+ 0.5 h（0–24） |
-| `N` | 21.5 时（夜景） |
+| `1` `2` `3` `4` | 玩家模式：行人 / 出租 / 单车 / 直升机 |
+| `5` `6` `7` | 跟随相机：3rd-Person Chase / Low-Angle Action / First-Person Cockpit |
+| `8` `9` `0` | 场景相机：5th Ave & Empire State / Times Square / 42nd St · Chrysler & GCT |
+| `V`（`Shift+V`） | 轮换全部 11 个相机预设（反向） |
+| `W A S D`（方向键） | 移动；`Space` / `E` 跳（直升机升），`Q` / `C` 降 |
+| `Shift+1`..`9` | 传送到 9 个 `TELEPORT_LOCATIONS`（ESB / Times Sq / Chrysler / GCT / Bryant Park / Flatiron / Central Park / Manhattanhenge / 1 WTC） |
+| `[` `]` | 时刻 −/+ 1 h（0–24） |
+| `N` | 切合成环境声（与 `S` 同效） |
+| `B` | 鸣笛（声音事件归 27 批，当前只写日志） |
 | `P` | 循环 4 个光照预设（golden 19:50 → midday 12:57 → twilight 20:55 → midnight 23:00，2 s 过渡；与面板 CLOCK 行四个按钮等价，任一时间调整退出预设） |
 | `G` | 切原生阴影（**默认开**，`NycPanelState.shadows = true`） |
 | `R` | 切湿路平面反射（默认开） |
 | `L` | 发光强度 |
 | `H` | HUD |
-| `S` | 环境声（合成 ambience，**默认关**；无声卡时日志写明并复位）；驾驶时 `S` 让位给刹车 |
+| `S` | 环境声（合成 ambience，**默认关**；无声卡时日志写明并复位） |
 | `T` | 循环色调映射算子（ACES / AgX / Neutral / Reinhard / Cineon / Linear） |
-| `C` | 第三人称跟车（最近的车，再按释放并回到进入前的机位） |
-| `V` | 驾驶跟车的那辆车（**自由漫游**）：W/S 油门 / 刹车倒车、A/D 转向（↑↓←→ 同效），可转进横街，路缘与车流会挡车；底部独立速度表显示 km/h 与挡位 D/N/R；再按释放并交还最近的车道 |
 | `M` | 迷你地图（左下角 fixture 平面图） |
-| `F` | 步行模式（1.7 m 视高、4.2 m/s、按建筑轮廓做碰撞与贴墙滑） |
-| 鼠标拖拽 / 滚轮 | 轨道 / 推拉 |
-| `WASD` `Q` `E` `Shift` | 自由飞行 / 升降 / 加速 |
+| 鼠标拖拽 / 滚轮 | orbit（偏航 0.0065 rad/px、俯仰夹 −0.32..0.68）/ zoom 0.45..2.4（拖动后 4 s 自动回中） |
+
+### 第二十五批：控制与相机 —— 4 玩家模式 + 11 相机预设按参考 `controllers.js` / `cameras.js` 重建（2026-12-29）
+
+按 `docs/threejs-gap.md` §3 的批次 25。参考源码 `temp/refnew/slop/js/controllers.js`（1456 行：4 实体 +
+`ThirdPersonControllerManager` + `CAR_DRIVE` / `BICYCLE_DRIVE`）、`cameras.js`（378 行：11 个
+`CAMERA_PRESETS`、3 跟随 / 8 场景、orbit 与自动回中、速度 FOV）、`colliders.js`（48 m 栅格 AABB）、
+`main.js` 的键位 / `selectMode` / `selectCamera` / `cycleCamera` / `teleportTo` / `TELEPORT_LOCATIONS`。
+**常量与行为照参考**：`CAMERA_PRESETS` 11 条（chase 56 / action 60 / pov 68 / centralPark 52 / fifthAve 48 /
+timesSquare 58 / chryslerGCT 50 / observatory 52 / bryantPark 52 / waterfront 46 / drone 50）、`SPEED_FOV 0.35`
+/ `SPEED_FOV_MAX 14`、orbit 偏航 `0.0065` rad/px、俯仰夹 `−0.32..0.68`、zoom `0.45..2.4`、拖动后 4 s 自动回中、
+`CAR_DRIVE {speed:36, reverseSpeed:10.5, acceleration:4.5, powerSpeed:14.5, rolling:0.18, drag:0.0012,
+coast:0.6, brake:9, wheelbase:2.76, grip:9.5, cornering:10.5}`、`BICYCLE_DRIVE {speed:19, reverseSpeed:4.5,
+acceleration:6.5, powerSpeed:10.5, rolling:0.1, drag:0.004, coast:0.45, brake:10.5}`、直升机偏航 1.45、
+高度夹 `0.25..380 m`、`renderBobY = sin(elapsed * 2.6) * 0.18`、出生点 `streetZ(37) = 398.6`。旧的
+`OrbitControls` + `F` 步行 / `C` 跟车 / `V` 驾驶 / `1`–`6` 六机位整段退役。
+
+| 项 | 改了什么 | 实测 / 结果 |
+|---|---|---|
+| **实体 `PlayerEntity.as` / `ModeInput.as`** | 每个玩家实体一条记录：`mode / label / x / y / z / prevX / prevZ / heading / speed / vx / vz / angularVel / verticalVel / pitch / roll / pitchVel / rollVel / heaveY / heaveVel / steerAngle / wheelSpin / leanAngle / pedalPhase / jumping / jumpPrep / air / lastGroundY / brakeHold / braking / reversing / chaseDistance / chaseHeight / cameraTargetY / visible` + `resetState()` | `Controllers.getActiveEntity()` 返回当前模式那条 |
+| **碰撞 `Colliders.as`** | 参考的 48 m 栅格 AABB 集合：`near(x, z, r)`、`buildingContact`、`groundHeight`、`resolve`（推出 + 滑墙）、`lastSparkVn`、`static collisionBody`；来源 = 3,384 栋建筑矩形 + 街区路缘（fixture 数据，无参考的碰撞网格） | 建筑碰撞走 AABB（参考的细网格与锥体通道本 fixture 没有） |
+| **控制器 `Controllers.as`**（880 行） | 构造 4 实体（人 / 出租 / 单车 / 直升机）与两人体 rig（`personRig = new PedRig(4.2, 1.0, false, 1.02, 0.18, 1.0, 1)`、`riderRig = new PedRig(12.8, 1.0, false, 0.97, 0.1, 1.0, 1)`）；`CAR_DRIVE` / `BICYCLE_DRIVE` 驱动模型 `driveSpeed(speed, throttle, dt, drive)`；`update(dt, elapsed)` → `updatePerson / updateCar / updateCyclist / updateHelicopter`（起跳 0.085 s 下蹲、空中段、落地缓冲；出租车身俯仰 / 侧倾 / 起伏弹簧；单车踏频 / 倾斜；直升机偏航 / 升降 / 倾斜 + `renderBobY`）；`getActiveEntity / setMode / getGroundHeight / resetInput / resetRigs / teleportActiveTo / findTeleportPosition` | 生成点 = 5th Ave × 街 37（`398.6`）；`NycM36` 每帧写 `ModeInput`（W/↑、S/↓、A/←、D/→、Space/E、Q/C） |
+| **相机 `Cameras.as`**（574 行） | `PRESETS` 11 条（id / name / category / fov）、`COUNT 11`、`activePreset 'chase'`、`orbitYawOffset 0`、`orbitPitchOffset 0.09`、`zoomMultiplier 1`、`currentX/Y/Z`、`lookX/Y/Z`；`setPreset(id, snap)` / `cycle(step)` / `resetOrbit` / `resetForTeleport` / `onResize` / `beginDrag` / `drag` / `pinch` / `endDrag` / `wheel` / `update(dt, elapsed)`（跟随弹簧、速度 FOV、场景机位 sway / 巡游、4 s 自动回中、`drone` 自动导播） | Bryant Park 机的草坪盒从 fixture 公园环推导（x −292.9..−10.6、z 15.3..153.7、顶 0.19）；无 DOM 监听 / 无手柄（输入由 `NycM36` 转发） |
+| **绘制 `PlayerRender.as`**（839 行） | `new PlayerRender(root)` 建 `player` 组 + 4 条 `DynMesh`（`body` 41 槽 / `glass` 1 槽 `SHAPE_TAPER` / `cyl` 12 槽 `SHAPE_CYL_X` / `lamps` 14 槽基础材质）+ 一个 4 槽 `PedRender`（玩家行人 + 骑手）；`draw(ctl, dt, elapsed)` 只画当前模式实体：出租（车身 / 玻璃舱 / 顶盖 / 车顶灯 / 4 轮 + 毂 / 头尾灯 + 转向灯 / 俯仰侧倾起伏）、单车（车架 / 前叉 / 车把 / 座管 / 两轮 / 座垫 / 前后灯）+ `PedRig.ride` 骑手 + 头盔、直升机（机身 / 客舱上下段 / 整流罩 / 风挡 / 尾梁 / 垂尾 / 平尾 + 端板 / 滑橇 / 横管 / 双发排气 / 主旋翼 4 片（2 交叉盒）/ 尾旋翼 + 航行灯 / 频闪）、行人（`personRig`） | 日志 `77 materials native (lit + unlit)`（批 24 为 72：+ `player-body` / `player-glass` / `player-wheel` / `player-lamps` / `ped-cloth`） |
+| **`PedRig.ride()`** | 移植 `pedestrians.js:2609-2656`：车架坐标系 `qY(heading) * qZ(lean)`，参考单车常量（座 (0, 0.98, −0.28)、把 (0, 0.98, 0.4)、握把半宽 0.22、中轴 (0, 0.34, −0.145)、曲柄 0.17），导出 `headPosition` / `headQuaternion` 给头盔盒 | 文件 2775 → 2878 行 |
+| **`NycM36` 接线** | 新键位（参考 `main.js:590-636`）：`1`–`4` 模式、`5 6 7 8 9 0` 相机（chase / action / pov / fifthAve / timesSquare / chryslerGCT）、`V` 轮换 11 机位（Shift+V 反向）、`N` 环境声、`B` 鸣笛（声音事件归 27 批）、`H` HUD、`M` 迷你地图、`Shift+1..9` 传送（9 个 `TELEPORT_LOCATIONS`），保留 `[ ]` 时刻、`P` 光照预设、`L` 发光、`G` 阴影、`R` 反射、`T` 算子、`S` 环境声别名；`stage` 的 `MOUSE_DOWN/MOVE/UP/WHEEL` 经面板 `blocksPointer` 过滤后调 `Cameras.beginDrag/drag/endDrag/wheel`；每帧 `_ctl.update` → `_cam.update` → `_pview.draw` → `_traffic.setPlayerEntity(active, …)` / `setFocus(玩家)` / `setCamera` → `traffic` / `crowd`；`_camera.fov` 取 `presetFov`（`onResize` → `_cam.onResize`）；速度表只在跟随相机显示（km/h + 直升机高度 ft）；面板 CAMERA 选择 6 项 → 11 项（`NycPanelState.VIEWS`）；`applyPreset / pickView / beginChase / chaseCamera / fly / walkMove / updateSpeedo` 旧实现删除 | 日志：`NycM36 player: mode car, camera chase`、`NycM36 camera 5/11: 5th Ave & Empire State`、`NycM36 mode helicopter (Sightseeing Helicopter)` |
+| **`Traffic` 接入** | `setPlayerEntity(active, x, z, fx, fz, vx, vz, yawRate, halfW, halfL)`：外部玩家实体（半宽 / 半长按模式：出租 0.86 / 2.18、人 0.48 / 0.48、单车 0.65 / 0.65、直升机 2.4 / 3.5）替代驾驶模式车队车；`gatherMovers` 的玩家 mover 与 `updatePlayerEntity` 的 `_extPlayer` 开关 | `feelFallen()` 对离散玩家仍不写回（§4） |
+| **性能（`DynMesh.usedCount()` / `PedRender(root, cap)`）** | 玩家初版每帧固定 18 ms：`PedRender` 22 条 × `CAP 512` 的整批上传 × 2（Crowd + 玩家）；改为 `DynMesh.usedCount()` + `PedRender.end()` / `PlayerRender` 对空批不提交且 `mesh.visible = false`，玩家 `PedRender` 用 `cap 4`；`PedRender.commitPart` 只在有实例或上一帧可见时提交 | 512 帧：跟随相机 `p50 17 p95 21 p99 22 over17ms 71–77`、`gcshare 0–0.2 %`、`rss 723–748 MB`（批 24 为 7–22；增量 = 玩家实体 1 个 rig + 8 次 draw） |
+| **明确不做 / 登记 §4** | 放样出租 / 单车 / 直升机车身（参考 `createLoftedCarMaterial`、`helicopter.js` 轮廓放样、圆环轮对与轮辐、旋翼扫掠模糊与运动 uniform、头盔曲面）、Bryant Park / 观景点场景相机用 fixture 公园环代 `bryantParkLawn`、传送 popover 与全屏地图（归 26 批）、`localStorage` 玩家状态、手柄 / 触屏、web 键盘输入 | 记入 `docs/threejs-gap.md` §4；设计记录 `three-api-design.md` §53.16（D335–D339） |
+
+回归：原生构建成功（2 条既有 `-Wreturn-type` 警告）→ `64 materials mirrored`、`77 materials native (lit + unlit)`、
+`NycM36 player: mode car, camera chase`、`200 cars + 12 buses, 480 pedestrians`、无着色器 / 常量错误；
+实拍 `temp/b25a.png`（第三人称出租）、`temp/b25b.png`（行人模式）、`temp/b25c.png`（单车）、`temp/b25d.png`
+（直升机 + `ALT 315 ft`）、`temp/b25k.png`（`5/11 5th Ave & Empire State`）、`temp/b25l.png`（按住 W 5 s →
+`52 km/h D`，镜头跟车）、`temp/b25m.png`（`3/11 First-Person / Cockpit`）；web 构建 **12.83 MB**（73.0 s）、
+`verify-web --only nyc-m36 --shots` PASS（23 行、1258×702、3.9 s、219 KB，59.3 fps，画面可见追尾出租与速度表）；
+`temp/regress-b17.cjs scene-m20 shadow-m13 instancing-m40` 3/3 ok。
 
 ## 四个实测缺陷（都已结案，记录留在代码注释里）
 
@@ -711,7 +753,7 @@ unlit，本来就不该走 PBR。`calls=` 只统计 AGAL 绘制，所以 50 → 
 ## 文件
 
 ```
-src/NycM36.as          宿主：观景点 / 时刻 / HUD / 键盘 / 帧循环 / 跟车相机 / 迷你地图
+src/NycM36.as          宿主：玩家模式 / 相机预设 / 传送 / 时刻 / HUD / 键盘 / 帧循环 / 迷你地图
 src/city/CityData.as   fixture 解析（平铺 Number 数组，逐栋 min/max 包围盒）
 src/city/CityGeo.as    分块顶点累加器 + 鞋带面积定绕向
 src/city/CityTextures.as  立面（4 种 x 昼夜，256×512）/ 底商（昼夜）/ 沥青 / 人行道 / 草地 / 广告牌 / 天穹 / 树叶 / 接触阴影
@@ -738,6 +780,12 @@ src/city/PedRender.as 行人绘制：每骨盒体 + 每实例四元数（iRot @6
 src/city/Ragdoll.as   17 点 PBD 布娃娃：段长 / 限位 / 关节阻尼 / 车体碰撞 / 唤醒与睡眠（参考 ragdoll.js）
 src/city/PedMover.as  车辆 mover 记录 + 局部↔世界 / 冲量 / 推出（参考 createMover / pushOutOfMover）
 src/city/VehShape.as  车辆碰撞盒（BODY_SPECS 尺寸；替代参考的 8 cm 高度场）
+src/city/PlayerEntity.as 玩家实体记录（4 模式共用的位置 / 速度 / 姿态 / 悬挂字段）
+src/city/ModeInput.as 六通道输入（forward/backward/left/right/up/down）
+src/city/Colliders.as 48 m 栅格 AABB 碰撞与地面高度（参考 colliders.js）
+src/city/Controllers.as 4 模式控制器 + 两 rig + CAR_DRIVE / BICYCLE_DRIVE（参考 controllers.js）
+src/city/Cameras.as   11 相机预设 + orbit / zoom / 自动回中 / 速度 FOV（参考 cameras.js）
+src/city/PlayerRender.as 玩家绘制：4 条 DynMesh（出租 / 单车 / 直升机）+ 4 槽 PedRender（行人 / 骑手）
 src/city/NycPanelState.as 面板模型（作者单位：小时 / 米 / 0..1），面板与键盘的唯一真值
 src/city/NycPanelView.as  asaotui 面板描述（render() 返回新 Node 树，靠 key 复用控件）
 src/city/DynMesh.as    定容每帧重写 mesh（单位盒 / 锥台 / 圆柱 + 逐实例颜色 iColor + 每实例四元数 iRot；车体 / 玻璃 / 轮 / 灯 / 人身）

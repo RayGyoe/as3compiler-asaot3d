@@ -2375,6 +2375,109 @@ package city
             return q;
         }
 
+        // ------------------------------------------------------------- bike riding
+
+        // Reference pedestrians.js:2609-2656 (PersonRig.ride): the pose while riding
+        // the batch-25 player bicycle. `root` (the reference bike frame Object3D)
+        // is replaced by the frame world pose: position (bx, by, bz) and the frame
+        // quaternion qY(heading) * qZ(lean) — the same transform PlayerRender puts
+        // on every bike part. Frame dimensions are the reference bikeFrame
+        // (controllers.js:778-784: seat (0,0.98,-0.28), bars (0,0.98,0.4),
+        // gripHalf 0.22, bracket (0,0.34,-0.145), crankLength 0.17).
+        // Also records the head pose (for the helmet box the renderer draws).
+        public var headPosition:Vector.<Number> = new Vector.<Number>(3, true);
+        public var headQuaternion:Vector.<Number> = new Vector.<Number>(4, true);
+
+        public function ride(bx:Number, by:Number, bz:Number, heading:Number, lean:Number, crank:Number):void
+        {
+            var sc:Number = s;
+            var qRoot:Vector.<Number> = _qRoot;
+            qY(qRoot, heading);
+            qZ(_qa, lean);
+            qmul4(qRoot, qRoot, _qa);
+            qnormalize(qRoot);
+            gait = 0;
+            run = 0;
+
+            // Pelvis on the saddle, leaning forward; chest further forward, head up looking ahead
+            qX(_qPelvis, 0.42);
+            qmul4(_qPelvis, qRoot, _qPelvis);
+            _pelvis[0] = 0;
+            _pelvis[1] = 0.98 + 0.055 * sc;
+            _pelvis[2] = -0.28 + 0.03;
+            vapplyQ(_pelvis, _pelvis, qRoot);
+            _pelvis[0] = _pelvis[0] + bx;
+            _pelvis[1] = _pelvis[1] + by;
+            _pelvis[2] = _pelvis[2] + bz;
+            writeBone(BONE_PELVIS, _qPelvis, _pelvis);
+            qX(_q, 0.2);
+            qmul4(_qChest, _qPelvis, _q);
+            jointFrom(BONE_PELVIS, BONE_CHEST, _qPelvis, _pelvis, _chest);
+            writeBone(BONE_CHEST, _qChest, _chest);
+            qX(_q, -0.12);
+            qmul4(_qa, qRoot, _q);
+            jointFrom(BONE_CHEST, BONE_HEAD, _qChest, _chest, _v);
+            writeBone(BONE_HEAD, _qa, _v);
+            headPosition[0] = _v[0];
+            headPosition[1] = _v[1];
+            headPosition[2] = _v[2];
+            headQuaternion[0] = _qa[0];
+            headQuaternion[1] = _qa[1];
+            headQuaternion[2] = _qa[2];
+            headQuaternion[3] = _qa[3];
+
+            // Hands on the grips (elbows out & down), feet on the pedals (knees over the feet)
+            _fwd[0] = 0;
+            _fwd[1] = 0;
+            _fwd[2] = 1;
+            vapplyQ(_fwd, _fwd, qRoot);
+            yaw = Math.atan2(_fwd[0], _fwd[2]);
+            var i:int;
+            for (i = 0; i < 2; i++)
+            {
+                var side:Number = i == 0 ? 1 : -1;
+                var ua:int = BONE_UPPER_ARM_L + i * 2;
+                var fa:int = BONE_FOREARM_L + i * 2;
+                var th:int = BONE_THIGH_L + i * 4;
+                jointFrom(BONE_CHEST, ua, _qChest, _chest, _shoulder);
+                _target[0] = side * 0.22;
+                _target[1] = 0.98 + 0.02;
+                _target[2] = 0.4 - 0.07;
+                vapplyQ(_target, _target, qRoot);
+                _target[0] = _target[0] + bx;
+                _target[1] = _target[1] + by;
+                _target[2] = _target[2] + bz;
+                _pole[0] = side * 0.6;
+                _pole[1] = -1;
+                _pole[2] = -0.4;
+                vapplyQ(_pole, _pole, qRoot);
+                limb(ua, fa, _shoulder, _target, UPPER_ARM * sc, (FOREARM + 0.07) * sc, _pole, _fwd, side * ARM_BIND_ABDUCTION);
+
+                // pedals go round bottom, back, top, front as `crank` grows (pedalling forwards)
+                var a:Number = crank + (i == 0 ? 0 : Math.PI);
+                var footPitch:Number = 0.16 + 0.16 * Math.cos(a) - 0.1 * Math.sin(a);
+                qX(_q2, footPitch);
+                // ball of the foot on the pedal: ankle = pedal - R * (ball offset from the ankle)
+                // TOE_JOINT = (0, 0.02 - ANKLE_H, 0.135)
+                _v2[0] = 0;
+                _v2[1] = (0.02 - ANKLE_H) * sc - 0.012;
+                _v2[2] = 0.135 * sc * 0.85;
+                vapplyQ(_v2, _v2, _q2);
+                _target[0] = side * 0.1 - _v2[0];
+                _target[1] = 0.34 - Math.cos(a) * 0.17 - _v2[1];
+                _target[2] = -0.145 - Math.sin(a) * 0.17 - _v2[2];
+                vapplyQ(_target, _target, qRoot);
+                _target[0] = _target[0] + bx;
+                _target[1] = _target[1] + by;
+                _target[2] = _target[2] + bz;
+                jointFrom(BONE_PELVIS, th, _qPelvis, _pelvis, _hip);
+                var ankle:Vector.<Number> = solveLeg(i, _hip, _target, yaw);
+                qX(_q, footPitch);
+                qmul4(_qa, qRoot, _q);
+                writeFoot(i, ankle, _qa, 0);
+            }
+        }
+
         // --------------------------------------------------- appearance (seeded)
 
         /**

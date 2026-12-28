@@ -100,13 +100,15 @@ package city
         private static const AP_BARE:int = 9;
         private static const AP_CODE:int = 10;
 
+        private var _cap:int = CAP;
         private var _near:Array = new Array();
         private var _far:Array = new Array();
         private var _nNear:int = 0;
         private var _nFar:int = 0;
 
-        public function PedRender(root:Group)
+        public function PedRender(root:Group, cap:int = CAP)
         {
+            _cap = cap;
             var mat:MeshStandardMaterial = new MeshStandardMaterial();
             mat.name = "ped-cloth";
             mat.color.setHex(0xffffff);
@@ -116,7 +118,7 @@ package city
             var i:int;
             for (i = 0; i < NEAR_PARTS; i++)
             {
-                var nm:DynMesh = new DynMesh(CAP, mat, "ped-n" + i);
+                var nm:DynMesh = new DynMesh(_cap, mat, "ped-n" + i);
                 nm.mesh.castShadow = false;
                 nm.mesh.receiveShadow = false;
                 _near.push(nm);
@@ -124,7 +126,7 @@ package city
             }
             for (i = 0; i < FAR_PARTS; i++)
             {
-                var fm:DynMesh = new DynMesh(CAP, mat, "ped-f" + i);
+                var fm:DynMesh = new DynMesh(_cap, mat, "ped-f" + i);
                 fm.mesh.castShadow = false;
                 fm.mesh.receiveShadow = false;
                 _far.push(fm);
@@ -178,7 +180,7 @@ package city
             var table:Array = far ? FAR_TABLE : NEAR_TABLE;
             var count:int = far ? FAR_PARTS : NEAR_PARTS;
             var slot:int = far ? _nFar : _nNear;
-            if (slot >= CAP) return;
+            if (slot >= _cap) return;
             if (far) _nFar = slot + 1; else _nNear = slot + 1;
 
             var girth:Number = rig.girth;
@@ -217,11 +219,21 @@ package city
             }
         }
 
+        private static function commitPart(m:DynMesh):void
+        {
+            var used:int = m.usedCount();
+            if (used == 0 && !m.mesh.visible) return;
+            m.commit();
+            m.mesh.visible = used > 0;
+        }
+
         public function end():void
         {
             var i:int;
-            for (i = 0; i < NEAR_PARTS; i++) (_near[i] as DynMesh).commit();
-            for (i = 0; i < FAR_PARTS; i++) (_far[i] as DynMesh).commit();
+            // Batch 25: commit only the parts that are on screen; an empty part is
+            // hidden (commit first once, so its stale slots are blanked).
+            for (i = 0; i < NEAR_PARTS; i++) commitPart(_near[i] as DynMesh);
+            for (i = 0; i < FAR_PARTS; i++) commitPart(_far[i] as DynMesh);
         }
     }
 }

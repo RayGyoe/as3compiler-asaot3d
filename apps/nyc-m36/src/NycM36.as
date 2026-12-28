@@ -30,23 +30,24 @@
 // The data fixture is the reference's own, clipped to a 1.8 x 2.5 km midtown
 // window by tools/gen-nyc.cjs -- see that file's header for provenance.
 //
-// CONTROLS
-//   drag / wheel      orbit and dolly around the current target
-//   W A S D           fly (shift = fast); moves the orbit target with you
-//   1 .. 6            camera presets: 5th Ave, Times Square, ESB deck,
-//                     Bryant Park, helicopter, Central Park south
-//   [ / ]             clock back / forward one hour
-//   N                 jump to night
-//   L                 toggle window glow + street lights
-//   G                 toggle the sun shadow cascade (a native R32F shadow map
-//                     rendered by CityShadow and sampled in CityNative.FS)
-//   C                 third-person chase camera on the nearest car (C releases)
-//   V                 drive the chased car: W/S throttle, A/D steer, V releases
-//                     (the camera stays the chase rig; a speedometer shows km/h)
-//   M                 toggle the minimap (bottom-left plan of the fixture)
-//   S                 toggle the synthesized ambience bed (off by default)
-//   T                 cycle the tone-mapping operator (ACES / AgX / Neutral / ...)
+// CONTROLS (batch 25: the reference key map, main.js:590-636)
+//   1 2 3 4           player mode: person / car / cyclist / helicopter
+//   5 6 7 8 9 0       cameras: chase / action / pov / fifthAve / timesSquare / chryslerGCT
+//   V  (Shift+V)      cycle all 11 camera presets forward (back)
+//   W A S D (arrows)  move; Space or E = jump / ascend, Q or C = descend
+//   drag / wheel      orbit (yaw 0.0065 rad/px, pitch -0.32..0.68), zoom 0.45..2.4
 //   H                 toggle the HUD
+//   N                 toggle the synthesized ambience bed (off by default)
+//   B                 honk (audio events arrive in batch 27)
+//   M                 toggle the minimap (full-screen map arrives in batch 26)
+//   [ / ]             clock back / forward one hour
+//   P                 cycle the four lighting presets
+//   L                 toggle window glow + street lights
+//   G                 toggle the sun shadow cascade (CityShadow R32F map)
+//   R                 toggle the planar road reflection
+//   T                 cycle the tone-mapping operator (ACES / AgX / Neutral / ...)
+//   S                 ambience alias (batch 13 made S the drive brake; kept)
+//   Shift+1..9        teleport to the 9 reference TELEPORT_LOCATIONS
 //
 // Build/run from asaot3d/:
 //   ./apps/nyc-m36/build.sh aot --run
@@ -54,6 +55,7 @@
 package
 {
     import flash.display.Bitmap;
+    import flash.events.MouseEvent;
     import flash.display.BitmapData;
     import flash.geom.Rectangle;
     import flash.text.TextField;
@@ -65,7 +67,6 @@ package
     import asaot.three.RendererFactory;
     import asaot.three.app.Stage3DApp;
     import asaot.three.cameras.PerspectiveCamera;
-    import asaot.three.controls.OrbitControls;
     import asaot.three.core.Box3;
     import asaot.three.core.Object3D;
     import asaot.three.geometries.SphereGeometry;
@@ -81,6 +82,7 @@ package
     import asaot.ui.ThemeTokens;
     import asaot.ui.UiApp;
 
+    import city.Cameras;
     import city.City;
     import city.CityBuilder;
     import city.CityData;
@@ -91,7 +93,12 @@ package
     import city.CityShadow;
     import city.CitySound;
     import city.CityTextures;
+    import city.Controllers;
     import city.Crowd;
+    import city.ModeInput;
+    import city.PedNav;
+    import city.PlayerEntity;
+    import city.PlayerRender;
     import city.NycPanelState;
     import city.NycPanelView;
     import city.SkyRig;
@@ -99,37 +106,19 @@ package
 
     public class NycM36 extends Stage3DApp
     {
-        // One row per preset: camera position, orbit target, shadow/fog extent.
-        // Positions are real world metres in the fixture's frame (origin at 5th
-        // Ave & 42nd St, +x east, +z south), so the shots are repeatable and the
-        // numbers can be checked against the map.
-        private static const EYE_Y:Number = 1.7;
-
-        private static const PRESET_NAMES:Array = [
-            "5th Ave - Empire State", "Times Square", "Empire State deck",
-            "Bryant Park", "Helicopter", "Central Park south"
+        // Batch 25: the 9 teleport points of reference city-config.js:568-583
+        // (TELEPORT_LOCATIONS), resolved against this fixture's avenue/street
+        // coordinates (5th Ave x=0.4 -> +3.6 = 4; streetZ(37) = 398.6; ...). The
+        // reference reaches them from HUD buttons; ours are Shift+1..9 (there is
+        // no popover in the asaotui panel until batch 26).
+        private static const TELEPORT_NAMES:Array = [
+            "Empire State Building", "Times Square", "Chrysler Building", "Grand Central Terminal",
+            "Bryant Park", "Flatiron Building", "Central Park", "Manhattanhenge", "One World Trade Center"
         ];
-        // The three street-level viewpoints stand ON THE PAVEMENT, not in the middle
-        // of the carriageway. That is where a person would stand, and it is also what
-        // removed the long-standing "dark wedge across the bottom of the frame":
-        // with the eye on the centreline, a passing car ends up 0.5 m from the camera
-        // and its dark roof fills the lower third of the frame for a few frames. The
-        // offset is curb + 2.6 m: clear of the outer lane (18.3/2 and 14.6/2 wide
-        // avenues, a car is 1.86 m) and clear of the pedestrian lane at 1.7 m.
-        private static const PRESET_POS:Array = [
-            [12.0, 1.75, 316], [-569.0, 1.75, -184], [-91, 330, 660],
-            [-318, 1.75, 205], [640, 470, 1010], [13.4, 1.75, -1166]
-        ];
-        private static const PRESET_TGT:Array = [
-            [-70, 120, 690], [-560, 55, 30], [280, 20, -60],
-            [-40, 35, 40], [-90, 30, -180], [-140, 45, -1500]
-        ];
-        // Fog range per viewpoint, and NOTHING else now that the shadow map is off
-        // (it used to size the shadow cascade too). SkyRig maps it to near=extent*0.55,
-        // far=extent*8.5, so 140 gives a street view that hazes at 77 m and clears by
-        // 1.2 km. The deck used to be 700, which started the haze at 385 m and washed
-        // the whole city into the sky colour -- from 330 m up you can see 4 km.
-        private static const PRESET_EXTENT:Array = [140, 130, 1500, 150, 1200, 260];
+        private static const TELEPORT_X:Array = [4, -581.2, 470.8, 303, -306.7, 4, -306.7, 233.1, -305.7];
+        private static const TELEPORT_Z:Array = [477, -324.1, 163.4, 163.4, 84.5, 1352.7, -1204.3, 636.9, 5210];
+        private static const TELEPORT_H:Array = [0, 0, 3.141592653589793, 3.141592653589793,
+            1.5707963267948966, 0, 3.141592653589793, -1.5707963267948966, 1.152571997215669];
 
         private var _data:CityData;
         private var _city:City;
@@ -174,9 +163,18 @@ package
         private var _appliedSoundVol:Number = 0.55;
         private var _traffic:Traffic;
         private var _crowd:Crowd;
-        private var _controls:OrbitControls;
+        // Batch 25: the player (4 modes, reference controllers.js) and the camera
+        // system (11 presets, reference cameras.js) replace OrbitControls and the
+        // six fly presets.
+        private var _nav:PedNav = null;
+        private var _ctl:Controllers = null;
+        private var _cam:Cameras = null;
+        private var _pview:PlayerRender = null;
+        private var _elapsed:Number = 0;
+        private var _camDrag:Boolean = false;
+        private var _camDragX:Number = 0;
+        private var _camDragY:Number = 0;
 
-        private var _preset:int = -1;
         private var _clockHour:Number = 15.5;
         private var _glow:Boolean = true;
 
@@ -214,19 +212,8 @@ package
         private var _lightT:Number = 1;
         private var _lightDur:Number = 2.0;
 
-        // First-person walk (F): eye height and a building-collision test, off by
-        // default because the six presets are the documented way to see the city.
-        private var _walk:Boolean = false;
-
-        // Third-person chase (C): _chaseCar is an index into Traffic's fleet.
-        // _savedCam is the orbit pose to restore on release ([px,py,pz,tx,ty,tz]).
-        private var _chase:Boolean = false;
-        private var _chaseCar:int = -1;
-        private var _savedCam:Array = null;
-        // Drive mode (V): the player takes over the chased car (W/S throttle, A/D
-        // steer across the carriageway). The camera stays the chase rig; the
-        // speedometer is its own TextField so the 12-frame HUD cadence is untouched.
-        private var _driving:Boolean = false;
+        // Speedometer (batch 25): shown while a follow camera is active; the HUD
+        // panel itself stays on its 12-frame cadence.
         private var _speedo:TextField = null;
         private var _speedoShown:int = -1;
 
@@ -273,18 +260,10 @@ package
 
             _scene.background = new Color(_sky.skyHorizonHex);
 
-            _controls = new OrbitControls(_camera, stage);
-            _controls.enableDamping = true;
-            _controls.dampingFactor = 0.08;
-            _controls.minDistance = 2;
-            _controls.maxDistance = 6000;
-            // NOTE: no maxPolarAngle clamp. Most presets aim the target ABOVE the
-            // camera (you look up at the Empire State from the street), and the
-            // orbit constraint is expressed as the polar angle of pos-target: a
-            // half-space clamp would silently relocate such a camera to the other
-            // side of its target, i.e. render the ground plane and nothing else.
-            // Free flight is allowed to go below the street for the same reason.
-            installPointerFilter();
+            // Batch 25: orbit input goes to Cameras through the stage listeners
+            // installed below (the reference binds DOM pointer events in
+            // cameras.js:56-116).
+            installCameraInput();
 
             var self:NycM36 = this;
             _data = new CityData();
@@ -356,7 +335,7 @@ package
             _hud.width = 760;
             // 114, not 96: the control hints now need two rows (C chase / M map)
             // and the chase mode adds a speedometer line.
-            _hud.height = 114;
+            _hud.height = 134;
             _hud.x = 8;
             _hud.y = 104;
             _hud.text = hudString();
@@ -377,10 +356,11 @@ package
 
         private function hudString():String
         {
-            var p:int = _preset < 0 ? 0 : _preset;
             var fps:Number = _msAvg > 0 ? 1000 / _msAvg : 0;
+            var camName:String = _cam != null ? _cam.presetName(_cam.activePreset) : "";
+            var modeLabel:String = _ctl != null ? _ctl.getActiveEntity().label : "";
             var s:String = "";
-            s += "SLOP NEW YORK / M36    " + PRESET_NAMES[p] + "\n";
+            s += "SLOP NEW YORK / M36    " + camName + "   " + modeLabel + "\n";
             if (_lightPreset >= 0)
             {
                 s += "light " + String(LightPresets.IDS[_lightPreset]) + "   sun "
@@ -399,20 +379,8 @@ package
                  + "   tone " + NycPanelState.toneLabel(_panelState != null ? _panelState.toneMode : 4)
                  + "   sound " + ((_sound != null && _sound.on)
                      ? "on " + Math.round(_sound.volume * 100) + "%" : "off") + "\n";
-            if (_chase && _traffic != null && _chaseCar >= 0 && _chaseCar < _traffic.carCount())
-            {
-                if (_driving)
-                {
-                    s += "drive car #" + _chaseCar + "   W/S throttle  A/D steer   (V releases)\n";
-                }
-                else
-                {
-                    s += "chase car #" + _chaseCar + "   " + Math.round(_traffic.carSpeed(_chaseCar) * 3.6)
-                         + " km/h   (C releases)\n";
-                }
-            }
-            s += "1-6 views  [ ] hour  P light preset  N night  L glow  G shadows  R reflect  H hud  S sound\n";
-            s += "C chase  M map  F walk  V drive  |  drag orbit  wheel dolly  WASD fly  Q/E down-up  T tone";
+            s += "1-4 mode 5-0 cameras  V cycle cam  H hud  N sound  B honk  M map  [ ] hour  P light\n";
+            s += "L glow  G shadows  R reflect  T tone  Shift+1-9 teleport  |  drag orbit  wheel dolly  WASD move  Space/E jump  Q/C down";
             return s;
         }
 
@@ -449,6 +417,16 @@ package
             _traffic.update(0);
             _crowd.update(0);
 
+            // Batch 25: player controllers + camera system + player-model renderer.
+            // Built before CityNative.addTree so the player meshes are mirrored too.
+            _nav = new PedNav(d);
+            _ctl = new Controllers(d, _nav);
+            _pview = new PlayerRender(_scene);
+            // _camera lives on Stage3DApp typed as the Camera base; Cameras needs the PerspectiveCamera.
+            _cam = new Cameras(_camera as PerspectiveCamera, _ctl);
+            _cam.onResize(stage.stageWidth, stage.stageHeight);
+            logLine("NycM36 player: mode " + _ctl.activeMode + ", camera " + _cam.activePreset);
+
             // Everything else that draws joins here, in one walk of the scene: the
             // traffic and crowd meshes only exist after their first update, and the sky
             // dome belongs to _scene rather than to _city.root. addTree() dedups on the
@@ -478,7 +456,7 @@ package
             }
 
             setHour(_clockHour);
-            applyPreset(0);
+            pickView(0);
             buildMinimap();
 
             logLine("NycM36 city: " + d.buildingCount + " buildings, " + _city.wallTriangles
@@ -602,46 +580,87 @@ package
             applyLightState(_lightCur);
         }
 
-        // ---------------------------------------------------------------- presets
+        // ------------------------------------------------------------ cameras + modes
 
-        // Every viewpoint change goes through here: the panel's select, the number
-        // keys and reset() all write the model, and applyPanel() is the one place
-        // that moves the camera.
+        // Batch 25 (reference main.js selectCamera / cycleCamera): switch one of the
+        // 11 camera presets by index (Cameras.PRESETS order) and snap to it.
+        private function applyCameraIndex(i:int):void
+        {
+            if (_cam == null) return;
+            if (i < 0 || i >= Cameras.COUNT) i = 0;
+            var id:String = String((Cameras.PRESETS[i] as Object)["id"]);
+            _cam.setPreset(id, true);
+            logLine("NycM36 camera " + (i + 1) + "/" + Cameras.COUNT + ": " + _cam.presetName(id));
+        }
+
         private function pickView(i:int):void
         {
+            if (_cam == null) return;
+            if (i < 0 || i >= Cameras.COUNT) return;
             if (_panelState != null)
             {
                 _panelState.pickView(i);
+                _appliedView = i;
+                _appliedViewReq = _panelState.viewRequest;
                 if (_ui != null) _ui.invalidate(Dirty.ALL);
             }
             else
             {
-                applyPreset(i);
+                applyCameraIndex(i);
             }
+            if (_panelState != null) applyCameraIndex(i);
         }
 
-        private function applyPreset(i:int):void
+        // Batch 25 (reference main.js selectMode, main.js:370-388): switch the
+        // player mode; a scenic camera falls back to chase (non-snapping glide).
+        private function selectMode(mode:String):void
         {
-            // A preset always leaves chase mode: the preset's pose is the contract
-            // of the number key / panel select, and a live chase would overwrite it
-            // on the next frame.
-            cancelChase();
-            _preset = i;
-            // Same single-source rule as setHour(): the select has to follow a
-            // number key / a scripted applyPreset, or it keeps advertising the last
-            // viewpoint the panel itself picked.
-            if (_panelState != null && _panelState.view != i)
+            if (_ctl == null) return;
+            _ctl.setMode(mode);
+            if (_cam != null)
             {
-                _panelState.view = i;
-                if (_ui != null) _ui.invalidate(Dirty.ALL);
+                if (_cam.presetCategory(_cam.activePreset) != "follow") _cam.setPreset("chase", false);
+                var ci:int = _cam.presetIndex(_cam.activePreset);
+                if (ci >= 0)
+                {
+                    _appliedView = ci;
+                    if (_panelState != null)
+                    {
+                        _panelState.view = ci;
+                        _appliedViewReq = _panelState.viewRequest;
+                        if (_ui != null) _ui.invalidate(Dirty.ALL);
+                    }
+                }
             }
-            var p:Array = PRESET_POS[i] as Array;
-            var t:Array = PRESET_TGT[i] as Array;
-            _camera.position.set(Number(p[0]), Number(p[1]), Number(p[2]));
-            _controls.target.set(Number(t[0]), Number(t[1]), Number(t[2]));
-            _sky.setFocus(Number(t[0]), Number(t[2]), Number(PRESET_EXTENT[i]));
-            _controls.update();
-            logLine("NycM36 preset " + (i + 1) + "/6: " + PRESET_NAMES[i]);
+            var e:PlayerEntity = _ctl.getActiveEntity();
+            logLine("NycM36 mode " + mode + " (" + e.label + ")");
+        }
+
+        // Batch 25 (reference main.js teleportTo, main.js:534-546 + TELEPORT_LOCATIONS
+        // city-config.js:568-583): move the active entity and reset the orbit.
+        private function teleportTo(i:int):void
+        {
+            if (_ctl == null) return;
+            if (i < 0 || i >= TELEPORT_NAMES.length) return;
+            var ok:Boolean = _ctl.teleportActiveTo(Number(TELEPORT_X[i]), Number(TELEPORT_Z[i]), Number(TELEPORT_H[i]));
+            if (!ok)
+            {
+                logLine("NycM36 teleport " + String(TELEPORT_NAMES[i]) + ": no free spot");
+                return;
+            }
+            if (_cam != null)
+            {
+                _cam.resetForTeleport();
+                _cam.setPreset("chase", true);
+                _appliedView = 0;
+                if (_panelState != null)
+                {
+                    _panelState.view = 0;
+                    _appliedViewReq = _panelState.viewRequest;
+                    if (_ui != null) _ui.invalidate(Dirty.ALL);
+                }
+            }
+            logLine("NycM36 teleport " + String(TELEPORT_NAMES[i]) + " (mode " + _ctl.activeMode + ")");
         }
 
         // ------------------------------------------------------------------ frame
@@ -651,34 +670,48 @@ package
             _frames++;
             var dt:Number = elapsedMs / 1000;
             if (dt > 0.25) dt = 0.25;
+            _elapsed += dt;
 
             applyPanel();
             handleKeys();
             updateLightTransition(dt);
 
-            if (_traffic != null)
+            if (_ctl != null && _cam != null)
             {
-                // Drive input (V): held keys, read here so the INPUT and the drive
-                // physics (Traffic.update) are in the same frame as the camera.
-                if (_driving && keys != null)
+                // Reference controller input map (controllers.js:254-295):
+                // W/Up forward, S/Down back, A/Left left, D/Right right, Space/E up, Q/C down.
+                if (keys != null)
                 {
-                    var th:Number = 0;
-                    if (keys.isDown(Keyboard.W) || keys.isDown(Keyboard.UP)) th += 1;
-                    if (keys.isDown(Keyboard.S) || keys.isDown(Keyboard.DOWN)) th -= 1;
-                    var st:Number = 0;
-                    if (keys.isDown(Keyboard.A) || keys.isDown(Keyboard.LEFT)) st -= 1;
-                    if (keys.isDown(Keyboard.D) || keys.isDown(Keyboard.RIGHT)) st += 1;
-                    _traffic.driveThrottle = th;
-                    _traffic.driveSteer = st;
+                    var mi:ModeInput = _ctl.input;
+                    mi.forward = (keys.isDown(Keyboard.W) || keys.isDown(Keyboard.UP)) ? 1 : 0;
+                    mi.backward = (keys.isDown(Keyboard.S) || keys.isDown(Keyboard.DOWN)) ? 1 : 0;
+                    mi.left = (keys.isDown(Keyboard.A) || keys.isDown(Keyboard.LEFT)) ? 1 : 0;
+                    mi.right = (keys.isDown(Keyboard.D) || keys.isDown(Keyboard.RIGHT)) ? 1 : 0;
+                    mi.up = (keys.isDown(Keyboard.SPACE) || keys.isDown(Keyboard.E)) ? 1 : 0;
+                    mi.down = (keys.isDown(Keyboard.Q) || keys.isDown(Keyboard.C)) ? 1 : 0;
                 }
-                // Batch 23: focus (respawn centre) and camera view (frustum test
-                // for vehicle spawn protection + the frustum cull of the reference).
+                _ctl.update(dt, _elapsed);
+                _cam.update(dt, _elapsed);
+                if (_pview != null) _pview.draw(_ctl, dt, _elapsed);
+            }
+
+            if (_traffic != null && _ctl != null && _cam != null)
+            {
+                var pe:PlayerEntity = _ctl.getActiveEntity();
+                var hw:Number = 0.86;
+                var hl:Number = 2.18;
+                if (pe.mode == "person") { hw = 0.48; hl = 0.48; }
+                else if (pe.mode == "cyclist") { hw = 0.65; hl = 0.65; }
+                else if (pe.mode == "helicopter") { hw = 2.4; hl = 3.5; }
+                // Batch 25: the active player entity is what traffic yields to, and
+                // the focus follows it so cars respawn around the player.
+                _traffic.setPlayerEntity(true, pe.x, pe.z, Math.sin(pe.heading), Math.cos(pe.heading),
+                                         pe.vx, pe.vz, pe.angularVel, hw, hl);
+                _traffic.setFocus(pe.x, pe.z);
                 var cp:Vector3 = _camera.position;
-                var ct:Vector3 = _controls.target;
-                _traffic.setFocus(ct.x, ct.z);
                 var asp:Number = 1.6;
                 if (stage != null && stage.stageHeight > 0) asp = stage.stageWidth / stage.stageHeight;
-                _traffic.setCamera(cp.x, cp.y, cp.z, ct.x, ct.y, ct.z, 55 * Math.PI / 180, asp);
+                _traffic.setCamera(cp.x, cp.y, cp.z, _cam.lookX, _cam.lookY, _cam.lookZ, 55 * Math.PI / 180, asp);
                 _traffic.update(dt);
             }
             if (_crowd != null) _crowd.update(dt);
@@ -690,28 +723,20 @@ package
             if (_city != null) _city.setSignalClock(_signalTime);
             if (_city != null && _city.godRays != null) _city.godRays.update(_steamTime);
 
-            // Chase drives the camera from THIS frame's car position, so it runs
-            // after the traffic update and replaces fly() + OrbitControls.update():
-            // update() recomputes the camera from its own spherical offset and
-            // would drag the chase pose back to the old orbit.
-            if (_chase) chaseCamera(dt);
-            else
-            {
-                fly(dt);
-                _controls.update();
-            }
             updateMinimap();
             updateSpeedo();
 
-            if (_sky != null)
+            if (_sky != null && _cam != null)
             {
                 // The shadow cascade follows whatever the camera is looking at, and
-                // widens with the camera's height: a street shot gets 12 texels/m,
+                // widens with the view distance: a street shot gets 12 texels/m,
                 // a helicopter shot gets the whole grid.
-                var focus:Vector3 = _controls.target;
-                var d:Number = _camera.position.distanceTo(focus);
+                var ddx:Number = _cam.lookX - _camera.position.x;
+                var ddy:Number = _cam.lookY - _camera.position.y;
+                var ddz:Number = _cam.lookZ - _camera.position.z;
+                var d:Number = Math.sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
                 var extent:Number = Math.max(90, Math.min(1300, d * 2.2));
-                _sky.setFocus(focus.x, focus.z, extent);
+                _sky.setFocus(_cam.lookX, _cam.lookZ, extent);
             }
 
             // Per frame, not per knob change: setFocus() above retunes the fog range
@@ -719,14 +744,7 @@ package
             // sync() rewrites its value arrays in place, so this allocates nothing.
             if (_native != null)
             {
-                // The dome bitmap is also the environment probe; assigning it per
-                // frame keeps the two in step across sky repaints (a repaint marks
-                // the Texture version, which is what re-uploads it).
                 _native.envMap = _sky.skyTexture;
-                // Shadow prepass: render the casters into the native R32F map and
-                // hand the lookup matrix to the mirrors BEFORE sync copies it into
-                // every lit uniform. Runs after traffic/crowd update and setFocus
-                // (which sizes the light frustum), before the base render.
                 if (_shadow != null)
                 {
                     _shadow.render(_scene, _sky.sun, _shadowsOn);
@@ -738,18 +756,10 @@ package
                     _native.shadowIntensity = _sky.sun.shadow.intensity;
                     _native.shadowTexel = _shadow.texel;
                 }
-                // Curtain-wall reflection probe: 4 horizontal faces at an anchor that
-                // follows the camera. Re-rendered only when the anchor moved more than
-                // 45 m or the hour (sky) changed -- each face is a full scene walk, so
-                // this must not run every frame. Before sync() so the re-armed probe
-                // flag reaches the uniforms the main pass uses.
                 if (_probe != null && _probe.ok)
                 {
                     var ppx:Number = _camera.position.x;
                     var ppz:Number = _camera.position.z;
-                    // Hour hysteresis: a refresh takes four frames, so restarting
-                    // on every slider tick would keep the probe on face 0 forever
-                    // (and pay the extra scene walk every frame of the drag).
                     if (Math.abs(_clockHour - _probeHour) > 0.5
                         || Math.abs(ppx - _probeX) > 45 || Math.abs(ppz - _probeZ) > 45)
                     {
@@ -771,9 +781,6 @@ package
                     }
                 }
                 _native.sync(_sky, renderer.toneMappingExposure);
-                // Planar reflection: a mirror-camera pass into a half-res colour
-                // target, run AFTER sync (so the mirror sees this frame's lighting)
-                // and BEFORE the base render (which samples the target on the road).
                 if (_reflection != null)
                     _reflection.render(_scene, _camera, _native, _reflectionOn,
                                        stage.stageWidth, stage.stageHeight);
@@ -783,20 +790,42 @@ package
         private function handleKeys():void
         {
             if (keys == null) return;
-            if (keys.justPressed(Keyboard.NUMBER_1)) pickView(0);
-            if (keys.justPressed(Keyboard.NUMBER_2)) pickView(1);
-            if (keys.justPressed(Keyboard.NUMBER_3)) pickView(2);
-            if (keys.justPressed(Keyboard.NUMBER_4)) pickView(3);
-            if (keys.justPressed(Keyboard.NUMBER_5)) pickView(4);
-            if (keys.justPressed(Keyboard.NUMBER_6)) pickView(5);
+            // Batch 25: the reference main.js key map (main.js:590-636).
+            // 1-4 modes, 5-0 cameras, V cycle camera (Shift+V back), H hud,
+            // N sound, B honk (batch 27), M map; ours on top: [ ] hour, P light
+            // preset, L glow, G shadows, R reflection, T tone, S sound alias,
+            // Shift+1..9 teleports.
+            var shift:Boolean = keys.isDown(Keyboard.SHIFT);
+            if (keys.justPressed(Keyboard.NUMBER_1)) { if (shift) teleportTo(0); else selectMode("person"); }
+            if (keys.justPressed(Keyboard.NUMBER_2)) { if (shift) teleportTo(1); else selectMode("car"); }
+            if (keys.justPressed(Keyboard.NUMBER_3)) { if (shift) teleportTo(2); else selectMode("cyclist"); }
+            if (keys.justPressed(Keyboard.NUMBER_4)) { if (shift) teleportTo(3); else selectMode("helicopter"); }
+            if (keys.justPressed(Keyboard.NUMBER_5)) { if (shift) teleportTo(4); else pickView(0); }
+            if (keys.justPressed(Keyboard.NUMBER_6)) { if (shift) teleportTo(5); else pickView(1); }
+            if (keys.justPressed(Keyboard.NUMBER_7)) { if (shift) teleportTo(6); else pickView(2); }
+            if (keys.justPressed(Keyboard.NUMBER_8)) { if (shift) teleportTo(7); else pickView(4); }
+            if (keys.justPressed(Keyboard.NUMBER_9)) { if (shift) teleportTo(8); else pickView(5); }
+            if (keys.justPressed(Keyboard.NUMBER_0)) pickView(6);
+            if (keys.justPressed(Keyboard.V) && _cam != null)
+            {
+                _cam.cycle(shift ? -1 : 1);
+                var ci:int = _cam.presetIndex(_cam.activePreset);
+                if (ci >= 0)
+                {
+                    _appliedView = ci;
+                    if (_panelState != null)
+                    {
+                        _panelState.view = ci;
+                        _appliedViewReq = _panelState.viewRequest;
+                        if (_ui != null) _ui.invalidate(Dirty.ALL);
+                    }
+                }
+                logLine("NycM36 camera " + (ci + 1) + "/" + Cameras.COUNT + ": " + _cam.presetName(_cam.activePreset));
+            }
             if (keys.justPressed(Keyboard.RIGHTBRACKET)) setHour(_clockHour + 1);
             if (keys.justPressed(Keyboard.LEFTBRACKET)) setHour(_clockHour - 1);
-            if (keys.justPressed(Keyboard.N)) setHour(21.5);
             if (keys.justPressed(Keyboard.P))
             {
-                // Batch 22: cycle the four lighting presets (golden -> midday ->
-                // twilight -> midnight), the same buttons the panel's CLOCK row
-                // carries. Writes the MODEL only; applyPanel() starts the fade.
                 if (_panelState != null)
                 {
                     _panelState.lightPreset = (_panelState.lightPreset + 1) % LightPresets.COUNT;
@@ -816,7 +845,6 @@ package
             }
             if (keys.justPressed(Keyboard.G))
             {
-                // Write the MODEL only; applyPanel() is the sole scene writer.
                 if (_panelState != null)
                 {
                     _panelState.shadows = !_panelState.shadows;
@@ -832,40 +860,14 @@ package
                 _reflectionOn = !_reflectionOn;
                 logLine("NycM36 road reflection " + (_reflectionOn ? "on (native planar)" : "off"));
             }
-            if (keys.justPressed(Keyboard.C))
-            {
-                if (_driving) endDrive();
-                else if (_chase) endChase();
-                else beginChase();
-            }
-            if (keys.justPressed(Keyboard.V))
-            {
-                if (_driving) endDrive();
-                else beginDrive();
-            }
             if (keys.justPressed(Keyboard.M))
             {
                 _mapShown = !_mapShown;
                 updateMinimap();
                 logLine("NycM36 minimap " + (_mapShown ? "on" : "off"));
             }
-            if (keys.justPressed(Keyboard.F))
-            {
-                if (_driving) endDrive();
-                else if (_chase) endChase();
-                _walk = !_walk;
-                if (_walk)
-                {
-                    // Drop to eye height and keep looking where we were looking.
-                    _camera.position.y = EYE_Y;
-                    _controls.target.y = EYE_Y;
-                }
-                logLine("NycM36 walk mode " + (_walk ? "on (4.2 m/s, building collision)" : "off"));
-            }
             if (keys.justPressed(Keyboard.T))
             {
-                // Cycle the tone-mapping operator (the same list the panel select offers).
-                // Writes the MODEL only; applyPanel() writes uToneMode / renderer.toneMapping.
                 if (_panelState != null)
                 {
                     var ti:int = NycPanelState.TONE_VALUES.indexOf(_panelState.toneMode);
@@ -874,10 +876,7 @@ package
                     if (_ui != null) _ui.invalidate(Dirty.ALL);
                 }
             }
-            // S is the brake while driving (batch 15): the sound toggle yields to
-            // the drive controls, otherwise every brake application flipped the
-            // ambience on or off.
-            if (keys.justPressed(Keyboard.S) && !_driving)
+            if (keys.justPressed(Keyboard.N) || keys.justPressed(Keyboard.S))
             {
                 if (_panelState != null)
                 {
@@ -889,6 +888,10 @@ package
                     _sound.setOn(!_sound.on);
                 }
             }
+            if (keys.justPressed(Keyboard.B))
+            {
+                logLine("NycM36 honk (audio events arrive in batch 27)");
+            }
             if (keys.justPressed(Keyboard.H))
             {
                 _hudShown = !_hudShown;
@@ -897,256 +900,27 @@ package
             }
         }
 
-        // Free flight: move the camera AND its orbit target together, so switching
-        // to a preset afterwards re-anchors instead of snapping back. Vertical
-        // movement rides on the view direction, which is what "fly" means; the
-        // collision-free version is deliberate -- the city is 3,384 boxes and this
-        // is a camera, not a player.
-        private function fly(dt:Number):void
-        {
-            if (keys == null) return;
-            var fwd:Number = 0;
-            var strafe:Number = 0;
-            var rise:Number = 0;
-            if (keys.isDown(Keyboard.W) || keys.isDown(Keyboard.UP)) fwd += 1;
-            if (keys.isDown(Keyboard.S) || keys.isDown(Keyboard.DOWN)) fwd -= 1;
-            if (keys.isDown(Keyboard.D)) strafe += 1;
-            if (keys.isDown(Keyboard.A)) strafe -= 1;
-            if (keys.isDown(Keyboard.E)) rise += 1;
-            if (keys.isDown(Keyboard.Q)) rise -= 1;
-            if (fwd == 0 && strafe == 0 && rise == 0) return;
-
-            // WALK MODE (F) is the same input mapping at human scale, with the
-            // vertical axis taken away and the building footprints as walls. Without
-            // that the eye height drifts the moment you look up (the fly camera
-            // moves along its own view vector), which makes a street-level walk
-            // unusable: you end up 40 m above 5th Ave looking at a roof.
-            if (_walk)
-            {
-                walkMove(fwd, strafe, dt);
-                return;
-            }
-
-            var speed:Number = keys.isDown(Keyboard.SHIFT) ? 180 : 34;
-            var step:Number = speed * dt;
-            var dir:Vector3 = new Vector3(
-                _controls.target.x - _camera.position.x,
-                _controls.target.y - _camera.position.y,
-                _controls.target.z - _camera.position.z);
-
-            // Horizontal component for W/S (a street-level camera should not fly
-            // into the ground when it looks up at a tower).
-            var hx:Number = dir.x;
-            var hz:Number = dir.z;
-            var hl:Number = Math.sqrt(hx * hx + hz * hz);
-            if (hl < 0.001) { hx = 0; hz = -1; } else { hx /= hl; hz /= hl; }
-
-            var mx:Number = hx * fwd * step + hz * strafe * step;
-            var mz:Number = hz * fwd * step - hx * strafe * step;
-            var my:Number = rise * step;
-
-            _camera.position.x += mx;
-            _camera.position.y = Math.max(0.6, _camera.position.y + my);
-            _camera.position.z += mz;
-            _controls.target.x += mx;
-            _controls.target.y += my;
-            _controls.target.z += mz;
-        }
-
-        // Walk: horizontal only, eye height pinned, and sliding along a wall the
-        // way a person does. The axis-separated retry is why you keep moving when
-        // you walk into a corner at 45 degrees instead of sticking to it.
-        private function walkMove(fwd:Number, strafe:Number, dt:Number):void
-        {
-            var dir:Vector3 = new Vector3(
-                _controls.target.x - _camera.position.x,
-                0,
-                _controls.target.z - _camera.position.z);
-            var hl:Number = Math.sqrt(dir.x * dir.x + dir.z * dir.z);
-            if (hl < 0.001) { dir.x = 0; dir.z = -1; } else { dir.x /= hl; dir.z /= hl; }
-
-            var speed:Number = keys.isDown(Keyboard.SHIFT) ? 11 : 4.2;
-            var step:Number = speed * dt;
-            var mx:Number = dir.x * fwd * step + dir.z * strafe * step;
-            var mz:Number = dir.z * fwd * step - dir.x * strafe * step;
-
-            var px:Number = _camera.position.x;
-            var pz:Number = _camera.position.z;
-            var nx:Number = px + mx;
-            var nz:Number = pz + mz;
-            if (_data != null)
-            {
-                if (_data.blocked(nx, nz, 0.5))
-                {
-                    if (!_data.blocked(nx, pz, 0.5)) { nz = pz; }
-                    else if (!_data.blocked(px, nz, 0.5)) { nx = px; }
-                    else { return; }
-                }
-            }
-
-            var dy:Number = EYE_Y - _camera.position.y;
-            _camera.position.x = nx;
-            _camera.position.z = nz;
-            _camera.position.y = EYE_Y;
-            _controls.target.x += nx - px;
-            _controls.target.z += nz - pz;
-            _controls.target.y += dy;
-        }
-
-        // ----------------------------------------------------------- chase camera
-        // Third-person follow (C): rides 7.4 m behind the nearest drawn car at roof
-        // height and looks 6.5 m ahead of it. OrbitControls is DISABLED for the
-        // duration (its update() would pull the camera back around its old target)
-        // and the pose it was entered from is restored on release. The car's speed
-        // is shown on the HUD's chase line.
-        private function beginChase():void
-        {
-            if (_traffic == null) return;
-            var idx:int = _traffic.nearestCar(_controls.target.x, _controls.target.z);
-            if (idx < 0) return;
-            _savedCam = [_camera.position.x, _camera.position.y, _camera.position.z,
-                         _controls.target.x, _controls.target.y, _controls.target.z];
-            _chase = true;
-            _chaseCar = idx;
-            _walk = false;
-            _controls.enabled = false;
-            logLine("NycM36 chase car #" + idx + " (third-person follow, C releases)");
-        }
-
-        private function endChase():void
-        {
-            if (!_chase) return;
-            _chase = false;
-            _chaseCar = -1;
-            _controls.enabled = true;
-            if (_savedCam != null)
-            {
-                _camera.position.x = Number(_savedCam[0]);
-                _camera.position.y = Number(_savedCam[1]);
-                _camera.position.z = Number(_savedCam[2]);
-                _controls.target.x = Number(_savedCam[3]);
-                _controls.target.y = Number(_savedCam[4]);
-                _controls.target.z = Number(_savedCam[5]);
-                _savedCam = null;
-            }
-            _controls.update();
-            logLine("NycM36 chase released");
-        }
-
-        // ------------------------------------------------------------ drive mode
-        // V: take over the car the chase camera is on (entering chase first if
-        // needed, so the rig is always the third-person follow). The drive physics
-        // live in Traffic.update(); this class only feeds throttle/steer and shows
-        // the speedometer.
-        private function beginDrive():void
-        {
-            if (_traffic == null || _driving) return;
-            if (!_chase) beginChase();
-            if (!_chase || _chaseCar < 0) return;
-            if (!_traffic.beginDrive(_chaseCar)) return;
-            _driving = true;
-            _walk = false;
-            logLine("NycM36 drive mode on (car #" + _chaseCar + " at x=" + Math.round(_traffic.carX(_chaseCar))
-                    + " z=" + Math.round(_traffic.carZ(_chaseCar)) + ", W/S throttle, A/D steer, V releases)");
-        }
-
-        private function endDrive():void
-        {
-            if (!_driving) return;
-            // Read the pose BEFORE Traffic.endDrive(): it hands the car back to a
-            // lane, after which carX / carHeading are the AI's again. The release
-            // line is the acceptance readout for free roam (position, heading,
-            // speed): a turn onto a cross street shows up as a heading near
-            // +/-90 deg and an x outside the avenue's half width.
-            var ex:Number = 0;
-            var ez:Number = 0;
-            var eh:Number = 0;
-            var ek:Number = 0;
-            if (_traffic != null && _chaseCar >= 0)
-            {
-                ex = _traffic.carX(_chaseCar);
-                ez = _traffic.carZ(_chaseCar);
-                eh = _traffic.carHeading(_chaseCar);
-                ek = _traffic.driveSpeed() * 3.6;
-                _traffic.endDrive();
-            }
-            _driving = false;
-            if (_chase) endChase();
-            logLine("NycM36 drive mode off at x=" + Math.round(ex) + " z=" + Math.round(ez)
-                    + " heading " + Math.round(eh * 180 / Math.PI) + " deg, "
-                    + Math.round(ek) + " km/h");
-        }
-
-        // Leaving chase without restoring the pose (a preset is about to set one).
-        private function cancelChase():void
-        {
-            if (_driving)
-            {
-                if (_traffic != null) _traffic.endDrive();
-                _driving = false;
-            }
-            if (!_chase) return;
-            _chase = false;
-            _chaseCar = -1;
-            _savedCam = null;
-            _controls.enabled = true;
-        }
-
-        private function chaseCamera(dt:Number):void
-        {
-            if (_traffic == null || _chaseCar < 0 || _chaseCar >= _traffic.carCount())
-            {
-                endChase();
-                return;
-            }
-            // Follow the car's HEADING, not the lane sign: while driving (V) the
-            // car can face any direction, and the camera has to swing round behind
-            // it when the player turns onto a cross street. For an AI car the
-            // heading is 0 or PI, i.e. exactly the old lane-sign offsets.
-            var h:Number = _traffic.carHeading(_chaseCar);
-            var fx:Number = Math.sin(h);
-            var fz:Number = Math.cos(h);
-            var x:Number = _traffic.carX(_chaseCar);
-            var z:Number = _traffic.carZ(_chaseCar);
-            var px:Number = x - fx * 7.4;
-            var py:Number = 3.15;
-            var pz:Number = z - fz * 7.4;
-            var tx:Number = x + fx * 6.5;
-            var ty:Number = 1.05;
-            var tz:Number = z + fz * 6.5;
-            // Frame-rate independent exponential smoothing. Snap instead of easing
-            // when the car jumps (lane wrap at the end of the avenue, or entering
-            // chase): easing across a 1-2 km wrap would fly the camera backwards
-            // through the whole block.
-            var k:Number = 1 - Math.exp(-dt * 9);
-            if (Math.abs(px - _camera.position.x) > 30 || Math.abs(pz - _camera.position.z) > 30) k = 1;
-            _camera.position.x += (px - _camera.position.x) * k;
-            _camera.position.y += (py - _camera.position.y) * k;
-            _camera.position.z += (pz - _camera.position.z) * k;
-            _controls.target.x += (tx - _controls.target.x) * k;
-            _controls.target.y += (ty - _controls.target.y) * k;
-            _controls.target.z += (tz - _controls.target.z) * k;
-            _camera.lookAt(_controls.target.x, _controls.target.y, _controls.target.z);
-        }
-
-        // Standalone speedometer (drive mode): bottom-centre of the 3D view, its
-        // own TextField so the speed can change every frame without rewriting the
-        // HUD text (which runs on a 12-frame cadence for allocation reasons).
+        // Batch 25 speed readout: shown while a follow camera (chase / action / pov)
+        // is active; helicopter shows altitude in feet like the reference HUD.
         private function updateSpeedo():void
         {
             if (_speedo == null) return;
-            if (!_driving || _traffic == null || _chaseCar < 0)
+            if (_ctl == null || _cam == null || _cam.presetCategory(_cam.activePreset) != "follow")
             {
                 if (_speedo.visible) _speedo.visible = false;
                 _speedoShown = -1;
                 return;
             }
-            var kmh:int = Math.round(_traffic.carSpeed(_chaseCar) * 3.6);
-            if (kmh != _speedoShown)
+            var e:PlayerEntity = _ctl.getActiveEntity();
+            var kmh:int = Math.round(Math.abs(e.speed) * 3.6);
+            var altFt:int = e.mode == "helicopter" ? Math.round(e.y * 3.281) : 0;
+            var key:int = kmh * 1000 + altFt;
+            if (key != _speedoShown)
             {
-                _speedoShown = kmh;
+                _speedoShown = key;
                 var g:String = "D";
-                if (_traffic.driveSpeed() < -0.3) g = "R";
+                if (e.mode == "helicopter") g = "ALT " + altFt + " ft";
+                else if (e.speed < -0.3) g = "R";
                 else if (kmh < 1) g = "N";
                 _speedo.text = " " + kmh + " km/h   " + g;
             }
@@ -1329,16 +1103,41 @@ package
 
         }
 
-        // The panel's own mouse-down bubbles to the same stage listener that orbits
-        // the camera, so the gesture has to be refused AT THE START -- otherwise
-        // dragging a slider also swings the city. Same hook, same reason, as
-        // apps/panel-m24 (see OrbitControls.pointerFilter). Installed here, after
-        // the controls exist, and not in buildPanel().
-        private function installPointerFilter():void
+        // Batch 25: the camera system (Cameras) takes orbit input through its own
+        // methods; the stage listeners live here. The panel filter rule is the
+        // same one OrbitControls.pointerFilter enforced: a press or wheel over the
+        // panel never reaches the camera. AIR wheel delta is positive scrolling UP
+        // (OrbitControls comment) while the reference documents DOM deltaY; hence
+        // the negation in the wheel handler.
+        private function installCameraInput():void
         {
-            _controls.pointerFilter = function (x:Number, y:Number):Boolean {
-                return !_panelView.blocksPointer(x, y);
-            };
+            var self:NycM36 = this;
+            stage.addEventListener(MouseEvent.MOUSE_DOWN, function (e:MouseEvent):void {
+                if (self._cam == null) return;
+                if (self._panelView != null && self._panelView.blocksPointer(e.stageX, e.stageY)) return;
+                self._camDrag = true;
+                self._camDragX = e.stageX;
+                self._camDragY = e.stageY;
+                self._cam.beginDrag();
+            });
+            stage.addEventListener(MouseEvent.MOUSE_MOVE, function (e:MouseEvent):void {
+                if (!self._camDrag || self._cam == null) return;
+                var dx:Number = e.stageX - self._camDragX;
+                var dy:Number = e.stageY - self._camDragY;
+                self._camDragX = e.stageX;
+                self._camDragY = e.stageY;
+                self._cam.drag(dx, dy);
+            });
+            stage.addEventListener(MouseEvent.MOUSE_UP, function (e:MouseEvent):void {
+                if (!self._camDrag) return;
+                self._camDrag = false;
+                if (self._cam != null) self._cam.endDrag();
+            });
+            stage.addEventListener(MouseEvent.MOUSE_WHEEL, function (e:MouseEvent):void {
+                if (self._cam == null) return;
+                if (self._panelView != null && self._panelView.blocksPointer(e.stageX, e.stageY)) return;
+                self._cam.wheel(-e.delta);
+            });
         }
 
         // Read the model, write the scene. Called every frame; the expensive
@@ -1443,8 +1242,7 @@ package
             {
                 _appliedView = s.view;
                 _appliedViewReq = s.viewRequest;
-                applyPreset(s.view);
-                _controls.update();
+                applyCameraIndex(s.view);
             }
         }
 
@@ -1466,14 +1264,16 @@ package
             {
                 logLine("NycM36 frame " + _frames + ": cam " + round1(_camera.position.x) + ","
                         + round1(_camera.position.y) + "," + round1(_camera.position.z)
-                        + " -> " + round1(_controls.target.x) + "," + round1(_controls.target.y)
-                        + "," + round1(_controls.target.z)
+                        + " -> " + round1(_cam != null ? _cam.lookX : 0) + "," + round1(_cam != null ? _cam.lookY : 0)
+                        + "," + round1(_cam != null ? _cam.lookZ : 0)
                         + "  calls=" + frameDrawCalls() + " tris=" + frameTriangles());
             }
         }
 
         override protected function onViewportResize(w:int, h:int):void
         {
+            // Batch 25: the camera system owns the aspect and re-derives the follow FOV.
+            if (_cam != null) _cam.onResize(w, h);
             if (_panelView != null)
             {
                 _panelView.setStageSize(w, h);
