@@ -6062,6 +6062,19 @@ E 组只落了高层 kit 类（§50.6 第 7 项），E1–E6 是 vendor/编译�
   `S3DWebIbc` + `vboScratch[]` / `iboScratch`）。结果：**60.2 fps**（worst gap 17 ms），`glBufferData`
   141817 → 7882，`endtime-m37` 33 → 60；web 31/31 PASS，9 个抽样 demo 全 60 fps。细节见
   `../as3compiler/docs/zh-cn/native-shader.md` §6.25.7 / §6.25.8。
+- **D301 · asaotui 的 select `open` 是作者所有：nyc-m36 / panel-m24 的下拉打不开**：`SelectWidget.onClickAt`
+  只调 `n.extra[OPEN_FN]`（作者不传就是 null 函数）——下拉开关是作者状态，靠重新 describe 传 `open:`
+  驱动，和 dialog/popover 同一条规矩。`NycPanelView`（tone / view）与 `panel-m24` 的 `PanelView`（tone）
+  两处都没接 `open` / `onOpenChange` ⇒ 点 CAMERA / ACES 毫无反应（不抛异常、不出列表）。参照接线是
+  `OceanPanelView`（`_openKey` + `setOpen`，`onSelect` 里先 `setOpen(false, key)` 再 `cb(Dirty.ALL)`）。
+  **另注**：asaotui 的 select **不做翻转**（`SelectNode` 头注释：下拉永远挂在触发器下方，窗口边缘是真裁剪），
+  所以触发器下方要有 行数×26+8 的余量。nyc-m36 把 CAMERA 段移到 CLOCK 之后、tone select 移到
+  ATMOSPHERE 段首（604 px 画布下 6 行全可见）；panel-m24 把 RENDER 段移到 SUN 之前（7 行全可见）。
+  验证：web 点击实测 `temp/web-click.cjs`（顺带修了它 `--secs` 把秒当毫秒传给 `sleep` 的 bug —— 之前
+  截图总落在 140 ms 入场淡入的半透明中途，看着像下拉半透明）nyc 切到「4 Bryant Park」「AgX」、
+  panel-m24 切到「Neutral」都生效；`node tools/verify-web.cjs --only nyc-m36,panel-m24` 2/2 PASS；
+  原生回归 `temp/regress-b17.cjs nyc-m36 panel-m24` 2/2 OK。**asaotui 本身已是最新**（`52b7780`，
+  与 `origin/main` 同步）——缺陷不是「用了旧代码库」。
 - **方法记录**：emsdk 一直都在 `../build-tools/skia-src/third_party/externals/emsdk`（3.1.44，自带 node 16 /
   python 3.9），把 `EMSDK_HOME` 指过去即可（`../as3compiler/docs/zh-cn/html5-web.md` §7 早就这么写）；
   本轮之前「本机没有 emsdk ⇒ web 臂无从验证」的口径是错的，已改。

@@ -48,6 +48,12 @@ package panel
         private var state:PanelState;
         private var changed:Function;
 
+        // WHICH DROPDOWN IS OPEN, if any ("tone"). asaotui's select is
+        // AUTHOR-OWNED open: it reports the intent through onOpenChange and the view
+        // re-describes. Without that wiring the click did nothing (the widget's
+        // OPEN_FN extra is null). OceanPanelView is the reference wiring.
+        private var _openKey:String = null;
+
         public function PanelView(state:PanelState, changed:Function):void
         {
             super();
@@ -57,6 +63,7 @@ package panel
 
         public override function render():Node
         {
+            var self:PanelView = this;
             var s:PanelState = this.state;
             var cb:Function = this.changed;
 
@@ -89,6 +96,25 @@ package panel
                     slider("Far " + int(s.fogFar), { key: "fogFar", value: s.fogFar01(),
                         onChange: function (v:Number):void { s.setFogFar01(v); cb(Dirty.ALL); } }),
 
+                    // ---- render ---------------------------------------------
+                    text("RENDER", { text: { fontSize: 10, fontWeight: "bold", color: 0x6E7A90 } }),
+                    select({ key: "tone", value: PanelState.toneLabel(s.toneMapping),
+                             options: PanelState.TONE_LABELS, width: PANEL_W - 2 * PANEL_PAD,
+                             open: _openKey == "tone",
+                             onOpenChange: function (o:Boolean):void { self.setOpen(o, "tone"); },
+                             onSelect: function (i:int):void {
+                                 s.toneMapping = PanelState.toneValueAt(i);
+                                 self.setOpen(false, "tone");
+                                 cb(Dirty.ALL);
+                             } }),
+                    slider("Exposure " + round1(s.exposure), { key: "expo",
+                        value: s.exposure01(),
+                        onChange: function (v:Number):void { s.setExposure01(v); cb(Dirty.ALL); } }),
+                    checkbox({ key: "wire", label: "Wireframe", checked: s.wireframe,
+                               onChange: function (v:Boolean):void {
+                                   s.wireframe = v; cb(Dirty.ALL);
+                               } }),
+
                     // ---- sun ------------------------------------------------
                     text("SUN", { text: { fontSize: 10, fontWeight: "bold", color: 0x6E7A90 } }),
                     slider("Intensity " + round1(s.sunIntensity), { key: "sunI",
@@ -102,25 +128,19 @@ package panel
                                    s.shadows = v; cb(Dirty.ALL);
                                } }),
 
-                    // ---- render ---------------------------------------------
-                    text("RENDER", { text: { fontSize: 10, fontWeight: "bold", color: 0x6E7A90 } }),
-                    select({ key: "tone", value: PanelState.toneLabel(s.toneMapping),
-                             options: PanelState.TONE_LABELS, width: PANEL_W - 2 * PANEL_PAD,
-                             onSelect: function (i:int):void {
-                                 s.toneMapping = PanelState.toneValueAt(i); cb(Dirty.ALL);
-                             } }),
-                    slider("Exposure " + round1(s.exposure), { key: "expo",
-                        value: s.exposure01(),
-                        onChange: function (v:Number):void { s.setExposure01(v); cb(Dirty.ALL); } }),
-                    checkbox({ key: "wire", label: "Wireframe", checked: s.wireframe,
-                               onChange: function (v:Boolean):void {
-                                   s.wireframe = v; cb(Dirty.ALL);
-                               } }),
-
                     button({ key: "reset", label: "Reset",
                              onClick: function ():void { s.reset(); cb(Dirty.ALL); } })
                 ])
             ]);
+        }
+
+        // Open or close the one dropdown this panel has (any key closes it).
+        public function setOpen(open:Boolean, key:String):void
+        {
+            var next:String = open ? key : null;
+            if (this._openKey == next) return;
+            this._openKey = next;
+            this.changed(Dirty.ALL);
         }
 
         private static function round1(v:Number):String

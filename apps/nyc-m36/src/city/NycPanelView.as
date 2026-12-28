@@ -37,6 +37,17 @@ package city
         private var _stageW:Number = 1280;
         private var _stageH:Number = 720;
 
+        // WHICH DROPDOWN IS OPEN, if any ("tone" or "view").
+        //
+        // `open` is AUTHOR-OWNED in asaotui's select: the widget only reports the
+        // intent through onOpenChange and this view re-describes, which is what keeps
+        // the dropdown a pure function of the model (SelectWidget.onClickAt calls
+        // n.extra[OPEN_FN], a null function when the author passed no onOpenChange).
+        // Without this wiring the caret is a picture of a menu that cannot open:
+        // measured on the web page, clicking CAMERA did nothing at all -- no list, no
+        // exception. OceanPanelView (ocean-m34) is the reference wiring.
+        private var _openKey:String = null;
+
         public function NycPanelView(state:NycPanelState, changed:Function):void
         {
             super();
@@ -70,6 +81,7 @@ package city
 
         public override function render():Node
         {
+            var self:NycPanelView = this;
             var s:NycPanelState = this.state;
             var cb:Function = this.changed;
 
@@ -104,6 +116,24 @@ package city
                     slider("Glow " + round2(s.glow), { key: "glow", value: s.glow01(),
                         onChange: function (v:Number):void { s.setGlow01(v); cb(Dirty.ALL); } }),
 
+                    // ---- camera (view) ---------------------------------------
+                    // ABOVE the other sections on purpose: asaotui's select opens its
+                    // dropdown BELOW the trigger and the window edge is a real clip -- at
+                    // the old bottom position only 2 of the 6 views were visible. The
+                    // six-row list is 6 x 26 (OverlayChrome.MENU_ITEM) tall, so the trigger
+                    // needs that much room below it.
+                    // ---- camera ----------------------------------------------
+                    text("CAMERA", { text: { fontSize: 9, fontWeight: "bold", color: 0x5C6779 } }),
+                    select({ key: "view", value: NycPanelState.VIEWS[s.view],
+                             options: NycPanelState.VIEWS, width: PANEL_W - 2 * PANEL_PAD,
+                             open: _openKey == "view",
+                             onOpenChange: function (o:Boolean):void { self.setOpen(o, "view"); },
+                             onSelect: function (i:int):void {
+                                 s.pickView(i);
+                                 self.setOpen(false, "view");
+                                 cb(Dirty.ALL);
+                             } }),
+
                     // ---- street ----------------------------------------------
                     text("STREET", { text: { fontSize: 9, fontWeight: "bold", color: 0x5C6779 } }),
                     slider("Traffic " + int(s.traffic * 100) + "%", { key: "traffic",
@@ -115,6 +145,18 @@ package city
 
                     // ---- atmosphere ------------------------------------------
                     text("ATMOSPHERE", { text: { fontSize: 9, fontWeight: "bold", color: 0x5C6779 } }),
+                    // Tone mapping sits at the TOP of the section: a six-row dropdown
+                    // needs 164 px below its trigger, and at the section end the window
+                    // edge (604 px canvas) clipped the last rows.
+                    select({ key: "tone", value: NycPanelState.toneLabel(s.toneMode),
+                             options: NycPanelState.TONE_LABELS, width: PANEL_W - 2 * PANEL_PAD,
+                             open: _openKey == "tone",
+                             onOpenChange: function (o:Boolean):void { self.setOpen(o, "tone"); },
+                             onSelect: function (i:int):void {
+                                 s.toneMode = NycPanelState.TONE_VALUES[i];
+                                 self.setOpen(false, "tone");
+                                 cb(Dirty.ALL);
+                             } }),
                     checkbox({ key: "fog", label: "Haze", checked: s.fogOn,
                                onChange: function (v:Boolean):void { s.fogOn = v; cb(Dirty.ALL); } }),
                     slider("Visibility " + int(s.fogScale * 100) + "%", { key: "fogS",
@@ -126,9 +168,6 @@ package city
                     slider("Shadow strength " + int(s.shadowIntensity * 100) + "%", { key: "shInt",
                         value: s.shadowIntensity,
                         onChange: function (v:Number):void { s.shadowIntensity = v; cb(Dirty.ALL); } }),
-                    select({ key: "tone", value: NycPanelState.toneLabel(s.toneMode),
-                             options: NycPanelState.TONE_LABELS, width: PANEL_W - 2 * PANEL_PAD,
-                             onSelect: function (i:int):void { s.toneMode = NycPanelState.TONE_VALUES[i]; cb(Dirty.ALL); } }),
 
                     // ---- audio -----------------------------------------------
                     text("AUDIO", { text: { fontSize: 9, fontWeight: "bold", color: 0x5C6779 } }),
@@ -139,15 +178,21 @@ package city
                         value: s.soundVol,
                         onChange: function (v:Number):void { s.soundVol = v; cb(Dirty.ALL); } }),
 
-                    // ---- camera ----------------------------------------------
-                    text("CAMERA", { text: { fontSize: 9, fontWeight: "bold", color: 0x5C6779 } }),
-                    select({ key: "view", value: NycPanelState.VIEWS[s.view],
-                             options: NycPanelState.VIEWS, width: PANEL_W - 2 * PANEL_PAD,
-                             onSelect: function (i:int):void { s.pickView(i); cb(Dirty.ALL); } }),
                     button({ key: "reset", label: "Reset",
                              onClick: function ():void { s.reset(); cb(Dirty.ALL); } })
                 ])
             ]);
+        }
+
+        // Open or close one dropdown. Closing is unconditional (any key closes,
+        // including the one being clicked) because two open menus at once is not a
+        // state the widget set can express; opening is keyed so the OTHER one closes.
+        public function setOpen(open:Boolean, key:String):void
+        {
+            var next:String = open ? key : null;
+            if (this._openKey == next) return;
+            this._openKey = next;
+            this.changed(Dirty.ALL);
         }
 
         private static function round2(v:Number):String
