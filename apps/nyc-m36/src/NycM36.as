@@ -20,9 +20,9 @@
 //     iXform/iSize rows every frame and the native VS_INSTANCED stage expands
 //     them -- not 150 draw calls with per-object matrices, and not a merged
 //     vertex rewrite. See DynMesh, Traffic, Crowd.
-//   * audio: a synthesized 4 s ambience loop (CitySound, flash.media
-//     Sound.loadPCMFromByteArray), not a WAV/MP3 asset and not the reference's
-//     full engine.
+//   * audio: the procedural city sound system (CityAudio + AudioSynth,
+//     flash.media Sound.loadPCMFromByteArray; batch 27: fixed-sample pools,
+//     10 Hz control tick, collision/footstep/horn/signal events).
 //   * NOT ported, deliberately: SSR/bloom, the full 37 k-building island
 //     (the fixture is the midtown window tools/gen-nyc.cjs clips), and per-lamp
 //     lighting (the standard program sums only two directional lights).
@@ -91,7 +91,7 @@ package
     import city.CityProbe;
     import city.CityReflection;
     import city.CityShadow;
-    import city.CitySound;
+    import city.CityAudio;
     import city.CityTextures;
     import city.Controllers;
     import city.Crowd;
@@ -158,11 +158,12 @@ package
         // one frame exhausts the D3D12 constant ring -- measured).
         private var _probeFace:int = 0;
         private var _probeDirty:Boolean = false;
-        // Ambience (S): CitySound synthesizes a 4 s loop at first play. The MODEL
+        // Ambience (S): CityAudio builds its buffers at first play. The MODEL
         // (NycPanelState.soundOn/soundVol) is the only input; applyPanel() writes
         // it through, so key and panel cannot disagree.
-        private var _sound:CitySound = null;
+        private var _sound:CityAudio = null;
         private var _appliedSoundOn:Boolean = false;
+        private var _soundLogAt:Number = 0;
         private var _appliedSoundVol:Number = 0.55;
         private var _traffic:Traffic;
         private var _crowd:Crowd;
@@ -242,7 +243,7 @@ package
             _sky.setHour(_clockHour);
             buildSkyDome();
             buildPanel();
-            _sound = new CitySound();
+            _sound = new CityAudio();
 
             _scene.background = new Color(_sky.skyHorizonHex);
 
@@ -335,6 +336,10 @@ package
             // _camera lives on Stage3DApp typed as the Camera base; Cameras needs the PerspectiveCamera.
             _cam = new Cameras(_camera as PerspectiveCamera, _ctl);
             _cam.onResize(stage.stageWidth, stage.stageHeight);
+            // Batch 27: the audio system reads the controllers, traffic and
+            // crowd every 10 Hz control tick; attach() installs the collision
+            // listeners on Traffic and Crowd (reference setCollisionListener).
+            if (_sound != null) _sound.attach(_ctl, _traffic, _crowd, _city.signalNodes);
             logLine("NycM36 player: mode " + _ctl.activeMode + ", camera " + _cam.activePreset);
 
             // Everything else that draws joins here, in one walk of the scene: the
@@ -765,6 +770,18 @@ package
             if (_city != null && _city.steam != null) _city.steam.update(_steamTime);
             if (_city != null) _city.setSignalClock(_signalTime);
             if (_city != null && _city.godRays != null) _city.godRays.update(_steamTime);
+            if (_sound != null && _ctl != null && _cam != null)
+            {
+                var acp:Vector3 = _camera.position;
+                _sound.update(dt, _elapsed, acp.x, acp.y, acp.z,
+                              _cam.lookX - acp.x, _cam.lookZ - acp.z,
+                              _city != null ? _city.night : 0);
+                if (_sound.on && _elapsed >= _soundLogAt)
+                {
+                    _soundLogAt = _elapsed + 2.0;
+                    logLine("NycM36 audio " + _sound.stats());
+                }
+            }
 
             // Batch 26: minimap radar card + full-screen map, then the HUD chrome
             // (frame stats / street badge run on their own 0.25 s cadence).
@@ -954,7 +971,12 @@ package
             }
             if (keys.justPressed(Keyboard.B))
             {
-                logLine("NycM36 honk (audio events arrive in batch 27)");
+                if (_sound != null && _ctl != null)
+                {
+                    var he:PlayerEntity = _ctl.getActiveEntity();
+                    _sound.honk(he.x, he.z, he.mode);
+                    logLine("NycM36 honk (mode " + he.mode + ")");
+                }
             }
             if (keys.justPressed(Keyboard.H))
             {
@@ -1114,7 +1136,7 @@ package
                     else
                     {
                         logLine("NycM36 ambience " + (_sound.on
-                            ? "on (" + Math.round(_sound.volume * 100) + "%)" : "off"));
+                            ? "on (" + Math.round(_sound.volume * 100) + "%) " + _sound.stats() : "off"));
                     }
                 }
             }

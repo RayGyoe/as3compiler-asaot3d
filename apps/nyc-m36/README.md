@@ -594,9 +594,10 @@ web 构建 **12.74 MB**（66.7 s）、`verify-web --only nyc-m36 --shots` PASS�
 | `R` | 切湿路平面反射（默认开） |
 | `L` | 发光强度 |
 | `H` | 隐藏 / 显示 HUD（只留右上角眼睛按钮；`NycHud.setHudShown`） |
-| `S` | 环境声（合成 ambience，**默认关**；无声卡时日志写明并复位） |
+| `S` / `N` | 城市音效系统（`CityAudio`，**默认关**；无声卡时日志写明并复位；`N` 与 `S` 同义） |
 | `T` | 循环色调映射算子（ACES / AgX / Neutral / Reinhard / Cineon / Linear） |
 | `M` | 全屏地图开 / 关（打开时地图接管键盘：A–Z / 0–9 / 空格 / 退格键入搜索框，`Esc` 或搜索框为空时 `M` 关闭；参考 `nyc-map.js:542-546`） |
+| `B` | 鸣笛（当前玩家实体；0.6 s 冷却；全屏地图打开时 `B` 是搜索框字母，不鸣笛） |
 | 鼠标拖拽 / 滚轮 | orbit（偏航 0.0065 rad/px、俯仰夹 −0.32..0.68）/ zoom 0.45..2.4（拖动后 4 s 自动回中）；指针在面板 / HUD 面板 / 小地图卡 / 全屏地图上时不转相机（`NycM36.pointerBlocked`） |
 | 鼠标点击 HUD | 顶栏四个时间按钮 → 光照预设；Teleport → 9 处传送 popover；Map → 全屏地图；喇叭 → 环境声；眼睛 → 隐藏 HUD；下中模式块 4 键；右下 `‹ 相机名 ›` 轮换，点相机名弹 11 机位 popover；点小地图卡打开全屏地图；全屏地图内点击传送（并设 GPS 路线）、拖动平移、滚轮缩放、`+ - C F` 四键 |
 
@@ -622,6 +623,27 @@ fillSpan / fillWorld`）以及 kit 的 `Stats` 角落小条整段退役（`NycM3
 | **明确不做 / 登记 §4** | 无数据的图层（海岸线 / 码头 / 外区 / 地标地块 / 区域水印 / 中央公园草坪）、街名沿路标注（参考 2846 项锚点表无对应数据）、全屏地图地标短名标签、`+ - C F` 用文字键帽代替 SVG 图标、FOV 锥位图代替径向渐变、小地图圆角用角盖近似、平移夹在窗口半幅、字体 Segoe UI 代替 Inter、无 `backdrop-filter` 模糊 / 噪点 / 入场动画 / 悬停过渡、文字 alpha 预混色、省略号截断、未激活时间按钮保留标签、无 tooltip / focus 环、无响应式断点（web 1258 px 宽时右下两列略挤）、品牌行无 GitHub 链接、高度无千分位 | 记入 `docs/threejs-gap.md` §4；设计记录 `three-api-design.md` §53.17（D340–D344） |
 
 验证：原生构建成功 → 截图 `temp/b26a.png`（街面全景 HUD：品牌 / 工具条 / 街牌 / 小地图 / 按键提示 / 模式块 / 速度表）、`b26b.png`（`M` 全屏地图）、`b26c.png`（地图内键入 `empire` → 框到 ESB，标题 `You are at Empire State Building · 5th Ave & 37th St`、比例尺 `100 m`）、`b26d.png`（Teleport popover 9 项）、`b26g.png`（点 Times Square → 街牌 `TIMES SQUARE / 7th Ave / 46th St`）、`b26h.png`（地图点击传送并关闭）、`b26j.png`（`H` 只留眼睛按钮）、`b26k.png`（点 Walk → 模式换行人、黄标滑到位、按键提示与标签换套）；web 13.08 MB / 71.3 s，`verify-web --only nyc-m36 --shots` PASS（22 行、1258×702、4.1 s、296 KB，HUD 在 WebGL2 画布上同样呈现）；`regress-b17` 3/3 ok。
+
+### 第二十七批：音频 —— 按参考 `audio-system.js` / `audio-synthesis.js` / `audio-sources.js` / `audio-events.js` / `audio-acoustics.js` 重建（2026-12-29）
+
+按 `docs/threejs-gap.md` §3 的批次 27。参考是一张 Web Audio 图：一次性合成噪声 / 排气 / 机械 / 旋翼 / 涡轮 / 棘轮 / 链条 / 警笛缓冲，
+再以 **10 Hz 控制率**把最近的声源装进池 `{motors 8, sirens 2, events 8}`，逐声源做距离淡出、声像、3 射线遮挡 / 包围度与多普勒，
+事件侧有脚步（每只脚半周期落地）、交谈（成对交替）、信号 WALK / tick、AI 喇叭（警告上升沿 + 堵车耐心）、碰撞（body / metal / debris）与风床。
+**本引擎没有 `playbackRate`、没有滤波节点、没有逐采样自动化**：`flash.media` 的 `Sound` 是定长 PCM，通道只接受 `SoundTransform(volume, pan)`。
+因此新音效层把参考**会变调 / 被控制波扫频**的一切**预烤**成固定缓冲（排气按 rpm 档位表、警笛 wail / yelp 两版、阵风已调制风床），
+而**保留参考的控制率、池大小、范围、优先级、冷却与增益曲线**；无法复刻的（逐采样滤波扫频、多普勒、遮挡射线、包围度）如实进 §4，不伪造。
+旧的 `CitySound.as`（单条 4 s 循环）整文件退役删除。
+
+| 项 | 内容 | 实测 / 结果 |
+|---|---|---|
+| **`AudioSynth.as`**（1462 行） | 纯代码 PCM 合成库，22050 Hz float32，`new Sound()` + `loadPCMFromByteArray`，逐条懒建并缓存（`stats()` 报 `buffers / samples`）：白噪 2 s（双遍 LP 7000、rms 0.30）、排气循环 3 机型 × rpm 档位表（sedan 13 档 780–6600 / suv 12 档 710–6000 / bus 9 档 620–2900，20 个工作循环、`cycles×cylinders` 发火脉冲、rms 0.30 / 上限 0.9；参考的 4/6/6 缸与种子逐字）、机械 1200 rpm 缓冲（clatter + valve，rms 0.22 柴油 / 0.18 汽油，上限 0.85）、旋翼（16 转 @ 5.2 rev/s × 4 叶，rms 0.29）、涡轮 2 s（1580/1593 Hz 拍 + 3160/790 分音 + 噪声）、棘轮 / 链条（120/48 齿）、警笛 wail 5 s（0.2 Hz 扫描 ±425 Hz，1125 Hz 9 分音，HP 480 → peaking 1750 +3.5 dB → LP 4200，rms 0.09）/ yelp 1 s（3 Hz）、脚步 8、人声 6 声线 × 4 音节（0.57 + r·0.28 s）、喇叭 3（0.22/0.37/0.55 s）、碰撞 body / metal / debris 各 3、信号 tick 0.09 s / walk 0.5 s、风床 2 条 8 s 立体声（HP 80 + LP 1550 空气 + LP 480 隆隆 × 阵风包络 `0.38 + 0.54·clamp`，峰 0.35） | 首启用 38 缓冲 1.47 M 帧；实测 54 缓冲 1.68 M 帧 |
+| **`CityAudio.as`**（1010 行） | `attach(ctl, traffic, crowd, nodes)` 装碰撞监听（`Traffic.onCollision` / `Crowd.onCollision`）；`update(dt, elapsed, cx,cy,cz, fx,fz, night)` 每帧累加、10 Hz 出 tick；池 `{8, 2, 8}` + 风床 2 = 28 通道（引擎上限 32）；**motor 槽 = 2 通道**（排气 / 链环或旋翼 + 机械 / 棘轮或涡轮）；范围 `ENGINE 180 / SIREN 220 / HORN 140 / STEP 22 / TALK 30 / SIGNAL 35`、淡出 = 参考 `clamp((range−d)/(range·0.3))` smoothstep；候选 = 4 个玩家实体（当前模式 1.0、其余 0.55）+ 车流按 `d/(1+0.07v)` 插入排序；排气 rpm = 6 档齿比锯齿（换挡回落，10 Hz 平滑 0.5）→ 对齐最近档位缓冲，档位变才重起该通道；机械层常驻；警笛 = 最近 2 辆警车（每车 `(t + i·1.7) mod 24 ≥ 19` 切 yelp、否则 wail）；人流脚步 = `(phase+offset)%1` 中途沿 wrap 判定（offset = foot·0.5，`speed > 0.2`，强度 0.65 / 0.4，变体 `hash(rig.seed)`），交谈 = 只由 `conversation['a']` 调度、双方站定 `< 0.15 m/s`、`0.3` 强度、轮换双方声线、停顿 `0.35 + (sin(seed·53 + seq·17.13)·0.5 + 0.5)·0.75`；信号 = `CitySignals.walkSignal(t, true)` 边沿后 0.12 s 出 walk 音或 3 连 tick；AI 喇叭 = `warning` 上升沿（距上次 > 2 s、优先级 0.85）或 `wait > 4 s` 耐心喇叭（0.55、冷却 18 + 15·variation s、全局 3 s）；碰撞 = body / metal / debris（+ 车撞喇叭）按碰撞点距离 / 声像；`honk(x,z,mode)` = `B` 键（0.6 s 冷却） | 25 s 运行 `pool 8/2/7 ticks=267 fires=195 step:172 talk:10 horn:9 tick:3 honk:1`；45 s 运行 `horn:11`、`buffers=47`；探针 `onImpact({kind:'vehicle', speed:9})` → `crashBody:1 crashHorn:1`（+ metal / debris） |
+| **`Traffic` / `Crowd` 钩子** | `Traffic.onCollision`（玩家车 `hitTraffic` 时 `{kind:"vehicle", x, z, speed:_driveV}`）+ `Traffic.vehicles()`（音频读每车 x / speed / bus / bodyType / isPolice / warning / wait / index）；`Crowd.onCollision`（`knockDown` 首帧 `{kind:"pedestrian", x, z, speed:‖mover.v‖}`） | 对应参考 `controllerManager.setCollisionListener` + `trafficSystem.setCollisionListener` 的消费方 |
+| **`NycM36` 接线** | `_sound:CityAudio`；`onCityData` 在 `_cam` 之后 `_sound.attach(_ctl, _traffic, _crowd, _city.signalNodes)`；`updateFrame` 每帧 `_sound.update(dt, _elapsed, camPos, look−cam, _city.night)`，开启时每 2 s 日志 `NycM36 audio …`；`B` → `_sound.honk(he.x, he.z, he.mode)`（日志 `NycM36 honk (mode car)`）；`applyPanel` 开启后日志带 `stats()`；无声卡 → `ambience off -- no audio device` 并复位复选框 | 日志 `ambience on (55%) CityAudio pool 0/0/0 … ms(build 119, tick 0, max 0, synth 0) AudioSynth buffers=2 samples=352800` |
+| **性能** | 首次 tick 懒建 31 个缓冲 + 装载共 **101 ms**（一次性；稳态 tick 0–7 ms）；每 tick 分配少量 `SoundTransform`（GC 均值 0.23 ms / s） | 512 帧开声音 `p50 17.0 p95 18.0 p99 32.0 over17ms 58 gcmax 20 gcshare 1.1 % rss 676 MB`；关声音对照 `p50 17.0 p95 18.0 p99 20.0 over17ms 33 gcmax 11 gcshare 0.1 % rss 756 MB`（max 1723 vs 1848 均来自启动帧） |
+| **明确不做 / 登记 §4** | 无 `playbackRate` ⇒ rpm 档位表最近邻切换（非连续变调，档位间可能有音色跳变）、无多普勒、无滤波节点 ⇒ 逐采样滤波 / 空气吸收 / 遮挡截止频率（`airCutoff`）不做、无 3 射线遮挡与包围度（只剩距离淡出 + 声像）、无 HRTF 声像、无 **堵车/警告之外** 的引擎 `load`（档位由速度推）与换挡瞬态、无 `localStorage` 持久化（默认关）、小设备档 `{6,1,5}` 未检测（固定 `{8,2,8}`）、信号 panel 相位共用 `_time`（不是宿主的 `_signalTime`，边沿判定等价）、所有 218 个路口都按大道相位出 walk 音（无数据区分横街）、脚步用实体 x/z 而非左右脚点、人声 6 声线代替 24 合成样本 | 记入 `docs/threejs-gap.md` §4；设计记录 `three-api-design.md` §53.18（D345–D348） |
+
+验证：原生构建 EXIT 0（2 条既有警告，`355/413 sources reachable`）→ `NycM36 ambience on (55%) … AudioSynth buffers=2`；25 s 实跑 `temp/nyc-b27e.log`（`ticks=267 fires=195 step:172 talk:10 horn:9 tick:3 honk:1`，池 `8/2/7`，`ms(build 119, tick 0, max 96)`）、45 s 实跑 `temp/nyc-b27f.log`（`horn:11`、`buffers=47 samples=1,620,218`）、`temp/nyc-b27c.log`（50 步 3.7 s）；临时探针（已撤回）`temp/nyc-b27g.log`：`NycM36 probe crash` → `crashBody:1 crashHorn:1`（随后 `tick:3 talk:2`）；截图 `temp/b27e.png`（面板 `Ambience (S)` 勾选、音量 55 %）；web 13.24 MB / 72.6 s，`verify-web --only nyc-m36 --shots` PASS（22 行 / 1258×702 / 4.0 s / 296 KB；web 无音频后端不发声，与批 9 同口径）；`regress-b17` 3/3 ok。
 
 ### 第二十五批：控制与相机 —— 4 玩家模式 + 11 相机预设按参考 `controllers.js` / `cameras.js` 重建（2026-12-29）
 
@@ -788,7 +810,8 @@ src/city/CityNativeSet.as  原件 ↔ 镜像的逐帧同步（字段 → uniform
 src/city/CityShadow.as   原生阴影 pass：R32F 2048 深度 RT，solid / cutout / instanced 三个深度材质
 src/city/CityReflection.as  湿路平面反射：右手镜像相机 → 半分辨率 RGBA8 RT
  src/city/CityProbe.as       幕墙反射探针：4 个 90° 水平面 256×256 → 玻璃按 reflect(-V,N) 取
-src/city/CitySound.as  合成环境声（4 s 循环 / loadPCMFromByteArray / 无声卡如实报）
+src/city/AudioSynth.as PCM 合成库（噪声 / 排气 rpm 档位表 / 机械 / 旋翼 / 涡轮 / 棘轮 / 链条 / 警笛 wail+yelp / 脚步 8 / 人声 24 / 喇叭 3 / 碰撞 3×3 / 信号 / 风床；loadPCMFromByteArray）
+src/city/CityAudio.as  城市音效系统（10 Hz tick / 池 {8,2,8} + 风床 / 距离淡出 + 声像 / 碰撞·脚步·交谈·信号·喇叭事件 / 无声卡如实报；替代 CitySound）
 src/city/City.as       材质与夜景状态机 / blocked() 碰撞查询
 src/city/SkyRig.as     真实太阳位置 → 光/雾/夜色；天穹球
 src/city/Traffic.as    200 车 + 12 公交：IDM 跟驰 / 路网占位 / 信号与让行 / MOBIL 变道 / 避让玩家 / 再生 / 行人钩子 + movers

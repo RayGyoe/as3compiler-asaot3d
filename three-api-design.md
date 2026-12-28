@@ -6674,3 +6674,34 @@ mouseUp → 0），于是 mouseDown=真、拖动中 move=真、mouseUp / click /
 SDL 报告的窗口坐标已是 1.5 倍缩放后的逻辑坐标（`ASC_MOUSE_TRACE` 显示 `lw=1386 scale=1.5 cx=1.0`），`PostMessage`
 的 WM_LBUTTONDOWN 不进入 SDL 事件流（只对按键有效）。
 
+### 53.18 批次 27（2026-12-29）：音频系统
+
+**D345 `AudioSynth`：固定缓冲合成。** 参考的 `audio-synthesis.js` + `audio-events.js` 把音色做成 AudioBuffer 再被 Web Audio 节点变调 / 扫频 / 滤波；
+本引擎（`flash.media`）只有定长 PCM + `SoundTransform(volume, pan)`，于是 `AudioSynth.as`（1462 行，22050 Hz float32，`loadPCMFromByteArray`）把参考**全部**音色
+预烤成固定缓冲并懒建缓存：噪声 2 s（LP 7000 ×2、rms 0.30）、排气 3 机型（sedan 13 档 780–6600 / suv 12 档 710–6000 / bus 9 档 620–2900，rpm 对齐最近档位、
+20 个四冲程循环、`cycles×cylinders` 发火脉冲、每脉冲衰减 + 共振 + 低通噪声、rms 0.30 / 上限 0.9）、机械 1200 rpm（clatter + valve，rms 0.22 柴油 / 0.18 汽油）、
+旋翼 16 转 @ 5.2 rev/s × 4 叶（rms 0.29）、涡轮（1580/1593/3160/790 Hz + 噪声）、棘轮 / 链条、警笛 wail 5 s（0.2 Hz）/ yelp 1 s（3 Hz）——1125 Hz 9 分音被
+三角控制波 ±425 Hz 扫频后过 HP 480 → peaking 1750 +3.5 dB → LP 4200，rms 0.09 / 上限 0.9、脚步 8、人声 6 声线 × 4（0.57 + r·0.28 s）、喇叭 3（0.22/0.37/0.55 s）、
+碰撞 body / metal / debris 各 3、信号 tick 0.09 s / walk 0.5 s、风床 2 条 8 s 立体声（HP 80 + LP 1550 空气 + LP 480 隆隆 × 阵风包络 `0.38 + 0.54·clamp`，峰 0.35）。
+所有系数按 22050 逐字代入（`1 − exp(−2πf/rate)` 在运行期求值），LCG `state·1664525 + 1013904223 >>> 0`，无 `Math.imul`（16 位分段乘法）。
+**D346 `CityAudio`：控制层按参考。** 10 Hz 控制 tick（`TICK 0.1`）；总通道 = 风床 2 + 池 `{motors 8, sirens 2, events 8}` = 28（引擎 `AS_AUDIO_MAX_VOICES 32` 内），
+每个 motor 槽占 2 通道（排气 / 链环 / 旋翼 + 机械 / 棘轮 / 涡轮）。范围 `ENGINE 180 / SIREN 220 / HORN 140 / STEP 22 / TALK 30 / SIGNAL 35`，
+淡出 = 参考 emitter `clamp((range−d)/(range·0.3))` 的 smoothstep（0.7·range 内满幅再收到 0）。候选 = 4 个玩家实体（当前模式 1.0、其余 0.55）优先 + 车流按
+`d/(1+0.07·speed)` 插入排序取前 8；排气 rpm = 6 档速度齿比锯齿（换挡回落）经 10 Hz 0.5 平滑 → `snapRpm` 最近档位缓冲，档位变才重起排气通道（机械层常驻）；
+警笛 = 最近 2 辆警车，`(t + index·1.7) mod 24 ≥ 19` 切 yelp；风床 = 两条 8 s 立体声按 24 s 三角交叉淡入，并随主动实体速度 / 夜晚调整。
+**D347 事件调度（参考 `audio-events.js` 规则）。** 碰撞回调（`Traffic.onCollision` / `Crowd.onCollision` → `onImpact`）入队，下一 tick 按落点距离 / 声像出
+body + metal + debris（+ 车撞喇叭）；脚步 = 行人 `(rig.phase + foot·0.5) % 1` 中途沿 wrap 且 `speed > 0.2`（强度 0.65 / 0.4，变体 `hash(rig.seed)`，缓冲 8 个）；
+交谈 = 只由 `conversation['a']` 调度、双方站定 `< 0.15 m/s`、强度 0.3、声线按 `hash(voiceSeed)` 选 6 个、与 `reply` 轮流、停顿
+`0.35 + (sin(seed·53 + seq·17.13)·0.5 + 0.5)·0.75`；信号 = `CitySignals.walkSignal(t, true)` 边沿后 0.12 s 出 WALK 音或 3 连 tick（`_pending` 延迟队列）；
+AI 喇叭 = `warning` 上升沿（距上次 > 2 s、强度 0.85）与 `wait > 4 s` 耐心喇叭（0.55，冷却 `18 + 15·variation` s、全局 3 s）；`B` → `honk(x,z,mode)`（0.6 s 冷却）。
+事件池按优先级占 / 抢占最低优先级；`Sound.play()` 返 null ⇒ `fail()` 复位 `on=false`、`available=false`（无声卡 / web 无后端如实报）。
+
+**D348 集成与实测。** `Traffic` 新增 `onCollision`（`hitTraffic` 命中时 `{kind:"vehicle", x, z, speed:_driveV}`）与 `vehicles()`；`Crowd` 新增 `onCollision`（`knockDown` 首帧）。
+`NycM36`：`_sound:CityAudio`，`attach(_ctl, _traffic, _crowd, _city.signalNodes)` 在 `_cam` 之后；每帧 `update(dt, _elapsed, camPos, look−cam, _city.night)`；
+开启时每 2 s 日志 `NycM36 audio …`；`B` 调 `honk`。`CitySound.as` 删除。实测：首启用 `build 119 ms`（风床 2）、首个 tick 建 31 缓冲 + 装载共 `101 ms`、
+稳态 tick `0–7 ms`；25 s：`pool 8/2/7 ticks=267 fires=195 step:172 talk:10 horn:9 tick:3 honk:1`、54 缓冲 1.68 M 帧；45 s：`horn:11`、47 缓冲 1.62 M 帧；
+临时探针 `onImpact({kind:"vehicle", speed:9})` → `crashBody:1 crashHorn:1`（+ metal / debris 进池）。512 帧开声音 `p50 17.0 p95 18.0 p99 32.0 over17ms 58
+gcmax 20 gcshare 1.1 % rss 676 MB` 对关声音 `p99 20.0 over17ms 33 gcmax 11 gcshare 0.1 % rss 756 MB`（max 1723 / 1848 均为启动帧）。
+未做（§4）：`playbackRate`（档位最近邻 / 无多普勒）、滤波节点（无 3 射线遮挡 / 包围度 / `airCutoff`）、HRTF、真实 `load`、小设备池 `{6,1,5}`、`localStorage`、web 音频后端、
+218 路口都按大道相位出 walk 音、脚步用实体 x/z、人声 6 声线。
+

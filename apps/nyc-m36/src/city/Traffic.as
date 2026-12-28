@@ -171,6 +171,9 @@ package city
         // Batch 24: pedestrian-system hooks (reference traffic.js:527-598, 986-1035).
         public static const MOVER_RADIUS:Number = 80;
         public var crowd:Crowd = null;
+        // Batch 27: audio collision listener (reference trafficSystem
+        // .setCollisionListener): fired when the driven car hits a fleet car.
+        public var onCollision:Function = null;
         private var _aveWalk:Boolean = true;
         private var _stWalk:Boolean = false;
         private var _movers:Array = new Array();
@@ -1894,6 +1897,10 @@ package city
                 nx = _driveX;
                 nz = _driveZ;
                 sp = 0;
+                if (onCollision != null)
+                {
+                    onCollision({ kind: "vehicle", x: nx, z: nz, speed: _driveV });
+                }
             }
             if (onRoad(nx, nz))
             {
@@ -2091,6 +2098,9 @@ package city
         // Accessors the batch-24 pedestrian system reads (the reference passes them
         // as the createPedestrianSystem host contract, pedestrian-system.js:68).
         public function net():RoadNetwork { return _net; }
+        // Batch 27: the audio layer reads every vehicle state (position,
+        // speed, kind, police flag, warning edge) from this list.
+        public function vehicles():Array { return _vehs; }
         public function edgesNear():Array { return _nearEdges; }
         public function signalsNear():Array { return _nearSignals; }
         public function visibleAt(x:Number, z:Number, r:Number):Boolean { return visible(x, z, r); }

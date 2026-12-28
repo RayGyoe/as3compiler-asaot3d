@@ -209,6 +209,9 @@ package city
         public var density:Number = 1;
         public var peds:Array = new Array();     // 480 Ped
         public var fallen:Array = new Array();   // who is down (or getting up, or walking back) this frame
+        // Batch 27: audio collision listener (reference controllerManager
+        // .setCollisionListener): fired once per pedestrian knockdown.
+        public var onCollision:Function = null;
 
         // ------------------------------------------------------- host
         private var _traffic:Traffic;
@@ -1912,6 +1915,11 @@ package city
         // p goes limp where it stands (or gets up), as it moves; the vehicle does the rest.
         private function knockDown(p:Ped, mover:PedMover):void
         {
+            if (onCollision != null && (p.fall == null || String(p.fall["mode"]) != "tumble"))
+            {
+                var mv:Number = Math.sqrt(mover.vx * mover.vx + mover.vz * mover.vz);
+                onCollision({ kind: "pedestrian", x: p.x, z: p.z, speed: mv });
+            }
             if (p.conversation != null) endConversation(p.conversation);
             var rig:PedRig = p.rig;
             var ragdoll:Ragdoll = p.ragdoll;
