@@ -96,6 +96,9 @@ package
     import city.Controllers;
     import city.Crowd;
     import city.ModeInput;
+    import city.NycHud;
+    import city.NycMap;
+    import city.NycPlaces;
     import city.PedNav;
     import city.PlayerEntity;
     import city.PlayerRender;
@@ -182,11 +185,13 @@ package
         private var _slowFrames:int = 0;
         private var _reportAt:int = 120;
 
-        // HUD: a TextField over the Stage3D surface (the kit's Stats bars own the
-        // top-left, so this panel starts below them). `_msAvg` is an exponential
-        // average of the frame interval -- Stats exposes no fps accessor and the
-        // number that matters for acceptance is "what does this scene cost".
-        private var _hud:TextField = null;
+        // Batch 26: HUD chrome (NycHud), radar card + full-screen map (NycMap)
+        // and the place/road label index (NycPlaces) replace the old text HUD,
+        // speedometer TextField and 172 px fixture plan. `_msAvg` is an
+        // exponential average of the frame interval, fed to the HUD fps readout.
+        private var _hudUI:NycHud = null;
+        private var _mapUI:NycMap = null;
+        private var _places:NycPlaces = null;
         private var _hudShown:Boolean = true;
         private var _msAvg:Number = 0;
 
@@ -212,24 +217,6 @@ package
         private var _lightT:Number = 1;
         private var _lightDur:Number = 2.0;
 
-        // Speedometer (batch 25): shown while a follow camera is active; the HUD
-        // panel itself stays on its 12-frame cadence.
-        private var _speedo:TextField = null;
-        private var _speedoShown:int = -1;
-
-        // Minimap (M): a 172 px plan of the fixture window painted ONCE into a
-        // BitmapData; only the marker Bitmap moves per frame, so the map is not a
-        // per-frame allocation. _mapScale / _mapOffX|Y map world metres to pixels.
-        private static const MAP_SIZE:int = 172;
-        private var _map:Bitmap = null;
-        private var _mapDotData:BitmapData = null;
-        private var _mapDot:Bitmap = null;
-        private var _mapShown:Boolean = true;
-        private var _mapX0:Number = 0;
-        private var _mapZ0:Number = 0;
-        private var _mapScale:Number = 1;
-        private var _mapOffX:Number = 0;
-        private var _mapOffY:Number = 0;
 
 
         override protected function createScene():void
@@ -254,7 +241,6 @@ package
             _sky = new SkyRig(_scene);
             _sky.setHour(_clockHour);
             buildSkyDome();
-            buildHud();
             buildPanel();
             _sound = new CitySound();
 
@@ -306,82 +292,6 @@ package
             dome.frustumCulled = false;
             _scene.add(dome);
             _sky.attachDome(dome, tex, bmp);
-        }
-
-        // --------------------------------------------------------------- the HUD
-        //
-        // Text is drawn by the display list, not by the Stage3D scene: the kit's
-        // Stage3DApp is a Sprite, so a TextField added to `this` composites over
-        // the 3D surface after the renderer presents (same layering as Stats).
-        // `build.sh` picks up the flash.text import and links the Skia text
-        // backend ("+ flash.text: text engine linked") -- without that the whole
-        // panel would be a silently un-laid-out no-op.
-        private function buildHud():void
-        {
-            var fmt:TextFormat = new TextFormat("Consolas", 14, 0xd6dde6);
-            _hud = new TextField();
-            _hud.defaultTextFormat = fmt;
-            _hud.selectable = false;
-            // A TextField does NOT honour '\n' until `multiline` is on: the first
-            // version of this panel rendered all five lines joined with spaces on
-            // one row (measured in temp/hud-test.png).
-            _hud.multiline = true;
-            _hud.wordWrap = false;
-            _hud.background = true;
-            _hud.backgroundColor = 0x0a0e14;
-            // 760, not 648: the key hint line now carries "V drive" too and at 648
-            // it clipped right after "Q/E down-u" (inspected, temp/d1.png). Still inside
-            // the 3D view (the asaotui panel starts at ~1113 stage px).
-            _hud.width = 760;
-            // 114, not 96: the control hints now need two rows (C chase / M map)
-            // and the chase mode adds a speedometer line.
-            _hud.height = 134;
-            _hud.x = 8;
-            _hud.y = 104;
-            _hud.text = hudString();
-            this.addChild(_hud);
-
-            // Standalone speedometer (drive mode): hidden until V starts driving.
-            _speedo = new TextField();
-            _speedo.defaultTextFormat = new TextFormat("Consolas", 22, 0xf0b402);
-            _speedo.selectable = false;
-            _speedo.background = true;
-            _speedo.backgroundColor = 0x0a0e14;
-            _speedo.multiline = false;
-            _speedo.width = 220;
-            _speedo.height = 36;
-            _speedo.visible = false;
-            this.addChild(_speedo);
-        }
-
-        private function hudString():String
-        {
-            var fps:Number = _msAvg > 0 ? 1000 / _msAvg : 0;
-            var camName:String = _cam != null ? _cam.presetName(_cam.activePreset) : "";
-            var modeLabel:String = _ctl != null ? _ctl.getActiveEntity().label : "";
-            var s:String = "";
-            s += "SLOP NEW YORK / M36    " + camName + "   " + modeLabel + "\n";
-            if (_lightPreset >= 0)
-            {
-                s += "light " + String(LightPresets.IDS[_lightPreset]) + "   sun "
-                     + round1(_sky.altitudeDeg) + " deg   night "
-                     + round1(_sky.nightFactor * 100) + "%\n";
-            }
-            else
-            {
-                s += "time " + round1(_clockHour) + "h   sun " + round1(_sky.altitudeDeg)
-                     + " deg   night " + round1(_sky.nightFactor * 100) + "%\n";
-            }
-            s += "calls " + frameDrawCalls() + "   tris " + frameTriangles()
-                 + "   " + round1(fps) + " fps\n";
-            s += "shadows " + (_shadowsOn ? "on (native " + Math.round(_sky.sun.shadow.intensity * 100) + "%)" : "off")
-                 + "   reflection " + (_reflectionOn ? "on" : "off")
-                 + "   tone " + NycPanelState.toneLabel(_panelState != null ? _panelState.toneMode : 4)
-                 + "   sound " + ((_sound != null && _sound.on)
-                     ? "on " + Math.round(_sound.volume * 100) + "%" : "off") + "\n";
-            s += "1-4 mode 5-0 cameras  V cycle cam  H hud  N sound  B honk  M map  [ ] hour  P light\n";
-            s += "L glow  G shadows  R reflect  T tone  Shift+1-9 teleport  |  drag orbit  wheel dolly  WASD move  Space/E jump  Q/C down";
-            return s;
         }
 
         private function onCityData(d:CityData):void
@@ -457,7 +367,39 @@ package
 
             setHour(_clockHour);
             pickView(0);
-            buildMinimap();
+
+            // Batch 26: the HUD chrome, the radar card + full-screen map and the
+            // place/road index (reference index.html, nyc-map.js, main.js HUD code).
+            // NycMap is added AFTER NycHud so the full-screen modal covers both the
+            // HUD and the asaotui panel. The HUD is laid out in the viewport left of
+            // the 268 px panel so its right-hand groups do not sit under it.
+            var self:NycM36 = this;
+            _places = new NycPlaces(d);
+            _hudUI = new NycHud(this, _places);
+            _hudUI.onMode = function (mode:String):void { self.selectMode(mode); };
+            _hudUI.onCamera = function (step:int):void { self.stepCamera(step); };
+            _hudUI.onCameraPick = function (id:String):void { self.pickCamera(id); };
+            _hudUI.onTeleport = function (i:int):void { self.teleportTo(i); };
+            _hudUI.onTime = function (pr:int):void { self.pickLightPreset(pr); };
+            _hudUI.onSound = function ():void { self.toggleSound(); };
+            _hudUI.onHudToggle = function ():void { self.toggleHud(); };
+            _hudUI.onOpenMap = function ():void { self.toggleFullMap(); };
+            _mapUI = new NycMap(d, _places, this);
+            _mapUI.onTeleport = function (x:Number, z:Number):void { self.mapTeleport(x, z); };
+            _mapUI.onOpenChange = function (open:Boolean):void {
+                // The panel root is re-attached on every invalidate, so it can sit
+                // above the modal. Hide it while the map is open; pickAt() skips
+                // invisible backings, so its pointer input is off for free.
+                if (self._ui != null && self._ui.rootDisplay() != null)
+                {
+                    self._ui.rootDisplay().visible = !open;
+                }
+                if (self._hudUI != null) self._hudUI.setFullMapOpen(open);
+            };
+            _mapUI.hudVisible = _hudShown;
+            _mapUI.setStageSize(stage.stageWidth, stage.stageHeight);
+            _hudUI.setHudShown(_hudShown);
+            _hudUI.setStageSize(stage.stageWidth - NycPanelView.PANEL_W, stage.stageHeight);
 
             logLine("NycM36 city: " + d.buildingCount + " buildings, " + _city.wallTriangles
                     + " building triangles, " + _city.drawMeshes + " static meshes, "
@@ -663,6 +605,107 @@ package
             logLine("NycM36 teleport " + String(TELEPORT_NAMES[i]) + " (mode " + _ctl.activeMode + ")");
         }
 
+        // Batch 26: HUD chrome entry points (NycHud callbacks). Each mirrors the
+        // key shortcut so keyboard and HUD stay a single writer of the model.
+        private function syncPanelView():void
+        {
+            if (_cam == null) return;
+            var ci:int = _cam.presetIndex(_cam.activePreset);
+            if (ci < 0) return;
+            _appliedView = ci;
+            if (_panelState != null)
+            {
+                _panelState.view = ci;
+                _appliedViewReq = _panelState.viewRequest;
+                if (_ui != null) _ui.invalidate(Dirty.ALL);
+            }
+        }
+
+        private function stepCamera(step:int):void
+        {
+            if (_cam == null) return;
+            _cam.cycle(step);
+            syncPanelView();
+            logLine("NycM36 camera " + (_cam.presetIndex(_cam.activePreset) + 1) + "/" + Cameras.COUNT
+                    + ": " + _cam.presetName(_cam.activePreset));
+        }
+
+        private function pickCamera(id:String):void
+        {
+            if (_cam == null) return;
+            _cam.setPreset(id, true);
+            syncPanelView();
+            logLine("NycM36 camera " + (_cam.presetIndex(_cam.activePreset) + 1) + "/" + Cameras.COUNT
+                    + ": " + _cam.presetName(id));
+        }
+
+        private function pickLightPreset(pr:int):void
+        {
+            if (_panelState == null) return;
+            if (pr < 0 || pr >= LightPresets.COUNT) return;
+            _panelState.lightPreset = pr;
+            if (_ui != null) _ui.invalidate(Dirty.ALL);
+        }
+
+        private function toggleSound():void
+        {
+            if (_panelState != null)
+            {
+                _panelState.soundOn = !_panelState.soundOn;
+                if (_ui != null) _ui.invalidate(Dirty.ALL);
+            }
+            else if (_sound != null)
+            {
+                _sound.setOn(!_sound.on);
+            }
+        }
+
+        private function toggleHud():void
+        {
+            _hudShown = !_hudShown;
+            if (_hudUI != null) _hudUI.setHudShown(_hudShown);
+            if (_mapUI != null) _mapUI.hudVisible = _hudShown;
+            logLine("NycM36 hud " + (_hudShown ? "on" : "off"));
+        }
+
+        private function toggleFullMap():void
+        {
+            if (_mapUI == null) return;
+            if (_mapUI.isOpen) _mapUI.close(); else _mapUI.open();
+            logLine("NycM36 map " + (_mapUI.isOpen ? "open" : "closed"));
+        }
+
+        // Reference main.js: a map click calls teleportTo(x, z) with the default
+        // heading (pi); the modal closes and the orbit resets, like teleportTo().
+        private function mapTeleport(x:Number, z:Number):void
+        {
+            if (_ctl == null) return;
+            var ok:Boolean = _ctl.teleportActiveTo(x, z, Math.PI);
+            if (!ok)
+            {
+                logLine("NycM36 map teleport (" + round1(x) + "," + round1(z) + "): no free spot");
+                return;
+            }
+            if (_cam != null)
+            {
+                _cam.resetForTeleport();
+                _cam.setPreset("chase", true);
+                syncPanelView();
+            }
+            if (_mapUI != null) _mapUI.close();
+            logLine("NycM36 map teleport (" + round1(x) + "," + round1(z) + ") (mode " + _ctl.activeMode + ")");
+        }
+
+        // True when the pointer is over chrome that owns it: the panel, the HUD,
+        // the radar card or the open full-screen map. Orbit drag and wheel refuse it.
+        private function pointerBlocked(x:Number, y:Number):Boolean
+        {
+            if (_panelView != null && _panelView.blocksPointer(x, y)) return true;
+            if (_hudUI != null && _hudUI.blocksPointer(x, y)) return true;
+            if (_mapUI != null && _mapUI.blocksPointer(x, y)) return true;
+            return false;
+        }
+
         // ------------------------------------------------------------------ frame
 
         override protected function updateFrame(elapsedMs:Number):void
@@ -723,8 +766,15 @@ package
             if (_city != null) _city.setSignalClock(_signalTime);
             if (_city != null && _city.godRays != null) _city.godRays.update(_steamTime);
 
-            updateMinimap();
-            updateSpeedo();
+            // Batch 26: minimap radar card + full-screen map, then the HUD chrome
+            // (frame stats / street badge run on their own 0.25 s cadence).
+            if (_mapUI != null && _ctl != null && _cam != null) _mapUI.refresh(dt, _ctl, _cam);
+            if (_hudUI != null && _ctl != null && _cam != null)
+            {
+                _hudUI.refresh(dt, _elapsed, _ctl, _cam, _msAvg,
+                               _panelState != null ? _panelState.lightPreset : -1,
+                               _panelState != null ? _panelState.soundOn : false);
+            }
 
             if (_sky != null && _cam != null)
             {
@@ -795,6 +845,30 @@ package
             // N sound, B honk (batch 27), M map; ours on top: [ ] hour, P light
             // preset, L glow, G shadows, R reflection, T tone, S sound alias,
             // Shift+1..9 teleports.
+            // Batch 26: while the full-screen map is open it owns the keyboard
+            // (reference nyc-map.js search input): letters / digits / space /
+            // backspace type into the search box, Escape or M closes it.
+            if (_mapUI != null && _mapUI.isOpen)
+            {
+                if (keys.justPressed(Keyboard.ESCAPE)
+                    || (keys.justPressed(Keyboard.M) && !_mapUI.hasQuery()))
+                {
+                    toggleFullMap();
+                    return;
+                }
+                var ki:int;
+                for (ki = 0; ki < 26; ki++)
+                {
+                    if (keys.justPressed(Keyboard.A + ki)) { _mapUI.keyChar(Keyboard.A + ki); break; }
+                }
+                for (ki = 0; ki < 10; ki++)
+                {
+                    if (keys.justPressed(Keyboard.NUMBER_0 + ki)) { _mapUI.keyChar(Keyboard.NUMBER_0 + ki); break; }
+                }
+                if (keys.justPressed(Keyboard.SPACE)) _mapUI.keyChar(Keyboard.SPACE);
+                if (keys.justPressed(Keyboard.BACKSPACE)) _mapUI.keyChar(Keyboard.BACKSPACE);
+                return;
+            }
             var shift:Boolean = keys.isDown(Keyboard.SHIFT);
             if (keys.justPressed(Keyboard.NUMBER_1)) { if (shift) teleportTo(0); else selectMode("person"); }
             if (keys.justPressed(Keyboard.NUMBER_2)) { if (shift) teleportTo(1); else selectMode("car"); }
@@ -862,9 +936,7 @@ package
             }
             if (keys.justPressed(Keyboard.M))
             {
-                _mapShown = !_mapShown;
-                updateMinimap();
-                logLine("NycM36 minimap " + (_mapShown ? "on" : "off"));
+                toggleFullMap();
             }
             if (keys.justPressed(Keyboard.T))
             {
@@ -878,15 +950,7 @@ package
             }
             if (keys.justPressed(Keyboard.N) || keys.justPressed(Keyboard.S))
             {
-                if (_panelState != null)
-                {
-                    _panelState.soundOn = !_panelState.soundOn;
-                    if (_ui != null) _ui.invalidate(Dirty.ALL);
-                }
-                else if (_sound != null)
-                {
-                    _sound.setOn(!_sound.on);
-                }
+                toggleSound();
             }
             if (keys.justPressed(Keyboard.B))
             {
@@ -894,194 +958,10 @@ package
             }
             if (keys.justPressed(Keyboard.H))
             {
-                _hudShown = !_hudShown;
-                if (_hud != null) _hud.visible = _hudShown;
-                logLine("NycM36 hud " + (_hudShown ? "on" : "off"));
+                toggleHud();
             }
         }
 
-        // Batch 25 speed readout: shown while a follow camera (chase / action / pov)
-        // is active; helicopter shows altitude in feet like the reference HUD.
-        private function updateSpeedo():void
-        {
-            if (_speedo == null) return;
-            if (_ctl == null || _cam == null || _cam.presetCategory(_cam.activePreset) != "follow")
-            {
-                if (_speedo.visible) _speedo.visible = false;
-                _speedoShown = -1;
-                return;
-            }
-            var e:PlayerEntity = _ctl.getActiveEntity();
-            var kmh:int = Math.round(Math.abs(e.speed) * 3.6);
-            var altFt:int = e.mode == "helicopter" ? Math.round(e.y * 3.281) : 0;
-            var key:int = kmh * 1000 + altFt;
-            if (key != _speedoShown)
-            {
-                _speedoShown = key;
-                var g:String = "D";
-                if (e.mode == "helicopter") g = "ALT " + altFt + " ft";
-                else if (e.speed < -0.3) g = "R";
-                else if (kmh < 1) g = "N";
-                _speedo.text = " " + kmh + " km/h   " + g;
-            }
-            _speedo.visible = true;
-            _speedo.x = Math.round(stage.stageWidth * 0.30);
-            _speedo.y = stage.stageHeight - 56;
-        }
-
-        // ------------------------------------------------------------------ minimap
-        // Functional item from the reference: a plan of the fixture window in the
-        // bottom-left corner. The base image is static (parks -> blocks -> avenues
-        // -> buildings -> frame) and painted once; updateMinimap() only moves the
-        // 7x7 marker Bitmap, so the per-frame cost is two property writes.
-        private function buildMinimap():void
-        {
-            if (_data == null || _map != null) return;
-            var w:Number = _data.windowX1 - _data.windowX0;
-            var z:Number = _data.windowZ1 - _data.windowZ0;
-            if (!(w > 0 && z > 0)) return;
-            _mapX0 = _data.windowX0;
-            _mapZ0 = _data.windowZ0;
-            _mapScale = Math.min(MAP_SIZE / w, MAP_SIZE / z);
-            _mapOffX = (MAP_SIZE - w * _mapScale) * 0.5;
-            _mapOffY = (MAP_SIZE - z * _mapScale) * 0.5;
-
-            var base:BitmapData = new BitmapData(MAP_SIZE, MAP_SIZE, false, 0x0b1017);
-            var i:int;
-            var j:int;
-            // Parks: bounding boxes are enough at 172 px -- both parks read as green
-            // blocks either way.
-            var parks:Array = _data.parks;
-            for (i = 0; i < parks.length; i++)
-            {
-                var park:Object = parks[i];
-                var pring:Array = park["ring"] as Array;
-                if (pring != null) fillSpan(base, pring, 0x1c2e20);
-            }
-            // Sidewalk islands: the street grid shows through as the darker gaps.
-            var blocks:Array = _data.blocks;
-            for (i = 0; i < blocks.length; i++)
-            {
-                fillSpan(base, blocks[i] as Array, 0x121922);
-            }
-            // Avenues: one vertical band per segment (they all run along z).
-            var avenues:Array = _data.avenues;
-            for (i = 0; i < avenues.length; i++)
-            {
-                var ave:Object = avenues[i];
-                var ax:Number = Number(ave["x"]);
-                var segs:Array = ave["segs"] as Array;
-                if (segs == null) continue;
-                for (j = 0; j < segs.length; j++)
-                {
-                    var seg:Array = segs[j] as Array;
-                    var z0:Number = Number(seg[0]);
-                    var z1:Number = Number(seg[1]);
-                    var wd:Number = Number(seg[2]);
-                    if (z1 < z0) { var zt:Number = z0; z0 = z1; z1 = zt; }
-                    fillWorld(base, ax - wd * 0.5, z0, ax + wd * 0.5, z1, 0x2c3a4a);
-                }
-            }
-            // Building footprints.
-            var n:int = _data.buildingCount;
-            for (i = 0; i < n; i++)
-            {
-                fillWorld(base, _data.minX[i], _data.minZ[i], _data.maxX[i], _data.maxZ[i], 0x4b5767);
-            }
-            // Frame.
-            base.fillRect(new Rectangle(0, 0, MAP_SIZE, 2), 0x2a3544);
-            base.fillRect(new Rectangle(0, MAP_SIZE - 2, MAP_SIZE, 2), 0x2a3544);
-            base.fillRect(new Rectangle(0, 0, 2, MAP_SIZE), 0x2a3544);
-            base.fillRect(new Rectangle(MAP_SIZE - 2, 0, 2, MAP_SIZE), 0x2a3544);
-
-            _map = new Bitmap(base);
-            _map.x = 8;
-            _map.y = stage.stageHeight - MAP_SIZE - 8;
-            _map.visible = _mapShown;
-            this.addChild(_map);
-
-            // 5x5 marker on a transparent 7x7 bitmap. fillRect HONOURS the colour's
-            // alpha byte on a transparent BitmapData (adl 51.4.1: fillRect(...,
-            // 0xffb347) on new BitmapData(7,7,true,0) stores 0x00FFB347, i.e. an
-            // INVISIBLE pixel) -- the first version passed the bare 24-bit literal
-            // and the marker never painted. 0xFFFFB347 is the same orange, opaque.
-            _mapDotData = new BitmapData(7, 7, true, 0);
-            _mapDotData.fillRect(new Rectangle(1, 1, 5, 5), 0xffffb347);
-            _mapDot = new Bitmap(_mapDotData);
-            _mapDot.visible = _mapShown;
-            this.addChild(_mapDot);
-            logLine("NycM36 minimap " + MAP_SIZE + " px, " + _mapScale.toFixed(4) + " px per metre");
-            updateMinimap();
-        }
-
-        private function fillSpan(bmp:BitmapData, ring:Array, color:uint):void
-        {
-            if (ring == null) return;
-            var n:int = ring.length / 2;
-            if (n < 1) return;
-            var x0:Number = Number.MAX_VALUE;
-            var x1:Number = -Number.MAX_VALUE;
-            var z0:Number = Number.MAX_VALUE;
-            var z1:Number = -Number.MAX_VALUE;
-            var i:int;
-            for (i = 0; i < n; i++)
-            {
-                var x:Number = Number(ring[i * 2]);
-                var z:Number = Number(ring[i * 2 + 1]);
-                if (x < x0) x0 = x;
-                if (x > x1) x1 = x;
-                if (z < z0) z0 = z;
-                if (z > z1) z1 = z;
-            }
-            fillWorld(bmp, x0, z0, x1, z1, color);
-        }
-
-        private function fillWorld(bmp:BitmapData, x0:Number, z0:Number, x1:Number, z1:Number, color:uint):void
-        {
-            var px0:Number = _mapOffX + (x0 - _mapX0) * _mapScale;
-            var py0:Number = _mapOffY + (z0 - _mapZ0) * _mapScale;
-            var px1:Number = _mapOffX + (x1 - _mapX0) * _mapScale;
-            var py1:Number = _mapOffY + (z1 - _mapZ0) * _mapScale;
-            var ix:int = Math.floor(px0);
-            var iy:int = Math.floor(py0);
-            var iw:int = Math.round(px1 - px0);
-            var ih:int = Math.round(py1 - py0);
-            if (iw < 1) iw = 1;
-            if (ih < 1) ih = 1;
-            if (ix < 1) ix = 1;
-            if (iy < 1) iy = 1;
-            if (ix + iw > MAP_SIZE - 1) iw = MAP_SIZE - 1 - ix;
-            if (iy + ih > MAP_SIZE - 1) ih = MAP_SIZE - 1 - iy;
-            if (iw <= 0 || ih <= 0) return;
-            bmp.fillRect(new Rectangle(ix, iy, iw, ih), color);
-        }
-
-        private function updateMinimap():void
-        {
-            if (_mapDot != null)
-            {
-                _mapDot.visible = _mapShown;
-            }
-            if (_map != null)
-            {
-                _map.visible = _mapShown;
-            }
-            if (_map == null || _mapDot == null || _camera == null) return;
-            _map.x = 8;
-            _map.y = stage.stageHeight - MAP_SIZE - 8;
-            var px:Number = _mapOffX + (_camera.position.x - _mapX0) * _mapScale;
-            var py:Number = _mapOffY + (_camera.position.z - _mapZ0) * _mapScale;
-            if (px < 4) px = 4;
-            if (px > MAP_SIZE - 4) px = MAP_SIZE - 4;
-            if (py < 4) py = 4;
-            if (py > MAP_SIZE - 4) py = MAP_SIZE - 4;
-            _mapDot.x = _map.x + px - 3.5;
-            _mapDot.y = _map.y + py - 3.5;
-        }
-
-        // One diagnostic line per milestone, on the same stdout channel as the
-        // rest of the demo's log. This is what the acceptance screenshots are read
-        // against: camera pose, calls, triangles.
         // ------------------------------------------------------------ control panel
 
         private function buildPanel():void
@@ -1114,7 +994,7 @@ package
             var self:NycM36 = this;
             stage.addEventListener(MouseEvent.MOUSE_DOWN, function (e:MouseEvent):void {
                 if (self._cam == null) return;
-                if (self._panelView != null && self._panelView.blocksPointer(e.stageX, e.stageY)) return;
+                if (self.pointerBlocked(e.stageX, e.stageY)) return;
                 self._camDrag = true;
                 self._camDragX = e.stageX;
                 self._camDragY = e.stageY;
@@ -1135,7 +1015,7 @@ package
             });
             stage.addEventListener(MouseEvent.MOUSE_WHEEL, function (e:MouseEvent):void {
                 if (self._cam == null) return;
-                if (self._panelView != null && self._panelView.blocksPointer(e.stageX, e.stageY)) return;
+                if (self.pointerBlocked(e.stageX, e.stageY)) return;
                 self._cam.wheel(-e.delta);
             });
         }
@@ -1255,11 +1135,6 @@ package
             {
                 _msAvg = (_msAvg <= 0) ? elapsedMs : (_msAvg * 0.9 + elapsedMs * 0.1);
             }
-            if (_hud != null && _hudShown && (_frames % 12) == 0)
-            {
-                _hud.text = hudString();
-            }
-
             if (_frames == 12 || _frames == 120)
             {
                 logLine("NycM36 frame " + _frames + ": cam " + round1(_camera.position.x) + ","
@@ -1279,12 +1154,22 @@ package
                 _panelView.setStageSize(w, h);
             }
             if (_ui != null) _ui.invalidate(Dirty.ALL);
-            updateMinimap();
+            // Batch 26: the map modal uses the full stage, the HUD the viewport
+            // left of the panel.
+            if (_mapUI != null) _mapUI.setStageSize(w, h);
+            if (_hudUI != null) _hudUI.setStageSize(w - NycPanelView.PANEL_W, h);
         }
 
         override protected function frameRateCap():Number
         {
             return 0;
+        }
+
+        // Batch 26: the reference HUD (NycHud brand panel) carries the fps readout;
+        // the kit's Stats tile at the same corner would sit under it.
+        override protected function showStats():Boolean
+        {
+            return false;
         }
 
         private static function round1(v:Number):Number

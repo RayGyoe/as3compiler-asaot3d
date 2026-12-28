@@ -593,11 +593,35 @@ web 构建 **12.74 MB**（66.7 s）、`verify-web --only nyc-m36 --shots` PASS�
 | `G` | 切原生阴影（**默认开**，`NycPanelState.shadows = true`） |
 | `R` | 切湿路平面反射（默认开） |
 | `L` | 发光强度 |
-| `H` | HUD |
+| `H` | 隐藏 / 显示 HUD（只留右上角眼睛按钮；`NycHud.setHudShown`） |
 | `S` | 环境声（合成 ambience，**默认关**；无声卡时日志写明并复位） |
 | `T` | 循环色调映射算子（ACES / AgX / Neutral / Reinhard / Cineon / Linear） |
-| `M` | 迷你地图（左下角 fixture 平面图） |
-| 鼠标拖拽 / 滚轮 | orbit（偏航 0.0065 rad/px、俯仰夹 −0.32..0.68）/ zoom 0.45..2.4（拖动后 4 s 自动回中） |
+| `M` | 全屏地图开 / 关（打开时地图接管键盘：A–Z / 0–9 / 空格 / 退格键入搜索框，`Esc` 或搜索框为空时 `M` 关闭；参考 `nyc-map.js:542-546`） |
+| 鼠标拖拽 / 滚轮 | orbit（偏航 0.0065 rad/px、俯仰夹 −0.32..0.68）/ zoom 0.45..2.4（拖动后 4 s 自动回中）；指针在面板 / HUD 面板 / 小地图卡 / 全屏地图上时不转相机（`NycM36.pointerBlocked`） |
+| 鼠标点击 HUD | 顶栏四个时间按钮 → 光照预设；Teleport → 9 处传送 popover；Map → 全屏地图；喇叭 → 环境声；眼睛 → 隐藏 HUD；下中模式块 4 键；右下 `‹ 相机名 ›` 轮换，点相机名弹 11 机位 popover；点小地图卡打开全屏地图；全屏地图内点击传送（并设 GPS 路线）、拖动平移、滚轮缩放、`+ - C F` 四键 |
+
+### 第二十六批：HUD / 小地图 / 全屏地图 —— 按参考 `index.html` + `css/style.css` + `nyc-map.js` 重建（2026-12-29）
+
+按 `docs/threejs-gap.md` §3 的批次 26。参考源码：`index.html`（HUD 元素清单）、`css/style.css:5-41`（设计令牌：
+`--glass rgba(18,19,22,0.62)`、`--taxi #ffc21a`、`--sign-green #0b6a46`、`--text #f6f5f2`、圆角 6/12/16/18、
+边 `rgba(255,255,255,0.09)`）、`nyc-map.js`（1277 行：`FONT`、`MIN_ZOOM 0.015`、`MAX_ZOOM 3.0`、
+`RADAR_SCALE 0.32`、`GRID_BEARING 29.02`、`MAP` 调色板、288×184 小地图卡、全屏模态、比例尺、罗盘、搜索、
+`getLocationLabel`）、`main.js` 的 HUD 行为（fps 0.25 s 窗口、传送 popover 9 项、按键提示随模式换、模式切换
+滑动黄标、右下速度表 mph / 高度 ft / 速度条、相机 popover Follow 3 / Scenic 8）。旧的 6 行文本 HUD、
+速度表 TextField、172 px fixture 平面图（`buildHud / hudString / updateSpeedo / buildMinimap / updateMinimap /
+fillSpan / fillWorld`）以及 kit 的 `Stats` 角落小条整段退役（`NycM36.showStats() → false`，fps 归品牌面板）。
+
+| 项 | 内容 | 实测 / 结果 |
+|---|---|---|
+| **`NycPlaces.as`**（339 行） | 地点索引：9 个地标锚点（`LM_NAMES/LM_SUBS/LM_X/LM_Z`，与 `TELEPORT_*` 同坐标）、`windowX0/Z0/X1/Z1`、`label(x,z)`（地标 < 80 m → `<地标> · <大道> & <街>`；Central Park → `Central Park · near <街>`；否则 160 m 内最近交叉口 `<大道> & <街>`，兜底 `New York City`）、`roads()` 47 条（15 大道 + 32 横街，含 `a/b/minX/maxX/minZ/maxZ`）、`matchRoads(q)`、`matchLandmark(q)`、`clampToMap`、`inCentralPark`、`streetLabel / nearestAvenue / nearestStreet / pointInRing` | HUD 街牌与地图搜索的唯一文本源 |
+| **`NycMap.as`**（1711 行） | 小地图卡（底 20 左 20，288×184，圆角 18、`#0a1118`、N / M 药丸、`#1c2128` 街区、`#19301f` 公园、三档楼体 `#242a32/#2b323c/#343c48`、`#3a434f` 道路、路线、航点、9 个地标圆点、FOV 锥（预烤 128 px 楔形位图，alpha 0.3→0）、玩家箭头；缓存 `BitmapData 1152×736`，越界 12 % / 8 px 才重建）+ 全屏模态（缩放 0.015–3 px/m、拖动平移、点击传送 + GPS 路线、滚轮按指针锚定 ×1.18、`+ - C F` 四键、标题、搜索框（实时高亮匹配道路 + 框选地标）、`You are at …`、`47 streets · 354 blocks`、比例尺、罗盘 −29.02°） | `isOpen / waypoint / onTeleport / onOpenChange / hudVisible / blocksPointer / keyChar / hasQuery / playerLabel` |
+| **`NycHud.as`**（2214 行） | 左上品牌（黄圆 `NY` + `Slop New York` + `asaot3d · native · <fps> fps`，fps 0.25 s 窗口，≥50 绿 / ≥30 黄 / 其余红）+ 右上工具条（Golden Hour / Midday / Blue Hour / Night 四键、活动项白药丸；Teleport + chevron 与 9 项 popover：名称 + 副题；Map `M`；喇叭；眼睛）+ 左下街牌（`places.label()` 0.25 s 采样，跟随相机取实体 x/z、场景相机取 `Cameras.currentX/Z`；`·` 前为大写地标行，后为绿色街名牌：圆角 6、`#0b6a46`、内描边 1.5 px、白字 15 px；`near ` 显示 `NEAR` 前缀；仅字符串变时重排）+ 下中按键提示（随 `ctl.activeMode` 4 套）+ 模式块（Walk/Drive/Cycle/Fly + `1`–`4`，黄色 `#ffc21a` 指示药丸 0.45 s `cubic-bezier(0.22,1,0.36,1)` 滑动）+ 右下速度表（模式大写标签、直升机 `Alt n ft`、42 px mph、4 px 速度条 0.25 s 线性平滑，顶速 人 18 / 车 81 / 单车 43 / 直升机 116 mph；分隔线；相机行 `‹ 名称 V ›` + Follow 3 / Scenic 8 popover，活动项白底深字） | 所有块 `blocksPointer`（街牌与按键提示透明，如参考 `pointer-events:none`）；`setHudShown` 只留眼睛；`setFullMapOpen(true)` 关 popover 并吞掉点击 |
+| **`NycM36` 接线** | 在 `onCityData` 里 `new NycPlaces(d)` → `new NycHud(this, _places)` → `new NycMap(d, _places, this)`（NycMap 最后 → 模态盖住 HUD 与面板）；`onOpenChange` 把面板根 `_ui.rootDisplay().visible` 随模态隐藏/恢复（`UiApp.pickAt` 跳过不可见 backing，面板输入随之关闭）；8 个 HUD 回调 → `selectMode / stepCamera / pickCamera / pickLightPreset / toggleSound / toggleHud / toggleFullMap / teleportTo`；地图点击 → `mapTeleport(x,z)`（`teleportActiveTo(x,z,π)` + `resetForTeleport` + `chase` 吸附 + 关模态）；`pointerBlocked(x,y)` 合并面板 / HUD / 地图三处；`handleKeys` 在地图打开时把 A–Z / 0–9 / 空格 / 退格喂 `_mapUI.keyChar`，`Esc` 或（搜索为空时）`M` 关闭；`updateFrame` 调 `_mapUI.refresh(dt,_ctl,_cam)` + `_hudUI.refresh(dt,_elapsed,_ctl,_cam,_msAvg,lightPreset,soundOn)`；`onViewportResize` 地图用全 stage、HUD 用 `w − NycPanelView.PANEL_W` | HUD 右侧两组排在 268 px 面板左侧，不再被面板压住 |
+| **引擎侧（阶段五百零四，v0.4.486）** | `Stage_dispatchMouse` 原来把 `MouseEvent.buttonDown` 硬写成只在 `rightMouseDown` 为真，普通 `mouseDown` / 拖动中的 `mouseMove` 一律 false ⇒ `NycMap` 的平移 / 点击传送分支（门在 `e.buttonDown`）永远不进；改为 `rightMouseDown || ASC_mouse_down != 0`（该标志在同函数先于建事件更新：mouseDown → 1、mouseUp → 0），加 `unit: emit/MouseButtonDown` 3 条 pin | 实鼠标点击地图：`NycM36 map teleport (-888,-96.2) (mode car)` 出现、模态关闭 |
+| **性能** | HUD 每帧只更新变化文本 / 重画变化 Shape；地图缓存按移动阈值重建；`DynMesh` 空批门不变 | 512 帧 `p50 17.0 p95 18.0 p99 20.0 over17ms 43`、`gcmax 0.00 gcshare 0.0 %`、`rss 788 MB`（批 25 为 723–748 MB：地图两张缓存位图 + 文本场；过 17 ms 帧 71–77 → 43） |
+| **明确不做 / 登记 §4** | 无数据的图层（海岸线 / 码头 / 外区 / 地标地块 / 区域水印 / 中央公园草坪）、街名沿路标注（参考 2846 项锚点表无对应数据）、全屏地图地标短名标签、`+ - C F` 用文字键帽代替 SVG 图标、FOV 锥位图代替径向渐变、小地图圆角用角盖近似、平移夹在窗口半幅、字体 Segoe UI 代替 Inter、无 `backdrop-filter` 模糊 / 噪点 / 入场动画 / 悬停过渡、文字 alpha 预混色、省略号截断、未激活时间按钮保留标签、无 tooltip / focus 环、无响应式断点（web 1258 px 宽时右下两列略挤）、品牌行无 GitHub 链接、高度无千分位 | 记入 `docs/threejs-gap.md` §4；设计记录 `three-api-design.md` §53.17（D340–D344） |
+
+验证：原生构建成功 → 截图 `temp/b26a.png`（街面全景 HUD：品牌 / 工具条 / 街牌 / 小地图 / 按键提示 / 模式块 / 速度表）、`b26b.png`（`M` 全屏地图）、`b26c.png`（地图内键入 `empire` → 框到 ESB，标题 `You are at Empire State Building · 5th Ave & 37th St`、比例尺 `100 m`）、`b26d.png`（Teleport popover 9 项）、`b26g.png`（点 Times Square → 街牌 `TIMES SQUARE / 7th Ave / 46th St`）、`b26h.png`（地图点击传送并关闭）、`b26j.png`（`H` 只留眼睛按钮）、`b26k.png`（点 Walk → 模式换行人、黄标滑到位、按键提示与标签换套）；web 13.08 MB / 71.3 s，`verify-web --only nyc-m36 --shots` PASS（22 行、1258×702、4.1 s、296 KB，HUD 在 WebGL2 画布上同样呈现）；`regress-b17` 3/3 ok。
 
 ### 第二十五批：控制与相机 —— 4 玩家模式 + 11 相机预设按参考 `controllers.js` / `cameras.js` 重建（2026-12-29）
 
@@ -753,7 +777,7 @@ unlit，本来就不该走 PBR。`calls=` 只统计 AGAL 绘制，所以 50 → 
 ## 文件
 
 ```
-src/NycM36.as          宿主：玩家模式 / 相机预设 / 传送 / 时刻 / HUD / 键盘 / 帧循环 / 迷你地图
+src/NycM36.as          宿主：玩家模式 / 相机预设 / 传送 / 时刻 / HUD 接线（NycHud + NycMap）/ 键盘 / 帧循环
 src/city/CityData.as   fixture 解析（平铺 Number 数组，逐栋 min/max 包围盒）
 src/city/CityGeo.as    分块顶点累加器 + 鞋带面积定绕向
 src/city/CityTextures.as  立面（4 种 x 昼夜，256×512）/ 底商（昼夜）/ 沥青 / 人行道 / 草地 / 广告牌 / 天穹 / 树叶 / 接触阴影
@@ -786,6 +810,9 @@ src/city/Colliders.as 48 m 栅格 AABB 碰撞与地面高度（参考 colliders.
 src/city/Controllers.as 4 模式控制器 + 两 rig + CAR_DRIVE / BICYCLE_DRIVE（参考 controllers.js）
 src/city/Cameras.as   11 相机预设 + orbit / zoom / 自动回中 / 速度 FOV（参考 cameras.js）
 src/city/PlayerRender.as 玩家绘制：4 条 DynMesh（出租 / 单车 / 直升机）+ 4 槽 PedRender（行人 / 骑手）
+src/city/NycPlaces.as  地点索引：9 地标锚点 / label(x,z) / 47 道路 / 搜索匹配 / clampToMap（参考 nyc-map.js getLocationLabel）
+src/city/NycMap.as     288×184 小地图卡（缓存位图 / FOV 锥 / 玩家箭头 / 地标点）+ 全屏地图模态（缩放 / 平移 / 点击传送 / 搜索 / 比例尺 / 罗盘）
+src/city/NycHud.as     HUD 全套：品牌 + fps / 工具条 + 传送 popover / 街牌 / 按键提示 / 模式切换黄标 / 速度表 + 相机切换 popover
 src/city/NycPanelState.as 面板模型（作者单位：小时 / 米 / 0..1），面板与键盘的唯一真值
 src/city/NycPanelView.as  asaotui 面板描述（render() 返回新 Node 树，靠 key 复用控件）
 src/city/DynMesh.as    定容每帧重写 mesh（单位盒 / 锥台 / 圆柱 + 逐实例颜色 iColor + 每实例四元数 iRot；车体 / 玻璃 / 轮 / 灯 / 人身）

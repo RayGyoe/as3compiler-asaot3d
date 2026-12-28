@@ -6618,3 +6618,59 @@ fz, vx, vz, yawRate, halfW, halfL)` 与 `_extPlayer`：`updatePlayerEntity(dt)` 
 否则 `commit()`（把旧槽清零）并 `mesh.visible = used > 0`。实测 512 帧 `p50 17 p95 21 p99 22 over17ms 71–77`、
 `gcshare 0–0.2 %`（初版 409–433）；剩下的增量 = 玩家 1 个 rig + 当前模式 8 次 draw，不再碰 `CAP 512` 的整批上传。
 拆解实测：关掉 `_pview.draw` 回到 `p50 17`、`over17ms 81–105`（sim 侧 0 改动）。
+
+## 53.17 nyc-m36 第二十六批：HUD / 小地图 / 全屏地图（D340–D344）
+
+参考：`index.html`（HUD 元素）、`css/style.css:5-41`（设计令牌）、`nyc-map.js`（1277 行：小地图卡 + 全屏地图 +
+搜索 + `getLocationLabel`）、`main.js`（fps 窗口、popover、模式切换、速度表、相机切换）。全部画在 asaotui 之外的
+显示列表（`Sprite/Shape/TextField/Bitmap/BitmapData`），因为参考本身就是 DOM 覆盖层而不是 3D。
+
+**D340 `NycPlaces`：地点 / 道路 / 搜索索引。** 地标 9 个（`LM_NAMES/LM_SUBS/LM_X/LM_Z`，与 `NycM36.TELEPORT_*` 同
+坐标）；`label(x,z)` 照 `getLocationLabel` 的拓扑：地标 < 80 m → `<地标> · <大道> & <街>`，Central Park 内 →
+`Central Park · near <街>`，否则 160 m 内最近交叉口 `<大道> & <街>`（轴距离，fixture 无折线段），兜底
+`New York City`。`roads()` 47 条（大道 15 + 横街 32），大道名取 ` / ` 前一段；`matchRoads` 用全名（超集，`lenox`
+也命中）；`matchLandmark` 只配全名。`clampToMap` 窗口内缩 12 m。
+
+**D341 `NycMap`：小地图卡 + 全屏模态。** 常量照参考：`RADAR_SCALE 0.32`、`MIN_ZOOM 0.015`、`MAX_ZOOM 3.0`、
+`GRID_BEARING 29.02`、`RADAR_W 288 / RADAR_H 184 / EDGE 20`。小地图 = 剪裁窗（`scrollRect` 288×184；圆角用四角
+覆盖近似，因无 mask 对象）+ 缓存位图（`BitmapData 1152×736`，世界范围 2 倍 @ 2 px/m，`smoothing = true`，位移超
+12 % 或 8 px 才重建）+ 动态层（路线、航点、地标点、FOV 锥 128 px 预烤楔形位图、玩家箭头、N/M 药丸、外框）。
+全屏模态 = 隐藏 `Sprite`（`bg` + stage 尺寸静态位图，按 `cx|cz|zoom|w|h|query` 数值比较重建 + 动态层 + 搜索框 /
+四键 `+ - C F` / 罗盘 −29.02° / 比例尺）。输入装在自己身上：关闭时按卡片 → `open()`；打开时按下记录 `_panning`（门在
+`e.buttonDown`），移动超 `CLICK_SLOP` 为拖动平移（`_vCx -= dx/zoom`），否则松开为点击传送（`teleportTo(wx,wz)`：夹
+窗口、设 `waypoint = {x,z,name}`、`onTeleport(x,z)`）；滚轮按指针锚定 ×1.18；`keyChar(code)` 写 `_query`（A–Z /
+0–9 / 空格 / 退格，上限 32）并 `applySearch()`；`hasQuery()` 供宿主实现参考的「M 仅在未输入时关闭」。地标点只画圆
+盘（无短名）；搜索高亮画中心直线；低倍率（< 0.35 px/m）楼体画包围矩形。`refresh(dt, ctl, cam)` 每帧读实体与相机。
+
+**D342 `NycHud`：HUD 外观与交互。** 2214 行单文件，四角组件：品牌 + fps（0.25 s 窗口 `round(frames/dt)`，三档色）、
+工具条（四时间键 + 白药丸活动态、Teleport + 9 项 popover、Map `M`、喇叭、眼睛；眼睛在隐藏 HUD 时保留）、街牌
+（0.25 s 采样 `places.label`，跟随相机取 `ctl.getActiveEntity()`，场景相机取 `cam.currentX/currentZ`；按 `·` 拆地标
+行 + 绿色街名牌，`near ` 显示 `NEAR`）、按键提示（按 `ctl.activeMode` 4 套）+ 模式块（Walk/Drive/Cycle/Fly，黄标
+自己解 `cubic-bezier(0.22,1,0.36,1)` 0.45 s 滑动）、速度表（模式大写、直升机 `Alt n ft`、42 px mph、4 px 条 0.25 s
+线性平滑，顶速 18/81/43/116 mph）+ 相机行 + popover（Follow 3 / Scenic 8，kbd 5–9/0）。输入：构造时装 stage 监听，
+按下记录 `_pressed`，松开须仍在同一控件才触发；`hudShown` 可直接写字段（`refresh` 检测变化）；`blocksPointer` 只认
+工具条 / 品牌 / 模式块 / 速度表 / 眼睛 / 打开的 popover（街牌与按键提示透明，同参考 `pointer-events:none`）；
+`setFullMapOpen(true)` 关 popover 并全吞点击。文字无字形 alpha ⇒ 参考的 rgba 文本色按面板色预混为实色；
+`letterSpacing` 走 `TextFormat`，但不据此量宽。
+
+**D343 `NycM36` 接线与面板协同。** 构造顺序 Places → Hud → Map（Map 的模态在最上层）；`onOpenChange` 同时把 asaotui
+面板根 `_ui.rootDisplay().visible` 随模态隐藏（面板每次 `invalidate` 会重挂根，故必须按事件关；`UiApp.pickAt` 跳过不可
+见 backing ⇒ 输入一起关）。8 个 HUD 回调复用宿主方法（`selectMode / stepCamera / pickCamera / pickLightPreset /
+toggleSound / toggleHud / toggleFullMap / teleportTo`），地图点击 `mapTeleport(x,z)` = `teleportActiveTo(x,z,π)` +
+`resetForTeleport` + `setPreset("chase", true)` + `syncPanelView()` + `close()`。`pointerBlocked(x,y)` 合并面板 / HUD /
+地图，`installCameraInput` 四事件统一用它。`handleKeys` 地图打开时独占键盘（A–Z / 0–9 / 空格 / 退格 → `keyChar`；
+`Esc` 或空搜索 `M` 关闭）。HUD 以 `stageWidth − NycPanelView.PANEL_W` 布局（右侧分量排在 268 px 面板左侧；地图模态
+用全 stage）。`showStats() → false` 去掉 kit Stats 角落条（fps 由品牌面板承担）。旧 `_hud/_speedo/_map*` 与
+`buildHud/hudString/updateSpeedo/buildMinimap/updateMinimap/fillSpan/fillWorld` 删除。实测 512 帧 `p50 17.0 p95 18.0
+p99 20.0 over17ms 43`、`gcmax 0.00 gcshare 0.0 %`、`rss 788 MB`。
+
+**D344 引擎修正（as3compiler 阶段五百零四，v0.4.486）：派发的 `MouseEvent.buttonDown`。** `Stage_dispatchMouse` 建事件
+时把 `buttonDown` 硬写成 `strcmp(type, "rightMouseDown") == 0`，普通 `mouseDown`、按住拖动中的 `mouseMove` 一律
+false（`ASC_MOUSE_TRACE=1` 实证：`mouse mouseDown … hit=flash.display::Sprite` 后无任何响应）。`NycMap.onDown` 的
+`if (!e.buttonDown) return;` 因此永远返回 ⇒ 拖动平移与点击传送都不触发（键盘开的模态能看、鼠标点不动）。改为
+`rightMouseDown || ASC_mouse_down != 0` —— `ASC_mouse_down` 在同函数先于建事件按类型更新（mouseDown → 1、
+mouseUp → 0），于是 mouseDown=真、拖动中 move=真、mouseUp / click / 未按下的 move=假，与 AIR 一致。新增单测组
+`unit: emit/MouseButtonDown`（3 条 pin）。真实鼠标注入用 `temp/realclick.ps1`（`SetCursorPos` + `mouse_event`），
+SDL 报告的窗口坐标已是 1.5 倍缩放后的逻辑坐标（`ASC_MOUSE_TRACE` 显示 `lw=1386 scale=1.5 cx=1.0`），`PostMessage`
+的 WM_LBUTTONDOWN 不进入 SDL 事件流（只对按键有效）。
+
