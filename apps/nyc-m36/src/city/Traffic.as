@@ -59,6 +59,17 @@ package city
         private static const DRIVE_STEER_RATE:Number = 3.2;     // steering input units per second
         private static const DRIVE_MARGIN:Number = 1.05;        // m from the kerb (half width 0.93)
 
+        // Batch 16 -- car following (AI only). A car never gets closer than AI_GAP
+        // metres (centre to centre: one car length 4.55 m + a 0.65 m bumper gap) to
+        // whatever is ahead of it in its own lane -- the player's car OR the next AI
+        // car. Its allowed speed is (gap - AI_GAP) / AI_HEAD, a constant time-headway
+        // law: deceleration is v / AI_HEAD, and a stopped leader leaves the follower
+        // creeping up to AI_GAP without overshooting (the bound is continuous in the
+        // gap, so no per-car braking state is needed).
+        private static const AI_GAP:Number = 5.2;
+        private static const AI_HEAD:Number = 1.5;       // s
+        private static const AI_SIDE_X:Number = 2.2;     // m lateral slack for the player
+
         public var root:Group;
 
         // 0..1 of the fleet actually drawn this frame. Cars are never created or
@@ -108,6 +119,15 @@ package city
         // Slots used per palette batch, so palette k's car n lands in batch k slot n.
         private var _palUsed:Array = [0, 0, 0];
 
+        // Batch 16: lane -> car index buckets (counting sort, O(n), no allocation)
+        // and the per-car gap to the next car in its lane. buildFollowing() writes
+        // both each frame; the main loop only reads _gapAhead[i].
+        private var _laneHead:Vector.<int> = new Vector.<int>();
+        private var _laneCnt:Vector.<int> = new Vector.<int>();
+        private var _laneCur:Vector.<int> = new Vector.<int>();
+        private var _laneOrder:Vector.<int> = new Vector.<int>();
+        private var _gapAhead:Vector.<Number> = new Vector.<Number>();
+
         private var _bodies:Vector.<DynMesh> = new Vector.<DynMesh>();
         private var _glass:DynMesh;          // glasshouse: trapezoid prism (raked windshield)
         private var _wheels:DynMesh;         // two axles per car, 8-sided prisms
@@ -135,6 +155,7 @@ package city
             buildRoadRects();
             buildMeshes();
             spawnFleet();
+            initFollow();
         }
 
         // ---------------------------------------------------------------- lanes
@@ -186,7 +207,6 @@ package city
         // [x0, x1, dir, width] (run along x at a fixed z). 59 rectangles (18 avenue
         // + 41 street), so a point test is a linear scan of compares -- one or two
         // run per driven frame in update().
-        // frame in update().
         private function buildRoadRects():void
         {
             var i:int;
@@ -245,6 +265,96 @@ package city
                 }
             }
             return false;
+        }
+
+        // ----------------------------------------------------------- car following
+        private function initFollow():void
+        {
+            var L:int = _laneX.length;
+            var l:int;
+            _laneHead.length = L;
+            _laneCnt.length = L;
+            _laneCur.length = L;
+            for (l = 0; l < L; l++)
+            {
+                _laneHead[l] = 0;
+                _laneCnt[l] = 0;
+                _laneCur[l] = 0;
+            }
+            var m:int = _vehPos.length;
+            _laneOrder.length = m;
+            _gapAhead.length = m;
+            for (l = 0; l < m; l++)
+            {
+                _laneOrder[l] = 0;
+                _gapAhead[l] = 1e9;
+            }
+        }
+
+        // Per-frame following pre-pass (batch 16): bucket the first n cars by lane
+        // (counting sort, O(n)), order each bucket along its direction of travel
+        // (insertion sort -- the order is stable over time because nothing can
+        // overtake any more, so this is ~n compares), then write _gapAhead[i]:
+        // the distance to the next car in the same lane, or 1e9 for the leader.
+        // Reading a precomputed gap keeps the main loop O(1) per car; a per-car
+        // rescan of its own lane would be sum(n_lane^2) = 108 k compares for the
+        // 2100-car fleet in 41 lanes (51 cars a lane).
+        private function buildFollowing(n:int):void
+        {
+            var L:int = _laneX.length;
+            var l:int;
+            for (l = 0; l < L; l++) _laneCnt[l] = 0;
+            // The player-driven car is left OUT of the buckets: its _vehPos is
+            // stale while driving (the driven position lives in _driveX/_driveZ and
+            // the AI branch tests it explicitly), and a follower measuring its gap
+            // to that stale slot stopped 4 m behind where the car really is.
+            var skip:int = driveActive ? _driveCar : -1;
+            for (l = 0; l < n; l++)
+            {
+                if (l == skip) continue;
+                _laneCnt[_vehLane[l]]++;
+            }
+            var acc:int = 0;
+            for (l = 0; l < L; l++)
+            {
+                _laneHead[l] = acc;
+                _laneCur[l] = acc;
+                acc += _laneCnt[l];
+            }
+            for (l = 0; l < n; l++)
+            {
+                if (l == skip) continue;
+                var ln:int = _vehLane[l];
+                var at:int = _laneCur[ln];
+                _laneOrder[at] = l;
+                _laneCur[ln] = at + 1;
+            }
+            for (l = 0; l < L; l++)
+            {
+                var first:int = _laneHead[l];
+                var last:int = first + _laneCnt[l] - 1;
+                if (last < first) continue;
+                var dir0:Number = _laneDir[l];
+                var q:int;
+                for (q = first + 1; q <= last; q++)
+                {
+                    var car:int = _laneOrder[q];
+                    var u:Number = _vehPos[car] * dir0;
+                    var r:int = q - 1;
+                    while (r >= first && _vehPos[_laneOrder[r]] * dir0 > u)
+                    {
+                        _laneOrder[r + 1] = _laneOrder[r];
+                        r--;
+                    }
+                    _laneOrder[r + 1] = car;
+                }
+                for (q = first; q < last; q++)
+                {
+                    var a:int = _laneOrder[q];
+                    _gapAhead[a] = dir0 * (_vehPos[_laneOrder[q + 1]] - _vehPos[a]);
+                }
+                _gapAhead[_laneOrder[last]] = 1e9;
+            }
         }
 
         // Player-vs-traffic test: the other cars are solid world-axis boxes, 1.75 m
@@ -606,6 +716,7 @@ package city
             // The player-driven car must be drawn even when the density slider trims
             // the tail of the fleet (it is otherwise just slot `_driveCar`).
             if (driveActive && _driveCar >= n && _driveCar < _vehPos.length) n = _driveCar + 1;
+            buildFollowing(n);
             for (i = 0; i < n; i++)
             {
                 var lane:int = _vehLane[i];
@@ -695,7 +806,30 @@ package city
                 {
                     var dir:Number = _laneDir[lane];
                     x = _laneX[lane];
-                    z = _vehPos[i] + dir * _vehSpeed[i] * cap;
+                    // Batch 16: yield to the nearest thing ahead in this lane -- the
+                    // next AI car (_gapAhead, written by buildFollowing) or the
+                    // player's car (measured right here). Allowed speed is the
+                    // constant time-headway bound, capped by the car's cruise speed;
+                    // a clear lane (1e9) leaves the cruise untouched.
+                    var sp:Number = _vehSpeed[i];
+                    var ahead:Number = _gapAhead[i];
+                    if (driveActive)
+                    {
+                        // the player's car, if it is within AI_SIDE_X of this lane
+                        var pdx:Number = _driveX - x;
+                        if (pdx <= AI_SIDE_X && pdx >= -AI_SIDE_X)
+                        {
+                            var pg:Number = dir * (_driveZ - _vehPos[i]);
+                            if (pg > 0 && pg < ahead) ahead = pg;
+                        }
+                    }
+                    if (ahead < 1e8)
+                    {
+                        var allow:Number = (ahead - AI_GAP) / AI_HEAD;
+                        if (allow < 0) allow = 0;
+                        if (allow < sp) sp = allow;
+                    }
+                    z = _vehPos[i] + dir * sp * cap;
                     var z0:Number = _laneZ0[lane];
                     var z1:Number = _laneZ1[lane];
                     if (z > z1) z = z0 + (z - z1);
@@ -736,7 +870,7 @@ package city
                 _wheels.boxAt(i * 2 + 1, x - hfx * 1.30, 0.33, z - hfz * 1.30, CAR_W + 0.012, 0.66, 0.66, yaw);
                 _hubs.boxAt(i * 2, x + hfx * 1.20, 0.33, z + hfz * 1.20, CAR_W + 0.030, 0.34, 0.34, yaw);
                 _hubs.boxAt(i * 2 + 1, x - hfx * 1.30, 0.33, z - hfz * 1.30, CAR_W + 0.030, 0.34, 0.34, yaw);
-                if (_vehPal[i] == 0) _signs.boxAt(i, cx, 1.57, cz, 0.52, 0.15, 0.26, yaw);                if (_vehPal[i] == 0) _signs.boxAt(i, x, 1.57, cz, 0.52, 0.15, 0.26, yaw);
+                if (_vehPal[i] == 0) _signs.boxAt(i, cx, 1.57, cz, 0.52, 0.15, 0.26, yaw);
             }
 
             for (i = 0; i < _bodies.length; i++) _bodies[i].commit();

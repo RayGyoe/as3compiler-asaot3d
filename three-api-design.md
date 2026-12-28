@@ -5809,8 +5809,8 @@ fixture 没有路面碰撞，放开 2D 转向会直接穿楼）。这一批把�
     `drive mode off at x=… z=… heading … deg, … km/h`（验收读数：进了横街会看到 heading 接近 ±90°、x 越出
     大道右缘 6.65）；进入时打印 `drive mode on (car #N at x=… z=…)`。
   - 车流实体：`hitTraffic(x, z, self, n)` 把其他可见车当世界轴盒（|dx| < 1.75、|dz| < 4.1），命中就原地
-    停住（`v = 0`），不再穿车而过。AI 车不为玩家刹车，从后方来的车仍可能穿过停住的玩家——**这一条登记为下一批**
-  （第十六批：AI 车对玩家跟驰/停等，见 `apps/nyc-m36/README.md`「下一批待做」）。
+    停住（`v = 0`），不再穿车而过。AI 车不为玩家刹车，从后方来的车仍可能穿过停住的玩家——这一点在第十六批
+    补上（§52.10：AI 跟驰/停等）。
   - `S` 冲突：驾驶时 `S` 是刹车，`handleKeys` 里的 `S`（环境声开关）加 `&& !_driving` 让位——否则每次
     刹车都切一次 ambience（实测日志里出现过 `NycM36 ambience on (55%)` 夹在刹车中间）。
 
@@ -5833,3 +5833,46 @@ PowerShell 每次要 0.5–1.5 s 的 Add-Type 编译，把按键间隔全部拉�
   over17ms 34–57 / 512、gcmax 0.00、rss 524 MB、对象数 778k→781k 与批 14 同量级；驾驶 35 s
   （`temp/nyc-roam-st.log`）：p50 17 / p99 24–26 ms、gcmax ≤ 1、rss 525 MB 不涨、对象数恒定（`hitTraffic`
   只在驾驶时跑，x 测试一次跳过绝大多数车）。几何与材质计数不变（49 static meshes、39 mirrored / 55 native）。
+
+### 52.10 第十六批：AI 车跟驰排队（D286–D288）
+
+第十五批的 `hitTraffic` 只拦玩家：AI 车不会为玩家刹车，玩家在车道中央一停，后车直接穿过它。这一批给 AI 加了
+跟驰——同一车道上，每辆车与前方最近的车（玩家或下一辆 AI 车）保持 5.2 m 中心距，并按恒定车头时距减速；
+于是玩家停住 → 后车依次排队，玩家开走 → 队列消散。
+
+- **D286（车道分桶 + 前车距离预计算）**：`Traffic.buildFollowing(n)` 每帧对前 n 辆车做一次计数排序分到各自
+  车道桶（`_laneHead / _laneCnt / _laneCur / _laneOrder`，O(n)、无分配，桶数组在 `initFollow()` 一次定长），
+  桶内按行进方向插入排序（比较坐标 `u = dir · z`），再写 `_gapAhead[i]` = 到同车道下一辆车的距离，队首为
+  1e9。主循环只读 `_gapAhead[i]`（每车 O(1)）。之所以不是「每车重扫自己车道」：这个 fixture 只有 **41 条**
+  车道、2100 辆车（每道 51 辆），逐车重扫是 Σn_l² ≈ **108 k** 次比较，第一版实测基线 30 s
+  `ASC_FRAME_STATS` 的 over17ms 从 34–57 涨到 82–86 / 512；分桶 + 插入排序（顺序稳定 ⇒ 约 n 次比较）后回到
+  30–62 / 512，p50 17 / p95 18 / p99 25–26 ms、gcmax 0.00。
+  **玩家槽位不进桶**：`skip = driveActive ? _driveCar : -1` 在计数与散布两处跳过——驾驶时 `_vehPos[_driveCar]`
+  是旧的（真实位置在 `_driveX/_driveZ`），进桶会让后车按 4 m 前的旧位置停车（实测 minGap 卡在 10.1 m 不下去）。
+  玩家改由 AI 分支显式测：横向 `|_driveX − laneX| ≤ AI_SIDE_X (2.2 m)` 才算挡在这条车道上，所以停在横街或
+  人行道上的玩家不挡车，开上别的大道也能挡住它所在的那条车道（`_vehLane[_driveCar]` 此时是旧的）。
+- **D287（恒定车头时距跟驰律）**：AI 分支 `sp = min(_vehSpeed[i], max(0, (ahead − AI_GAP) / AI_HEAD))`，
+  `AI_GAP = 5.2 m`（中心距 = 车长 4.55 + 0.65 m 保险杠间隙）、`AI_HEAD = 1.5 s`。这是运动学跟驰
+  (constant time headway)：减速 = v / AI_HEAD（14 m/s 时 9.3 m/s²，按 `AI_HEAD` 时间常数指数逼近），
+  gap 从任意距离单调趋于 `AI_GAP` 而不过冲；`ahead = 1e9`（车道前方无车）时不加约束。**不需要每车刹车
+  状态**：允许速度是 gap 的连续函数，前车一停后车自然渐近，前车一起步 gap 一拉开就恢复巡航；同一套代码
+  同时管 AI 对玩家与 AI 对 AI 的排队（玩家车在 `_vehPos` 上是旧的，所以单独取 `pg = dir · (_driveZ − z)`）。
+  玩家一侧的 `hitTraffic`（4.1 m 停住）不变：AI 在 5.2 m 就停，玩家倒车顶到它时在 4.1 m 被挡，两者不重叠。
+- **D288（两处顺带修）**：① `Traffic.update()` 里出租车顶灯 `_signs.boxAt` 曾被写两次——第十五批的注释说
+  顶灯用 `cx`（车顶盖中心，玻璃座舱后移 0.30 m），但同一行残留了一条旧的 `x` 版本，后写覆盖前写，顶灯实际
+  偏前 0.30 m；删掉旧语句。② `buildRoadRects` 上方残留一行旧注释（"// frame in update()."），删。
+
+实测（`temp/nyc-drive-roam.cjs`；跟驰队列的读数来自临时 `trace` 探针——`buildFollowing` 之后遍历同车道、
+`dir·(_driveZ − _vehPos[i]) > 0` 的车，打印各车到玩家的距离（四舍五入到 0.1 m）——测完已从源码移除）：
+
+- `q5`（`V → S 1.2 s 刹停 → 原地等 19 s → V`，`temp/nyc-roam-q5.log`）：玩家在 z=667 停住（pv=0），同车道后车
+  距离 **5.2 / 10.4 / 15.7 / 21.2 m** 排成一列（每档 5.2 m = 一个车身 + 间隙）；`behind=9` 里 150 m 内还有
+  未到位的车在慢慢补上。`q4`（直接刹停、不反向）：minGap 14.5 → 5.8 → 5.3 渐近，`stopped=1`。
+- `q6`（刹停等 10 s 后 `W` 起步，`temp/nyc-roam-q6.log`）：玩家停住时后车 5.2 / 11.0 / 19.3 m；起步后
+  5.2 → 11 → 21 m 逐档拉开，后车随行（不穿车，也不再贴停）。
+- 玩家车不进桶之前（`q3`）：minGap 停在 **10.1 m** 不再缩，正是「按旧位置停车」的症状，见 D286。
+- 回归：几何与材质计数不变（49 static meshes、动态 draw 10、39 mirrored / 55 native）；30 s 基线
+  `ASC_FRAME_STATS`（`temp/nyc-b16c-stats.log`）：p50 17 / p95 18 / p99 25–26 ms、over17ms 30–62 / 512、
+  gcmax 0.00、rss 524 MB；驾驶 30 s（`temp/nyc-roam-st2.log`）：p50 17 / p95 18 / p99 25–26、over17ms 60–64 / 512、
+  gcmax 0.00、rss 525 MB、对象数恒定；直线 `x=-2 z=666 → z=739, 82 km/h`、右转 `x=1 z=680 heading 79 deg`
+  与第十五批一致。
