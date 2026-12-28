@@ -78,6 +78,22 @@ package city
                        hx: 0.89, hy: 0.78, hww: 0.12, hwh: 0.07, tx: 1.05, ty: 1.0, tw: 0.07, th: 0.14, shift: 0, gfrac: 0 }
         };
 
+        // Batch 24: the PedMover shape for a body type (a VehShape box from the
+        // same BODY_SPECS numbers, cached per kind).
+        private static var _shapes:Object = null;
+        public static function shapeFor(kind:String):VehShape
+        {
+            if (_shapes == null) _shapes = {};
+            var s:VehShape = _shapes[kind] as VehShape;
+            if (s != null) return s;
+            var m:Object = MODELS[kind];
+            if (m == null) { m = MODELS["sedan"]; kind = "sedan"; }
+            s = new VehShape(Number(m["zf"]), Number(m["zr"]), Number(m["hw"]), Number(m["roof"]),
+                             Number(m["wz"]), Number(m["wx"]), Number(m["wr"]), 0.12);
+            _shapes[kind] = s;
+            return s;
+        }
+
         // Lamp colours (reference emissive constants; see refreshLampColours).
         private static const C_HEAD:uint = 0xfff8ec;
         private static const C_TAIL:uint = 0xff0c16;

@@ -17,7 +17,7 @@ AGAL 回退**已删除**：拿不到原生通道时 `NycM36` 直接抛错——�
 `NycM36` 会按设计直接抛错（见下「双后端对拍（历史）」）。旧的 `calls=50 tris=365933`
 对拍读数属于 AGAL 时代，不再可复现。
 
-3384 栋真实建筑、2100 辆车、1260 个行人、1213 棵行道树、约 500 座屋顶水塔 + 全城底商，
+3384 栋真实建筑、212 辆车（200 车 + 12 公交）、480 个行人、1213 棵行道树、约 500 座屋顶水塔 + 全城底商，
 加路缘石 / 接触阴影 / 红绿灯 / 消防栓 / 垃圾桶，原生 R32F 阴影 + 湿路平面反射。
 全部材质走原生通道，HUD 的 `calls 0 tris 0`（AGAL 计数）就是「一条都没回退」的读数。
 1280×720 下约 60 fps（Windows / D3D12 后端）。右侧是
@@ -543,6 +543,36 @@ PASS（23 行、0 error、1258×702、59.5 fps）；`temp/regress-b17.cjs scene-
 （23 行、0 error、1258×702、3.6 s、226 KB 截图，画面可见黄色出租车与灰色轿车）；
 `temp/regress-b17.cjs scene-m20 shadow-m13 instancing-m40` 3/3 ok。
 
+### 第二十四批：行人系统 —— 480 人按参考 `pedestrian-system.js` / `pedestrians.js` / `ragdoll.js` 重建（2026-12-29）
+
+按 `docs/threejs-gap.md` §3 的批次 24。参考源码 `temp/refnew/slop/js/pedestrian-system.js`（全程）、
+`pedestrians.js`（15 骨骼 / `personAppearance` / `PersonRig` 步态与起身）、`ragdoll.js`（17 点 PBD）、
+`pedestrian-routes.js`（人行道折线路径 / 过街 / 让车）、`traffic.js`（`pedestrianOn` / `pedsOut` /
+`fallenGap` / `gatherMovers` / `feelFallen`）。**常量与行为照参考**：`NUM_PEDS 480` / `PED_BASE 340` /
+`PED_RADIUS 320` / `NEAR_RADIUS 350` / `PED_SPAWN_DISTANCE 150`、每帧 6 个生成预算、`HOTSPOTS`、
+`GAIT_*` / `IDLE_*` 表逐字、`RAGDOLL_POINTS` 17 点（`MASS` / `RADIUS` / `RIGID` / `RANGE` / `JOINT_*`）、
+`RISE_BLEND 0.4` / `PRONE_RISE 1.78 s` / `SUPINE_RISE 2.65 s`；过街信号走 `CitySignals.walkSignal`
+（`side >= 2` 横过大道用横街相位，`side < 2` 用大道相位）。
+
+| 项 | 改了什么 | 实测 / 结果 |
+|---|---|---|
+| **导航 `PedNav.as`**（设计 D330） | 把 fixture 栅格化成 **2 m 栅格**（`CELL 2`；`_bld` 建筑矩形 + `_blk` 街区序号 + 公园环，`pointInRing` 逐环）；高度 `sidewalkY 0.15` / `parkY 0.19` / `roadY 0.012`；API `blockAt/blockedAt/parkAt/onSidewalk/walkable/groundAt/blockRing` —— 参考直接查 `city-config` 多边形表，我们的 fixture 没有该表 | 栅格 = `windowX0..windowZ1` 外扩一列/一行：`901 × 1226` 格，两张 `Vector.<int>`（`_bld` / `_blk`）一次构建，点查询 O(1) |
+| **人体 `PedRig.as`**（D332） | 2775 行 port：15 骨、`bindJoints`、`THIGH/SHIN 0.42` / `ANKLE_H 0.08` / `HIP_X 0.09` / `UPPER_ARM 0.3` / `FOREARM 0.255` / `PELVIS_Y 0.96` / `HIP_Y 0.92` / `STRIDE 34`；`GAIT_*` / `IDLE_*` 表逐字；足部 IK 两步循环、骨盆起伏 / 偏航 / 侧倾、摆臂、跑 / 冲刺、转身、待机重心转移；空中段（`airBlend` / 落地缓冲）全量移植；`ragdollPoints/ragdollBind/fromRagdoll/blendPose/rise`；`personAppearance` 把 8 个颜色按 `sqrt(linear)` 打包成 1 个 float + `hemY/bareBelow/code/flags` 写进 `pose[120..131]`（`STRIDE = 34`：30 vec4 骨 + 3 vec4 外观 + 1 vec4 种子） | 与 `Ragdoll.as` 的 17 点索引交叉核对一致；`PRONE_RISE` / `SUPINE_RISE` 以 Object 表给出 `duration/forward` |
+| **绘制 `PedRender.as`**（D331） | 参考 `PersonCrowd` 是 TSL 蒙皮网格（WebGPU 存储缓冲 34 vec4/人），本通道无法跑节点图 ⇒ **每骨盒体 + 每实例四元数**：`CityNative` 新增 **`VS_INSTANCED_COLOR_ROT`**（`iColor` @5、**`iRot` @6**，`cross` 公式旋转点与法线），`CityNativeSet.mirror(..., rot)`、`CityNative.addTree` 按 `iRot` 属性自动选变体；`DynMesh` 新增 `iRot` 流与 `partAt(slot, c, s, q)`（`boxAt` 写恒等四元数）。**两级 LOD**：近 16 部件（髋 / 躯干 / 头 / 发 / 上臂×2 / 前臂×2 / 手×2 / 大腿×2 / 小腿×2 / 鞋×2），远 6 部件（躯干 / 头 / 整腿×2 / 整臂×2），30 m 切换；颜色按 `personAppearance` 的 `code` 解：TEE 前臂露肤、短裤小腿露肤、发色 / 鞋色独立 | 街景实拍 `temp/b24d-crop.png`（肤色 / 发色 / 上衣 / 长裤 / 鞋、迈步分腿、摆臂）；`temp/b24g-crop.png`（大道人行道两端行人 + 远处人流）；原生 `72 materials native (lit + unlit)`，无着色器错误 |
+| **软体 `Ragdoll.as`**（D333） | 1134 行 port：`HIP_L 0 … TOE_R 16 / COUNT 17`；`MASS/RADIUS/RIGID/RANGE/JOINT_*` 表与限位逐字（脊柱 ±0.35/0.45、膝 2.0/0.85、肘 -2.27/-0.36、踝 -0.18/1.47/-0.3）；`SUBSTEP 1/120` / `ITERATIONS 4` / 摩擦 0.7・0.45 / 恢复 0.15 / 刚度 0.5 / 阻尼 2.5・9 / `TONE 14` / `SOFT_STIFFNESS 1600` / `SOFT_DAMPING 45` / `MAX_MUSCLE_TURN 0.2`；`start/kick/pelvisX/pelvisZ/prone/wake/step(dt, nav, movers)/touches/covered`；地面用 `nav.groundAt`（路缘台阶），车辆碰撞用 `PedMover` + `VehShape`；`contact` 是 `Vector.<int>`，代替 `.includes(2)` 走 17 元扫描 | 长跑日志 `temp/nyc-b24e.log`（临时 DBG：驾驶模式全油门撞人）：`fallen=0 → 1`（f=600 第一次撞倒）→ 原地躺 ~7 s（f=600–1020）→ f=1080 起身 `fallen=0`，随后再次被撞；期间车辆按 `fallenGap` 减速到 0（f=720 `spd=8`、f=750 `spd=0`） |
+| **体型代理 `VehShape.as` / `PedMover.as`**（D333） | `VehShape` 用 `TrafficRender.MODELS`（`BODY_SPECS`）的 `zf/zr/hw/roof/wz/wx/wr` 建盒（`reach/zFront/zRear/xHalf/top` + `halfAt/frontAt/rearAt/topAt/bottomAt/normalAt/inside/underWheel`），替代参考的 8 cm 高度场采样；`PedMover` 是 `ragdoll.js` mover 记录 + `static` 自由函数（`local/world/velocity/pushOut`，面选 0 顶 / 1 前 / 2 后 / 3 +x / 4 −x，roll+pitch 先还原再重做）与 `static var wheelHit` | `TrafficRender.shapeFor(kind)` 按车型缓存 |
+| **路径 `PedRoutes.as`** | 700 行 port：`along(edge)`（两侧内缩 1.7 / 2.8 m）、`across(node)`（仅信号路口；大道 `[sign·0.75]`、横街 `[-0.75, 0.75]`、长 `half·2 + 4`）、`links(track, dir)`（32 m 连接上限、0.2 横向阈值、20 m 弧长上限、路缘圆角）、`next(track, dir, goalX, goalZ)`（目标加权 + 随机 `0.7`、掉头惩罚 2）、`ports(n)`、`trailPush`、`clear/ringDist/cornerClear/detour`（直线偏移探针 0.6/±1.2 → 9 列 × 0.6 m DP 条带）、`twin/share` | `penaltyOwner` 可调用对象在 AS3 子集不可表示 ⇒ `next()` 只收 4 个参数；队列罚分由 `Crowd.nextPath()` 自己用 `routes.links()` 复算 |
+| **行为 `Crowd.as`**（2078 行，重写） | 全程 port `pedestrian-system.js`：焦点圆 `pedRange`（340 基础 / 320 半径 / 350 近场）、每帧 6 个生成、`crowdDensity` + `HOTSPOTS` 权重表、每索引状态由 `Ped` 字段表派生、5 m 空间哈希（`gridHead/gridNext`）、人行道 `walkers` / 路缘 `curb` 队列、信号过街（`mayCross` + `walkDelay`）、避让车辆（`shift` 偏移 / `blocked` / `steerRoom` / `steerCap`）、避让玩家（`avoidPlayer` 的 0.12 s 预测步）、排队 / 换道 / 目标（`goalX/goalZ/goalTime` 120–300 s）、交谈（2 m 格 9 邻域、同街区、15 % 起 6–12 s、冷却 30–90 s）、被撞 `struck` → `knockDown` → `updateFall`（ragdoll `step` + `fromRagdoll`）→ `startRise`（`rise` 表 + `blendPose` 0.4 s）、`fallen` 列表、`PedRender.begin/add/end` | 原生 512 帧采样：`p50 17.0 p95 17.0 p99 18–20 over17ms 7–22 / 512`、`gcshare 0–0.2 %`、`rss 689–708 MB`；`NycM36 city: … 200 cars + 12 buses, 480 pedestrians` |
+| **交通接线 `Traffic.as` / `TrafficTypes.as`**（D334） | `TRoadNode` 新增 `walkers` / `curb`（Crowd 构造时挂上）；`Traffic` 新增 `walkOn(side)`（`_aveWalk` / `_stWalk` 由 `CitySignals.walkSignal(_clock, ave/st)` 每帧写）、`mayCross(ped)`（信号 + `n.crossing[side]` + `approach[side]` 逐占位 `canStop(..., true)`）、**`pedestrianOn`**（`toGo + 2.6 / slow > t0 && toGo - 2.6 / fast < t1`，`avoidUntil` 判慢速）、**`pedsOut`**、**`fallenGap`**（`LOOKAHEAD` 内同向前方 1.1 m 宽的倒地行人 → `brake`）、`gatherMovers(dt)`（玩家出租车 + 80 m 内所有车 → `PedMover`）、`feelFallen()`（只把沿车向冲量 `along` 加到 `_driveV`）、`crowd` 字段与宿主访问器（`net/edgesNear/signalsNear/visibleAt/nearViewAt/focusX/focusZ/hasView/lastJump/player*` / `activeMode` / `_lastJump`）；`accelerate` 里接入 `fallenGap` 刹车 | 旧 `pedestrianOn` / `pedsOut` stub `false` 去掉；日志 `MOVER_RADIUS 80` |
+| **接入 `NycM36`** | `_crowd = new Crowd(d, _traffic)`（构造时挂到 `Traffic.crowd`，`_crowd.root` 进 `_scene`）；宿主契约每帧读 `_traffic`，`_traffic.update(dt)` 先于 `_crowd.update(dt)`；`density` 滑块映射为 `pedTarget × density`（唯一行为改动） | 原生与 web 都能跑；web `verify-web --only nyc-m36 --shots` PASS（23 行、1258×702、3.8 s、226 KB，59.5 fps） |
+| **明确不做 / 登记 §4** | 放样人体几何（`TORSO/LEG/ARM/HAND/HEAD` 环带 → 每骨盒体）、性别 / 发型 morph 与长发壳、手指 / 拇指、袖口与裤脚裁线、行人影子（`maskShadowNode` 无通道）、碰撞报告监听（参考用于火花，无 consumer）、驾驶撞击回弹只算沿车向（无侧向速度 / 悬挂）、建筑钢性碰撞体（本 app 无 collider） | 记入 `docs/threejs-gap.md` §4；设计记录 `three-api-design.md` §53.15（D330–D334） |
+
+回归：原生构建（2 条既有 `-Wreturn-type` 警告）→ `signals: 218 intersections, 385 masts (2 heads)`、
+`64 materials mirrored`、`72 materials native (lit + unlit)`、`200 cars + 12 buses, 480 pedestrians`，
+无着色器 / 常量错误；`ASC_FRAME_STATS=1` 512 帧：`p50 17 p95 17 p99 18–20 over17ms 7–22`；
+web 构建 **12.74 MB**（66.7 s）、`verify-web --only nyc-m36 --shots` PASS（1258×702、3.8 s、226 KB）；
+`temp/regress-b17.cjs scene-m20 shadow-m13 instancing-m40` 3/3 ok。
+
 ## 键位
 | 键 | 作用 |
 |---|---|
@@ -695,12 +725,20 @@ src/city/CityReflection.as  湿路平面反射：右手镜像相机 → 半分�
 src/city/CitySound.as  合成环境声（4 s 循环 / loadPCMFromByteArray / 无声卡如实报）
 src/city/City.as       材质与夜景状态机 / blocked() 碰撞查询
 src/city/SkyRig.as     真实太阳位置 → 光/雾/夜色；天穹球
-src/city/Traffic.as    200 车 + 12 公交：IDM 跟驰 / 路网占位 / 信号与让行 / MOBIL 变道 / 避让玩家 / 再生
+src/city/Traffic.as    200 车 + 12 公交：IDM 跟驰 / 路网占位 / 信号与让行 / MOBIL 变道 / 避让玩家 / 再生 / 行人钩子 + movers
 src/city/TrafficTypes.as  交通模拟的数据类型（TVeh / TRoadEdge / TRoadNode / TRoadCurve / TRoadMove / TOcc …）
 src/city/RoadNetwork.as   路网：277 交叉（218 信号）/ 边-车道 / move / 三次贝塞尔连接线 + 弧长 LUT + 曲率
 src/city/TrafficRender.as 车队绘制：7 条 DynMesh（车体 / 玻璃 / 公交窗 / 底条 / 轮 / 毂 / 灯箱）逐实例颜色
-src/city/Crowd.as      1260 个行人 × 摆臂，沿人行道走
+src/city/Crowd.as      480 行人系统：生成/热点、5 m 哈希、避让、过街、交谈、撞倒→起身（参考 pedestrian-system.js）
+src/city/Ped.as       单个行人的状态记录（路线 / 过街 / 步态 / 避让 / 倒地）
+src/city/PedNav.as    2 m 导航栅格（blockAt/onSidewalk/walkable/groundAt），建筑矩形 + 街区环 + 公园环栅格化
+src/city/PedRoutes.as 人行道折线路径 / 过街 / 连接线 / canDodge（参考 pedestrian-routes.js）
+src/city/PedRig.as    15 骨人体：步态表 + 足部 IK + 外观打包 + 起身（参考 pedestrians.js PersonRig）
+src/city/PedRender.as 行人绘制：每骨盒体 + 每实例四元数（iRot @6），近 16 / 远 6 部件两级 LOD
+src/city/Ragdoll.as   17 点 PBD 布娃娃：段长 / 限位 / 关节阻尼 / 车体碰撞 / 唤醒与睡眠（参考 ragdoll.js）
+src/city/PedMover.as  车辆 mover 记录 + 局部↔世界 / 冲量 / 推出（参考 createMover / pushOutOfMover）
+src/city/VehShape.as  车辆碰撞盒（BODY_SPECS 尺寸；替代参考的 8 cm 高度场）
 src/city/NycPanelState.as 面板模型（作者单位：小时 / 米 / 0..1），面板与键盘的唯一真值
 src/city/NycPanelView.as  asaotui 面板描述（render() 返回新 Node 树，靠 key 复用控件）
-src/city/DynMesh.as    定容每帧重写 mesh（单位盒 / 锥台 / 圆柱 + 逐实例颜色 iColor；车体 / 玻璃 / 轮 / 灯 / 人身）
+src/city/DynMesh.as    定容每帧重写 mesh（单位盒 / 锥台 / 圆柱 + 逐实例颜色 iColor + 每实例四元数 iRot；车体 / 玻璃 / 轮 / 灯 / 人身）
 ```

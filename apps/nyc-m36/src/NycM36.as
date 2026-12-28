@@ -444,7 +444,7 @@ package
             // CityBuilder placed signal furniture (the 218 crossings in City.signalNodes).
             _traffic = new Traffic(d, _city.signalNodes);
             _scene.add(_traffic.root);
-            _crowd = new Crowd(d);
+            _crowd = new Crowd(d, _traffic);
             _scene.add(_crowd.root);
             _traffic.update(0);
             _crowd.update(0);

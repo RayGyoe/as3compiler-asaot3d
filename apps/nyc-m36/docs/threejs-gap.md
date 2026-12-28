@@ -99,10 +99,10 @@
 
 | 项 | 参考 | 我们 | 差距 |
 |---|---|---|---|
-| 数量 | 480（密度场 221–480，21 个热点；每帧 6 个生成） | 1,260 | — |
-| 造型 | 15 骨、8 部位放样网格、近 2000 顶点/远 600、每类配 8 色板、性别/体格/发型 morph、34 vec4/人 | 5 个盒（身/头/腿×2/臂×2）+ 4 色板 + 1 肤色 | 需重做 |
-| 步态 | 足部 IK 两步循环、骨盆起伏、摆臂、跑/冲刺、转身、待机重心转移 | 相位正弦摆腿/摆动 | 近似 |
-| 行为 | 人行道折线路径 + 目标（120–300 s）、路口排队、信号过街、避让（5 m 网格）、交谈、被车撞倒（ragdoll 17 点 PBD → 起身） | 沿人行道线来回走 | 近似 |
+| 数量 | 480（密度场 221–480，21 个热点；每帧 6 个生成） | 480（`PED_COUNT 480` / 340 基础 + 320 半径 + 350 近场；同一密度场、同一 21 热点、每帧 6 个生成预算）；面板「行人密度」映射到 `pedTarget × density` | 对齐（批 24） |
+| 造型 | 15 骨、8 部位放样环带（近 ~2000 顶点 / 远 ~600）、8 色板、性别/体格/发型 morph、34 vec4/人 | 15 骨；**每骨盒体**（近 16 / 远 6 部件，30 m 两级 LOD）+ 每实例四元数（`iRot` @6）；同 8 色板与 `personAppearance` 的 `code`（TEE 前臂露肤、短裤小腿露肤）；`girth` 缩放躯干 / 腿宽 | 盒体近似（放样、morph、拇指、袖口裁线 → §4） |
+| 步态 | 足部 IK 两步循环、骨盆起伏、摆臂、跑/冲刺、转身、待机重心转移 | `PedRig`（2775 行）逐字移植：`GAIT_*` / `IDLE_*` 表、足部 IK 两步循环、骨盆起伏 / 偏航 / 侧倾、摆臂、跑 / 冲刺、转身、待机重心转移、空中段 | 对齐（批 24） |
+| 行为 | 人行道折线路径 + 目标（120–300 s）、路口排队、信号过街、避让（5 m 网格）、交谈、被车撞倒（ragdoll 17 点 PBD → 起身） | `Crowd`（2078 行）全程移植：`PedNav` 2 m 栅格 + `PedRoutes` 折线 / 过街 / 连接线、5 m 哈希、`walkers`/`curb` 队列、`mayCross` 信号过街、避让车辆 / 玩家、交谈、**ragdoll 17 点 PBD → 起身**（`Ragdoll` + `PedMover` + `VehShape`）、`fallenGap` 车辆刹停、`pedestrianOn`/`pedsOut` 接入 Traffic | 对齐（批 24）；车体碰撞用盒代高度场、建筑碰撞体无数据、撞击回弹只沿车向 → §4 |
 
 ### 2.6 光照/天空/雾/阴影
 
@@ -167,7 +167,7 @@
 | **21** ✅ | 立面系统 | 5 样式按年代（mulberry32 首抽逐位复刻，2258/489/308/178/151）+ 每样式 256×512 立面/夜间 tile（砖 0.24×0.56、6 层腰线、窗 50 %×58 %、AC 12 %、亮窗 ×0.62/0.65 + warmth）；屋顶檐口 7000 / HVAC 1149 / 脚手架 196 实例；消防梯跟样式；canyon AO / 视差室内 / 转角石垛 / 水塔三部件 → §4 | — |
 | **22** ✅ | 光照预设与调色 | 4 预设精确常量 + 2 s 混合过渡（`LightPresets` / `SkyRig.applyLightState`）；光/半球/天穹/雾/interiorGlow/湿路/探针映射（`City.setInteriorGlow`）；`P` 键 + 面板 CLOCK 四按钮；LOOK 的 exposure 折进标定常数，对比/饱和/平衡/暗角/bloom 登记 §4 | 21 |
 | **23** ✅ | 车辆系统 | 200 车 + 12 公交（循环再生、IDM、路口转向、红绿黄灯/让行、变道、6 车型 + 公交、警车/boro、转向灯/警灯）；`iColor` 逐实例颜色；`RoadNetwork` 277 交叉 / 218 信号 + 贝塞尔连接线；动态灯 / SAT 接触 / 放样车身 / 高速 → §4 | 20（信号） |
-| 24 | 行人 | 分节人体（大腿/小腿/脚/上臂/前臂/手/躯干/头/发）+ 步态 + 过街/避让/交谈 + 撞倒 ragdoll | 23 |
+| **24** ✅ | 行人 | 480 人：`PedNav` 2 m 栅格 + `PedRoutes` + `PedRig`（15 骨、步态表、足部 IK、外观打包、起身）+ `PedRender`（每骨盒体 + `iRot` @6、近 16 / 远 6、30 m）+ `Ragdoll`（17 点 PBD）+ `PedMover`/`VehShape` + `Crowd`（2078 行 port：生成 / 热点 / 5 m 哈希 / 过街 / 避让 / 交谈 / 撞倒 / 起身）；Traffic 的 `pedestrianOn`/`pedsOut`/`fallenGap`/`gatherMovers`/`feelFallen` 接回真实行人；放样人体 / morph / 影子 → §4 | 23 |
 | 25 | 控制与相机 | 4 模式（走/车/自行车/直升机）+ 3 跟随 + 8 场景 + 传送 9 处 + orbit 参数 + 键位（1–0, V, M, H, N, B） | 23 |
 | 26 | UI/地图/加载 | HUD 布局对齐、小地图 288×184（街名/路线/箭头/FOV）、全屏地图（缩放/平移/搜索/传送）、传送 popover | 25 |
 | 27 | 音频 | PCM 合成库（风/引擎档位/警笛/喇叭/碰撞/脚步/人声）+ 事件触发 + 简单遮挡/多普勒 | — |
@@ -183,6 +183,8 @@
 
 **批次 23 完成记录（2026-12-29）**：逐实例颜色 `iColor` 成为统一通路（`CityNative.VS_INSTANCED_COLOR` / `UNLIT_INST_COLOR_VS`，`FS`/`UNLIT_FS` 乘 `vColor.rgb`；`CityBuilder` 旧批次补白色流、`DynMesh.colorAt`）。新 `TrafficTypes.as`（TVeh/TRoadEdge/TRoadNode/TRoadCurve/TRoadMove/TOcc）、`RoadNetwork.as`（节点 = 大道×横街 277 交叉，其中 218 个信号来自 `City.signalNodes`；`otherHalf + CROSSWALK 2.5` 收边；参考 `laneOffsets` / 横街双车道规则；move + 车道映射；三次贝塞尔连接线 + 17 点弧长 LUT + 曲率）、`TrafficRender.as`（7 条 `DynMesh` 逐实例颜色；灯箱色经 `ACES(exposure 1.30)` + sRGB）、`Traffic.as` 重写（~2100 行：IDM、`mayEnter` 让行、MOBIL 变道、占位池、玩家避让、再生、灯态；行人钩子 `pedestrianOn`/`pedsOut` 暂 stub `false` 待 24 批）。`Array.sort(callback)` 不可用 ⇒ 插入排序。长跑 70 s：`placed=212` 恒定、`nan=0`、`blk=0`，`wait` 随 60 s 信号周期起伏无死锁。动态灯（96 聚光 + 6 点光）、车-车/车-人 SAT 接触与撞车双闪、放样车身 / livery / 轮辐 / 内饰、90 m proxy LOD、接触阴影平面、火花、高速车流记入 §4。
 
+**批次 24 完成记录（2026-12-29）**：行人系统全线落地（设计 D330–D334）。新文件 `PedNav.as`（2 m 栅格 `901×1226`，`_bld`/`_blk` 两张 `Vector.<int>` + 公园环，`blockAt/blockedAt/parkAt/onSidewalk/walkable/groundAt`）、`Ped.as`（状态记录）、`PedRoutes.as`（`along` 内缩 1.7/2.8 m、`across` 信号路口、`links` 32 m/0.2/20 m、`next(4 args)` 目标加权、`detour` 9 列 DP 条带）、`PedRig.as`（2775 行：15 骨、`GAIT_*`/`IDLE_*` 逐字、足部 IK、空中段、`personAppearance` 12 浮点打包、`PRONE_RISE`/`SUPINE_RISE`）、`PedRender.as`（16 近 / 6 远盒体 + 共享材质，`iColor` + `iRot` 通道）、`Ragdoll.as`（1134 行：`MASS/RADIUS/RIGID/RANGE/JOINT_*`、`SUBSTEP 1/120`、`ITERATIONS 4`、`TONE 14`、`SOFT_*`、`step(dt, nav, movers)`）、`PedMover.as` + `VehShape.as`（`BODY_SPECS` 盒体替代 8 cm 高度场）、`Crowd.as`（重写 2078 行：全程 port `pedestrian-system.js`）。基础设施：`CityNative.VS_INSTANCED_COLOR_ROT`（`iRot` @6）、`CityNativeSet.mirror(..., rot)`、`CityNative.addTree` 按 `iRot` 属性挑变体、`DynMesh` 的 `iRot` 流与 `partAt`、`TRoadNode.walkers/curb`、`Traffic` 的 `walkOn/mayCross/pedestrianOn/pedsOut/fallenGap/gatherMovers/feelFallen` + 宿主访问器（`crowd` 字段）、`NycM36` 改 `new Crowd(d, _traffic)`。验证：原生 512 帧 `p50 17 p95 17 p99 18–20 over17ms 7–22`、`gcshare 0–0.2 %`、`rss 689–708 MB`；日志 `200 cars + 12 buses, 480 pedestrians`、`72 materials native (lit + unlit)`；街景 `temp/b24d-crop.png` / `temp/b24g-crop.png`；临时 DBG（已撤回）驾驶全油门撞人 `temp/nyc-b24e.log`：f=600 `fallen=1` → 躺 ~7 s → f=1080 `fallen=0`，车辆按 `fallenGap` 刹停；web 12.74 MB / 66.7 s，`verify-web` PASS（59.5 fps）；`regress-b17` 3/3。放样人体、性别/发型 morph、长发壳、手指、袖口裁线、行人影子（`maskShadowNode`）、撞击火花（`setHitListener`）、撞击回弹只沿车向、建筑刚性碰撞体、`canDodge` 未带 `shift`、`pedGround` 每帧函数对象记入 §4。
+
 ---
 
 ## 4. 遗留（当前不可实现 / 明确不做）
@@ -190,7 +192,14 @@
 | 项 | 原因 |
 |---|---|
 | TSL 节点图逐节点照搬 | 载体无 WebGPU/TSL；按 §2 表的**视觉结果与常量**用 GLSL ES 3.00 重写，不逐句翻译 |
-| WebGPU 存储缓冲内 GPU 蒙皮（34 vec4/人） | 三端都没有 SSBO 通道；行人改用「每部件实例 + 每实例姿态」方案（CPU 端写姿态矩阵），顶点数/带宽会高，需实测上限 |
+| WebGPU 存储缓冲内 GPU 蒙皮（34 vec4/人） | 三端都没有 SSBO 通道；24 批落地为「每骨盒体 + 每实例四元数」（`iRot` @6，`PedRender` 16/6 部件两级 LOD，8 个骨 pose 每帧写进实例流，CPU 端解算姿态），实测 512 帧 `p50 17 p99 18–20` |
+| 行人放样几何（`TORSO/LEG/ARM/HAND/HEAD` 环带、~2000 / ~600 顶点）、性别与发型 morph（女性 delta / 长发壳）、拇指、袖口与裤脚裁线 | 本 kit 无放样与 morph 通道；24 批用每骨盒体（16 近 / 6 远）+ `personAppearance` 的 `code` 区分前臂 / 小腿露肤（批 24 登记） |
+| 行人影子（`maskShadowNode`） | 后端无 MSAA-alpha 掩码阴影通道；24 批行人 `castShadow = false`（批 24 登记） |
+| 撞击火花与碰撞报告监听（`setHitListener`） | 本 demo 无粒子 / 火花系统，`knockDown` 里回调点无 consumer（`TODO-B24(onHit)`，批 24 登记） |
+| 驾驶撞击回弹的侧向与悬挂部分（`vx/vz` 侧向冲量、`pitchVel` 车架下沉） | 驾驶模式车没有侧向速度与悬挂弹簧；`feelFallen()` 只把沿车向冲量加到 `_driveV`（批 24 登记） |
+| 建筑刚性碰撞体（ragdoll 撞墙 / 街具） | 本 app 无 collider 数据；`Ragdoll.step` 跳过墙体通道，只用 `PedNav.groundAt` 的地面台阶与车辆 mover（批 24 登记） |
+| `canDodge` 探针带当前 `shift`（参考从偏移后的线点量拐角余量） | `PedRoutes.canDodge(ax,az,ux,uz,t,offset)` 从线点量（差 ≤ `LINE_SHIFT 1.3 m`，`TODO-B24(dodge)`，批 24 登记） |
+| `pedGround` 每帧静态方法值（每近处行人 1 个 `as_fn` 小对象） | 现按 `PedRig.update(..., ground, p, ...)` 传函数值；热点若显现再改缓存字段（`TODO-B24(groundfn)`，批 24 登记） |
 | 约 240 盏聚簇实灯（SpotLight/PointLight） | 原生通道 loose uniform 无数组/结构化缓冲；按参考「灯池贴片 + 自发光 + 少量点光」近似，多灯按最近 N 盏 uniform 另行设计 |
 | `alphaToCoverage`、`maskShadowNode` | 后端无 MSAA-alpha 通道；用 `alphaTest` 等价 |
 | FSR1 上采样 | 无 FSR 库；我们按全分辨率绘制（无放大需求） |

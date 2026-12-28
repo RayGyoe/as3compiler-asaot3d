@@ -108,7 +108,7 @@ package city
         // is missing, which cannot happen from install() but keeps the call site
         // total.
         public function mirror(std:MeshStandardMaterial, instanced:Boolean = false,
-                               color:Boolean = false):ShaderMaterial
+                               color:Boolean = false, rot:Boolean = false):ShaderMaterial
         {
             if (std == null) return null;
             var had:ShaderMaterial = _byStd[std] as ShaderMaterial;
@@ -118,8 +118,10 @@ package city
             // E6 instancing: DynMesh repeats one unit box per instance and feeds the
             // transform through the per-instance streams (iXform / iSize).
             // Batch 23: color selects the per-instance-colour variant (iColor @5).
-            m.vertexShader = color ? CityNative.VS_INSTANCED_COLOR
-                                   : (instanced ? CityNative.VS_INSTANCED : CityNative.VS);
+            // Batch 24: rot selects the per-instance quaternion variant (iRot @6).
+            m.vertexShader = rot ? CityNative.VS_INSTANCED_COLOR_ROT
+                                 : (color ? CityNative.VS_INSTANCED_COLOR
+                                          : (instanced ? CityNative.VS_INSTANCED : CityNative.VS));
             m.fragmentShader = CityNative.FS;
             // Raster state is the source's: side (a leaf quad is DoubleSide), blend,
             // depth. `_applyMaterialState` in the base renderer reads these for a

@@ -187,6 +187,47 @@ package city
         // fog -> tone map -> encode. Fog is mixed in LINEAR space before the tone
         // operator, exactly like the AGAL path, because the fog colour IS the sky
         // horizon and encoding twice would grey the whole skyline.
+        // Batch 24: instanced + colour + per-instance QUATERNION (iRot @6, xyzw).
+        // The ped renderer writes each body part as a rigidly transformed box
+        // (skinned in JS by reference PersonRig, written here as a DynMesh slot),
+        // so a part needs a full rotation, not just the yaw of iXform.w. The yaw
+        // field of iXform is ignored by this stage.
+        public static const VS_INSTANCED_COLOR_ROT:String =
+            "#version 300 es\n" +
+            "layout(location = 0) in vec3 aPos;\n" +
+            "layout(location = 1) in vec3 aNormal;\n" +
+            "layout(location = 2) in vec2 aUV;\n" +
+            "layout(location = 3) in vec4 iXform;\n" +
+            "layout(location = 4) in vec4 iSize;\n" +
+            "layout(location = 5) in vec4 iColor;\n" +
+            "layout(location = 6) in vec4 iRot;\n" +
+            "uniform mat4 modelMatrix;\n" +
+            "uniform mat4 modelViewMatrix;\n" +
+            "uniform mat4 projectionMatrix;\n" +
+            "out vec3 vWorld;\n" +
+            "out vec3 vNormal;\n" +
+            "out vec2 vUV;\n" +
+            "out float vDepth;\n" +
+            "out vec4 vColor;\n" +
+            "void main() {\n" +
+            "  vColor = iColor;\n" +
+            "  vec3 q = iRot.xyz;\n" +
+            "  float qw = iRot.w;\n" +
+            "  vec3 lp = aPos * iSize.xyz;\n" +
+            "  vec3 t = 2.0 * cross(q, lp);\n" +
+            "  vec3 rp = lp + qw * t + cross(q, t);\n" +
+            "  vec3 wp = iXform.xyz + rp;\n" +
+            "  vec4 world = modelMatrix * vec4(wp, 1.0);\n" +
+            "  vWorld = world.xyz;\n" +
+            "  vec3 tn = 2.0 * cross(q, aNormal);\n" +
+            "  vec3 rn = aNormal + qw * tn + cross(q, tn);\n" +
+            "  vNormal = mat3(modelMatrix) * rn;\n" +
+            "  vUV = aUV;\n" +
+            "  vec4 mv = modelViewMatrix * vec4(wp, 1.0);\n" +
+            "  vDepth = -mv.z;\n" +
+            "  gl_Position = projectionMatrix * mv;\n" +
+            "}\n";
+
         public static const FS:String =
             "#version 300 es\n" +
             "precision highp float;\n" +
@@ -638,7 +679,9 @@ package city
                     // (DynMesh's unit-box batch) needs the instanced vertex stage.
                     var instanced:Boolean = (mesh.geometry != null && mesh.geometry.getAttribute("iXform") != null);
                     var vcol:Boolean = (mesh.geometry != null && mesh.geometry.getAttribute("iColor") != null);
-                    var mirror:ShaderMaterial = set.mirror(std, instanced, vcol);
+                    // Batch 24: a quaternion stream (PedRender) selects VS_INSTANCED_COLOR_ROT.
+                    var vrot:Boolean = (mesh.geometry != null && mesh.geometry.getAttribute("iRot") != null);
+                    var mirror:ShaderMaterial = set.mirror(std, instanced, vcol, vrot);
                     if (mirror != null) mesh.material = mirror;
                     return;
                 }

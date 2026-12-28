@@ -167,6 +167,16 @@ package city
 
         private var _nearEdges:Array = new Array();
         private var _nearSignals:Array = new Array();
+
+        // Batch 24: pedestrian-system hooks (reference traffic.js:527-598, 986-1035).
+        public static const MOVER_RADIUS:Number = 80;
+        public var crowd:Crowd = null;
+        private var _aveWalk:Boolean = true;
+        private var _stWalk:Boolean = false;
+        private var _movers:Array = new Array();
+        private var _moverPool:Array = new Array();
+        private var _playerMover:PedMover = null;
+        private var _lastJump:Boolean = false;
         private var _nearX:Number = 1e9;
         private var _nearZ:Number = 1e9;
 
@@ -859,18 +869,85 @@ package city
             return dist / m;
         }
 
-        // Pedestrian hooks: the reference consults the walker list on the
-        // crosswalks here. Crowd's walkers arrive in batch 24; until then no
-        // walker is ever "on" a crosswalk, which is exactly the reference's
-        // behaviour before its pedestrian system is created.
+        // Batch 24 (traffic.js:986-1035): the walk signal, mayCross, and the
+        // pedestrian-on-crosswalk test used by mayEnter / pedsOut. The walker lists
+        // are maintained by Crowd on every TRoadNode (n.walkers / n.curb).
+        public function walkOn(side:int):Boolean
+        {
+            return side >= 2 ? _stWalk : _aveWalk;
+        }
+
+        // Reference traffic.js:992-1005.
+        public function mayCross(p:Ped):Boolean
+        {
+            var n:TRoadNode = p.node;
+            if (n == null) return false;
+            if (!walkOn(p.side) || int(n.crossing[p.side]) > 0) return false;
+            var e:TRoadEdge = n.approach[p.side] as TRoadEdge;
+            if (e == null) return true;
+            var li:int;
+            for (li = 0; li < e.occ.length; li++)
+            {
+                var lead:TOcc = leadOf(e.occ[li] as Array);
+                if (lead != null && !canStop(lead, e, true)) return false;
+            }
+            return true;
+        }
+
+        // Reference traffic.js:1015-1029.
         private function pedestrianOn(n:TRoadNode, side:int, coord:Number, t0:Number, t1:Number, onIt:Boolean = false):Boolean
         {
+            if (n == null || n.walkers == null || n.walkers.length == 0) return false;
+            var list:Array = n.walkers;
+            var i:int;
+            for (i = 0; i < list.length; i++)
+            {
+                var p:Ped = list[i] as Ped;
+                if (p.side != side || (onIt && p.waiting)) continue;
+                var toGo:Number = (coord - p.coord) * p.dir;
+                var avoiding:Boolean = _clock < p.avoidUntil;
+                var avSpeed:Number = avoiding ? p.avoidSpeed : 0;
+                var fast:Number = Math.max(p.speed, Math.max(p.v, avSpeed));
+                var slow:Number = avoiding ? Math.min(p.speed, Math.min(p.v, p.avoidSpeed)) : p.speed;
+                if (slow < 0.1) slow = 0.1;
+                if (p.waiting || ((toGo + 2.6) / slow > t0 && (toGo - 2.6) / fast < t1)) return true;
+            }
             return false;
         }
 
+        // Reference traffic.js:1034.
         private function pedsOut(v:TVeh, d:Number):Boolean
         {
-            return false;
+            if (d <= 0) return false;
+            return pedestrianOn(v.edge.to, v.move.to.outSide, laneCoord(v.move.to, v.out), timeTo(v, d),
+                                timeTo(v, d + 3 + 2 * v.half), !v.yielding);
+        }
+
+        // Gap to anyone knocked down ahead in v's way (traffic.js:1039-1053).
+        private function fallenGap(v:TVeh):Number
+        {
+            var gap:Number = 1e9;
+            if (crowd == null) return gap;
+            var list:Array = crowd.fallen;
+            var n:int = list.length;
+            if (n == 0) return gap;
+            var fx:Number = Math.sin(v.yaw);
+            var fz:Number = Math.cos(v.yaw);
+            var i:int;
+            for (i = 0; i < n; i++)
+            {
+                var fp:Ped = list[i] as Ped;
+                var dx:Number = fp.x - v.x;
+                var dz:Number = fp.z - v.z;
+                var ahead:Number = dx * fx + dz * fz;
+                if (ahead < 0 || ahead > LOOKAHEAD) continue;
+                var side:Number = dz * fx - dx * fz;
+                if (side < 0) side = -side;
+                if (side > v.halfWidth + 1.1) continue;
+                var g:Number = ahead - v.half - 1.1;
+                if (g < gap) gap = g;
+            }
+            return gap;
         }
 
         private function holdsOn(v:TVeh, peds:Boolean):Boolean
@@ -1204,7 +1281,18 @@ package city
                     v.leaderSpeed = v.pSpeed;
                 }
             }
-            // fallen pedestrian gap: no fallen walkers before batch 24 -> Infinity
+            // fallen pedestrian gap (traffic.js:2272-2280): brake for anyone down in the lane
+            var fg:Number = fallenGap(v);
+            if (fg < LOOKAHEAD)
+            {
+                var fgBrake:Number = brake(v, fg > 0 ? fg : 0, 0);
+                if (fgBrake < worst) worst = fgBrake;
+                if (fg < v.gap)
+                {
+                    v.gap = fg > 0 ? fg : 0;
+                    v.leaderSpeed = 0;
+                }
+            }
             var acc:Number = Math.min(freeAcc(v) + worst, (cap - v.speed) * 2);
             v.acc = acc < -9 ? -9 : (acc > Number(v.driver["a"]) ? Number(v.driver["a"]) : acc);
             if (v.panic && v.panicAcc < 0) v.acc = Math.min(v.acc, v.panicAcc);
@@ -1904,10 +1992,13 @@ package city
             _clock += dt;
             _avePhase = CitySignals.signalPhase(_clock, true);
             _stPhase = CitySignals.signalPhase(_clock, false);
+            _aveWalk = CitySignals.walkSignal(_clock, true);
+            _stWalk = CitySignals.walkSignal(_clock, false);
 
             var jx:Number = _focusX - _lastFocusX;
             var jz:Number = _focusZ - _lastFocusZ;
             var jump:Boolean = Math.sqrt(jx * jx + jz * jz) > 140;
+            _lastJump = jump;
             _lastFocusX = _focusX;
             _lastFocusZ = _focusZ;
             refreshNear();
@@ -1967,6 +2058,118 @@ package city
             if (nd > vn) nd = vn;
             _render.setDrawn(nd);
             _render.write(_vehs, _clock);
+        }
+
+        // ------------------------------------------------------------ pedestrian host
+
+        // Accessors the batch-24 pedestrian system reads (the reference passes them
+        // as the createPedestrianSystem host contract, pedestrian-system.js:68).
+        public function net():RoadNetwork { return _net; }
+        public function edgesNear():Array { return _nearEdges; }
+        public function signalsNear():Array { return _nearSignals; }
+        public function visibleAt(x:Number, z:Number, r:Number):Boolean { return visible(x, z, r); }
+        public function nearViewAt(x:Number, z:Number, radius:Number, distance:Number):Boolean { return nearView(x, z, radius, distance); }
+        public function focusX():Number { return _focusX; }
+        public function focusZ():Number { return _focusZ; }
+        public function hasView():Boolean { return _hasView; }
+        public function lastJump():Boolean { return _lastJump; }
+        public function playerActive():Boolean { return _playerActive; }
+        public function playerX():Number { return _px; }
+        public function playerZ():Number { return _pz; }
+        public function playerVx():Number { return _pvx; }
+        public function playerVz():Number { return _pvz; }
+        public function playerFx():Number { return _pfx; }
+        public function playerFz():Number { return _pfz; }
+        public function playerYawRate():Number { return _pyawRate; }
+        public function playerHalfW():Number { return _pHalfW; }
+        public function playerHalfL():Number { return _pHalfL; }
+        public function activeMode():String { return driveActive ? "car" : "person"; }
+
+        public function movers():Array { return _movers; }
+
+        private function takeMover(i:int, dt:Number):PedMover
+        {
+            var m:PedMover = _moverPool[i] as PedMover;
+            if (m == null)
+            {
+                m = new PedMover();
+                _moverPool.push(m);
+            }
+            m.jx = 0;
+            m.jy = 0;
+            m.jz = 0;
+            m.wheelHits = 0;
+            m.dt = dt;
+            return m;
+        }
+
+        // Reference traffic.js:527-568: the player's taxi (drive mode only) plus every
+        // vehicle within MOVER_RADIUS 80 m of the focus, as PedMover records for the
+        // ragdoll to collide with.
+        public function gatherMovers(dt:Number):void
+        {
+            var n:int = 0;
+            _playerMover = null;
+            if (_playerActive && driveActive)
+            {
+                var pm:PedMover = takeMover(n, dt);
+                n++;
+                _playerMover = pm;
+                pm.x = _px;
+                pm.z = _pz;
+                pm.y = 0;
+                pm.heading = Math.atan2(_pfx, _pfz);
+                pm.vx = _pvx;
+                pm.vz = _pvz;
+                pm.yawRate = _pyawRate;
+                pm.pitch = 0;
+                pm.roll = 0;
+                pm.shape = TrafficRender.shapeFor("taxi");
+                pm.mass = 1700;
+                pm.ref = null;
+                pm.knocks = true;
+            }
+            var i:int;
+            var vn:int = _vehs.length;
+            for (i = 0; i < vn; i++)
+            {
+                var v:TVeh = _vehs[i] as TVeh;
+                if (v.edge == null) continue;
+                if (Math.abs(v.x - _focusX) > MOVER_RADIUS || Math.abs(v.z - _focusZ) > MOVER_RADIUS) continue;
+                var m:PedMover = takeMover(n, dt);
+                n++;
+                var heading:Number = v.yaw + v.yawOffset;
+                m.x = v.x;
+                m.z = v.z;
+                m.y = 0;
+                m.heading = heading;
+                m.vx = Math.sin(heading) * v.speed + v.vx;
+                m.vz = Math.cos(heading) * v.speed + v.vz;
+                m.yawRate = v.yawRate + v.yawVel;
+                m.pitch = v.bus ? 0 : v.pitch;
+                m.roll = v.bus ? 0 : v.roll;
+                m.shape = TrafficRender.shapeFor(v.bus ? "bus" : v.bodyType);
+                m.mass = v.mass;
+                m.ref = v;
+                m.knocks = v.speed > 3;
+            }
+            _movers.length = n;
+            for (i = 0; i < n; i++) _movers[i] = _moverPool[i];
+        }
+
+        // The people the player's car knocks down push back on it (traffic.js feelFallen):
+        // only the along-track impulse is applied (the drive-mode car has no lateral
+        // velocity or suspension springs) -- recorded in threejs-gap.md §4.
+        public function feelFallen():void
+        {
+            var m:PedMover = _playerMover;
+            if (m == null || !driveActive) return;
+            if (m.jx == 0 && m.jz == 0 && m.jy == 0) return;
+            var sn:Number = Math.sin(m.heading);
+            var cs:Number = Math.cos(m.heading);
+            var along:Number = (m.jx * sn + m.jz * cs) / m.mass;
+            _driveV += along;
+            if (_driveV < 0) _driveV = 0;
         }
 
         // ------------------------------------------------------------ API

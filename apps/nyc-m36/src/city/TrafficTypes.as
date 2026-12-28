@@ -241,5 +241,10 @@ package city
         public var approach:Array = null;    // [4] approach edge per side
         public var touched:Boolean = false;
         public var groupCount:int = 2;
+
+        // Batch 24: the pedestrian system attaches its live walker list and the
+        // curb queue to every node (pedestrian-system.js L77-80).
+        public var walkers:Array = null;
+        public var curb:Array = null;
     }
 }

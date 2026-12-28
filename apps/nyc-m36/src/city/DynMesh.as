@@ -74,6 +74,9 @@ package city
         private var _xAttr:BufferAttribute;
         private var _sAttr:BufferAttribute;
         private var _cAttr:BufferAttribute;
+        // Batch 24: per-instance quaternion (iRot @6, xyzw), identity by default.
+        private var _rot:Vector.<Number>;
+        private var _rAttr:BufferAttribute;
         private var _cursor:int = 0;
         // High-water mark of slots written, so commit() only has to blank the tail
         // that no writer touched. Two writers use two different conventions (append
@@ -111,6 +114,13 @@ package city
             _sAttr.divisor = 1;
             _cAttr = new BufferAttribute(_tint, 4);
             _cAttr.divisor = 1;
+            _rot = new Vector.<Number>(slots * 4, true);
+            for (ti = 0; ti < slots; ti++)
+            {
+                _rot[ti * 4 + 3] = 1;
+            }
+            _rAttr = new BufferAttribute(_rot, 4);
+            _rAttr.divisor = 1;
 
             var geo:BufferGeometry = new BufferGeometry();
             geo.setAttribute("position", new BufferAttribute(pos, 3));
@@ -119,6 +129,7 @@ package city
             geo.setAttribute("iXform", _xAttr);
             geo.setAttribute("iSize", _sAttr);
             geo.setAttribute("iColor", _cAttr);
+            geo.setAttribute("iRot", _rAttr);
             geo.setIndex(new BufferAttribute(indices, 1));
 
             mesh = new Mesh(geo, material);
@@ -173,6 +184,33 @@ package city
             _size[i + 1] = sy;
             _size[i + 2] = sz;
             _size[i + 3] = 0;
+            _rot[i] = 0;
+            _rot[i + 1] = 0;
+            _rot[i + 2] = 0;
+            _rot[i + 3] = 1;
+        }
+
+        // Batch 24: a fully oriented box (quaternion xyzw) in a NAMED slot. Used by
+        // PedRender (skinned body parts); boxAt keeps the identity quaternion.
+        public function partAt(slot:int, cx:Number, cy:Number, cz:Number,
+                               sx:Number, sy:Number, sz:Number,
+                               qx:Number, qy:Number, qz:Number, qw:Number):void
+        {
+            if (slot < 0 || slot >= slots) return;
+            if (slot + 1 > _used) _used = slot + 1;
+            var i:int = slot * 4;
+            _xform[i] = cx;
+            _xform[i + 1] = cy;
+            _xform[i + 2] = cz;
+            _xform[i + 3] = 0;
+            _size[i] = sx;
+            _size[i + 1] = sy;
+            _size[i + 2] = sz;
+            _size[i + 3] = 0;
+            _rot[i] = qx;
+            _rot[i + 1] = qy;
+            _rot[i + 2] = qz;
+            _rot[i + 3] = qw;
         }
 
         // Collapse the slots nobody wrote this frame to zero-size shapes and publish
@@ -187,6 +225,7 @@ package city
             // Batch 23: the per-instance tint is rewritten every frame (paint, roof,
             // wheels, lamps), so it re-uploads with the transforms.
             _cAttr.needsUpdate = true;
+            _rAttr.needsUpdate = true;
         }
 
         // ------------------------------------------------------------ unit shapes
