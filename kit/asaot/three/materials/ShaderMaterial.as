@@ -67,6 +67,13 @@ package asaot.three.materials
         // NativeShaderRenderer rather than silently getting an unlit shader.
         public var lights:Boolean;
 
+        // Batch 17 (§37.8): three.js declares isRawShaderMaterial only on
+        // RawShaderMaterial. Because this backend's draw path holds a
+        // ShaderMaterial-typed reference, the FLAG lives here (false) and
+        // RawShaderMaterial sets it true in its constructor -- one class check
+        // without a cast.
+        public var isRawShaderMaterial:Boolean;
+
         public function ShaderMaterial(parameters:Object = null)
         {
             super();
@@ -75,6 +82,7 @@ package asaot.three.materials
             this.uniforms = {};
             this.defines = {};
             this.samplers = {};
+            this.isRawShaderMaterial = false;
             // three.js ShaderMaterial defaults for the two flags whose value is
             // not the Material base default: a shader material is usually a
             // post-process / water / sky pass that writes its own output.
@@ -108,6 +116,14 @@ package asaot.three.materials
                     case 'visible': this.visible = v; break;
                     case 'fog': this.fog = v; break;
                     case 'toneMapped': this.toneMapped = v; break;
+                    // Batch 17: these four were missing from the switch, so
+                    // `new ShaderMaterial({ samplers: ... })` threw (the class
+                    // comment already told authors to use samplers). alphaTest /
+                    // premultipliedAlpha / alphaToCoverage are Material fields.
+                    case 'samplers': this.samplers = v; break;
+                    case 'alphaTest': this.alphaTest = v; break;
+                    case 'premultipliedAlpha': this.premultipliedAlpha = v; break;
+                    case 'alphaToCoverage': this.alphaToCoverage = v; break;
                     case 'name': this.name = v; break;
                     default:
                         // three.js assigns anything. We refuse instead: a

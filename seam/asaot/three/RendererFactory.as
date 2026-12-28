@@ -92,5 +92,31 @@ package asaot.three
             return "native channel=" + channel + " native renderer=" + renderer +
                 (renderer ? "" : " (ShaderMaterial will refuse to draw)");
         }
+
+        // Batch 17 (§49.4 / §50.6 item 7): the compute capability query. True only
+        // when this build carries Context3DNative AND the backend reports a compute
+        // stage (D3D12 and Metal yes; WebGL2 says 0 -- it has no compute stage; a
+        // default build has no Context3DNative at all). Probed once and cached: the
+        // answer is a property of the process, not of a frame.
+        private static var _computeProbed:Boolean = false;
+        private static var _computeOk:Boolean = false;
+
+        public static function supportsCompute():Boolean
+        {
+            if (_computeProbed) return _computeOk;
+            _computeProbed = true;
+            _computeOk = false;
+            if (!hasNativeChannel()) return false;
+            try
+            {
+                var cls:Class = Class(getDefinitionByName(NATIVE_CONTEXT));
+                _computeOk = (cls["isComputeSupported"]() == true);
+            }
+            catch (e:Error)
+            {
+                _computeOk = false;
+            }
+            return _computeOk;
+        }
     }
 }

@@ -32,5 +32,8 @@ package asaot.three.core
         public var uv:Vector2 = null;
         public var normal:Vector3 = null;
         public var barycoord:Vector3 = null;
+        // Batch 17 (§19.7): the instance index for an InstancedMesh hit
+        // (three.js Intersection.instanceId). -1 for a plain Mesh.
+        public var instanceId:int = -1;
     }
 }

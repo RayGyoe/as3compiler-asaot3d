@@ -294,37 +294,19 @@ package asaot.three.extras
         // The panorama at `roughness`, reduced and blurred. Split out so the probe
         // can check the intermediate buffer (energy, isotropy, seam behaviour)
         // without a bitmap backend.
+        // Single-level convenience. Batch 17 (§35.8): the arithmetic moved to
+        // PrefilterPyramid (one halving chain + one base sphere mean shared by
+        // every level); this entry builds a pyramid of one and asks it, so an
+        // existing caller still gets the exact same buffer.
+        //
+        // The renormalisation comment that used to live here still holds: a
+        // separable discrete convolution on an equirect grid is not exactly
+        // conservative once the buffer has been halved a few times (pole rows hold
+        // almost no solid angle, the kernel is truncated by the image edge), so the
+        // level is rescaled to the base's sphere mean explicitly (E2 pins 1e-9).
         public static function blurFor(base:FloatPanorama, roughness:Number):FloatPanorama
         {
-            var sigmaPx:Number = EnvironmentPrefilter.sigmaPixels(roughness, base.width);
-            if (!(sigmaPx > 0.3)) return base;
-            var m:int = EnvironmentPrefilter.octaveFor(sigmaPx);
-            var src:FloatPanorama = base;
-            var k:int;
-            for (k = 0; k < m; k++) src = src.downsample();
-            var out:FloatPanorama = EnvironmentPrefilter.blur(src, sigmaPx / (1 << m));
-            // Conserve the light level BY CONSTRUCTION.
-            //
-            // A separable discrete convolution on an equirect grid is not exactly
-            // conservative once the buffer has been halved a few times: the pole
-            // rows hold almost no solid angle, the kernel gets truncated by the
-            // image edge, and the two errors do not cancel. Measured on a compact
-            // equatorial source: the roughest level came out up to 13% off in
-            // sphere-averaged radiance. That is a systematic brightness difference
-            // between a smooth and a rough surface, which is precisely what a
-            // roughness ladder must not have, so the level is rescaled to the
-            // base's sphere mean explicitly instead of hoping the truncation
-            // error stays small (E2 pins it at 1e-9).
-            var target:Number = EnvironmentPrefilter.sphereMean(base);
-            var got:Number = EnvironmentPrefilter.sphereMean(out);
-            if (got > 0 && target > 0 && got != target)
-            {
-                var g:Number = target / got;
-                var d:Vector.<Number> = out.data;
-                var i:int;
-                for (i = 0; i < d.length; i++) d[i] *= g;
-            }
-            return out;
+            return new PrefilterPyramid(base).blurFor(roughness);
         }
 
         // Solid-angle-averaged radiance: sum(f * sin(polar)) / sum(sin(polar)).
@@ -373,12 +355,14 @@ package asaot.three.extras
             var n:int = levels.length;
             var cubes:Vector.<CubeTexture> = new Vector.<CubeTexture>(n, true);
             var rough:Vector.<Number> = new Vector.<Number>(n, true);
+            // Batch 17 (§35.8): ONE halving chain for the whole ladder.
+            var pyramid:PrefilterPyramid = new PrefilterPyramid(base);
             var i:int;
             for (i = 0; i < n; i++)
             {
                 var r:Number = levels[i];
                 rough[i] = r;
-                var src:PanoramaSampler = EnvironmentPrefilter.blurFor(base, r);
+                var src:PanoramaSampler = pyramid.blurFor(r);
                 cubes[i] = EquirectangularToCube.decorate(new CubeTexture(
                     EquirectangularToCube.bakeBitmapsSampled(src, faceSize, s)), s);
             }

@@ -385,6 +385,25 @@ package asaot.three
             var entry:Object = _programs[material];
             if (entry != null && entry["version"] == material.version) return entry;
 
+            // Batch 17 (§37.8): a RawShaderMaterial is compiled exactly as
+            // written. The runtime's one silent edit -- upgrading a source with
+            // no #version to `#version 310 es` -- must not happen to a raw
+            // shader, so refuse a version-less raw stage with a diagnostic
+            // instead of guessing for it.
+            if (material.isRawShaderMaterial &&
+                (!NativeShaderRenderer.hasVersionDirective(material.vertexShader) ||
+                 !NativeShaderRenderer.hasVersionDirective(material.fragmentShader)))
+            {
+                this._warn("raw-version:" + labelOf(material),
+                    "RawShaderMaterial '" + labelOf(material) + "' has no #version directive: a raw shader is " +
+                    "compiled exactly as written (no prelude, no version upgrade), so both stages must start " +
+                    "with #version 300 es (three-api-design.md §37.8)");
+                var deadEntry:Object = { program: null, version: material.version, uniforms: {}, blocks: {},
+                                         attributes: [], plan: null, dead: true };
+                _programs[material] = deadEntry;
+                return deadEntry;
+            }
+
             var vs:String = this._withDefines(material.vertexShader, material.defines);
             var fs:String = this._withDefines(material.fragmentShader, material.defines);
             var program:Object = _fnUploadProgram(vs, fs);
@@ -410,6 +429,34 @@ package asaot.three
             entry["dead"] = false;
             this._indexReflection(entry, program);
             return entry;
+        }
+
+        // Batch 17 (§37.8): does the source open with a #version directive?
+        // GLSL wants #version before everything but comments and white space, so
+        // blank lines and // lines are skipped and the first real line must
+        // start with #version. Pure + static so a probe can pin it.
+        public static function hasVersionDirective(source:String):Boolean
+        {
+            if (source == null) return false;
+            var n:int = source.length;
+            var i:int = 0;
+            while (i < n)
+            {
+                var nl:int = source.indexOf("\n", i);
+                var line:String = (nl < 0) ? source.substr(i) : source.substring(i, nl);
+                // Strip leading white space and a trailing CR.
+                var k:int = 0;
+                while (k < line.length && (line.charAt(k) == " " || line.charAt(k) == "\t")) k++;
+                if (line.length > 0 && line.charAt(line.length - 1) == "\r") line = line.substring(0, line.length - 1);
+                if (k < line.length)
+                {
+                    if (line.substr(k, 2) == "//") { /* comment line before #version: keep looking */ }
+                    else return line.substr(k, 8) == "#version";
+                }
+                if (nl < 0) break;
+                i = nl + 1;
+            }
+            return false;
         }
 
         // `defines` become `#define` lines right after the version directive. GLSL

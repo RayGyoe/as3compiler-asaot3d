@@ -188,6 +188,8 @@ native.dispatch(prog, 64, 1, 1);                                  // 直接派�
   或放 `RendererFactory`（与 `hasNativeChannel()` 并排放才是同一个能力层的回答）。
 - kit 第一版**不加**高层 API（不造 `ComputeTask`/`GPGPUComposer`）——先在 seam 上按 §3.1 的裸调用跑通一个
   probe/demo，等第二个负载（ocean FFT 迁移）再抽公共层（和 M40 的实例化一样：先 seam，后 kit 公共类）。
+  **落地后的偏差**（第十七批，§53.5 / D298）：已补 `kit/asaot/three/compute/ComputeKernel.as` 与
+  `RendererFactory.supportsCompute()`（只包裸调用，不做任务图）；§2.2 的其余六条仍未做。
 - `features` 门控：复用 `--features native-shader`（compute 是原生通道的一部分）；若要单独开关再加
   `native-compute`（决定见 §5 D-3）。
 
@@ -290,6 +292,8 @@ M1–M5 一轮做完；落地后的接口、D3D12 实测、Metal/WebGL2 臂与�
 | `sampler2D` 报不支持 | 同：**upload 时**拒绝（`texture sampling is not supported in a compute shader`） | — |
 | `apps/compute-m43` 四组 | **A0–E8** 全 PASS（含 8 条报错路径） | — |
 | M5 某一级 FFT | `ocean-m34` 整条 16 级蝶形链可切 compute（**C 键，opt-in**），A/B 逐 texel 相同 | 默认产物与 M34 同构 |
+| kit 不加高层类（§4.5） | **已补** `compute/ComputeKernel` + `RendererFactory.supportsCompute()`（D298） | §45.5（`three-api-design.md`）第 7 项收口 |
+| §2.2 的六条不做 | **仍未做**（异步队列 / 间接派发 / subgroup / compute 采样器 / 可写 buffer / 阶段间 storage） | 阻滞见 `three-api-design.md` §53.5 |
 
 **验收摘要**：`apps/compute-m43` D3D12 真机 A0–E8 PASS；`ocean-m34` 自检 11/11 PASS（含 A/B 0.00e+0）；
 `native-shader` 单测 7/7（新组 `native-shader/compute`）。**未验证**：Metal 臂（无 macOS 工具链）、

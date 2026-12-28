@@ -66,6 +66,25 @@ package asaot.three.materials
         // silently tone mapped; see R59 in three-api-design.md §29.
         public var toneMapped:Boolean;
 
+        // Batch 17 (three-api-design.md §53): three.js Material.premultipliedAlpha
+        // and Material.alphaToCoverage -- same names, same Boolean type, same
+        // defaults (false) as src/materials/Material.js.
+        //
+        // premultipliedAlpha is REAL state: the fragment multiplies its rgb by
+        // alpha before output (three.js PREMULTIPLIED_ALPHA) and NormalBlending
+        // uses (ONE, ONE_MINUS_SOURCE_ALPHA) instead of (SOURCE_ALPHA,
+        // ONE_MINUS_SOURCE_ALPHA) -- WebGLState.setBlending's premultipliedAlpha
+        // branch, which only sits inside NormalBlending.
+        //
+        // alphaToCoverage is ACCEPTED but NOT honoured: three.js enables
+        // SAMPLE_ALPHA_TO_COVERAGE and turns the alphaTest cut into
+        // smoothstep(alphaTest, alphaTest + fwidth(alpha), alpha). Stage3D has no
+        // sample-coverage state, AGAL cannot do a scalar fwidth kill, and the
+        // D3D12 arm is single-sampled (AlphaToCoverageEnable would be a no-op).
+        // The renderer reports it once instead of silently drawing a hard cut.
+        public var premultipliedAlpha:Boolean;
+        public var alphaToCoverage:Boolean;
+
         public var version:int;
 
         public function Material()
@@ -82,6 +101,8 @@ package asaot.three.materials
             this.visible = true;
             this.fog = true;
             this.toneMapped = true;
+            this.premultipliedAlpha = false;
+            this.alphaToCoverage = false;
             this.version = 0;
         }
 

@@ -3774,9 +3774,10 @@ demo 在 `updateFrame` 里每帧调一次，**第 0 档就是清晰 cube**，环
 
 ### 35.8 未做（登记，不假装）
 
-- 没有 PMREM、没有多级预滤波 mip，也没有 `backgroundBlurriness` 的真正的 LOD 语义
-  （D156 的固定角度锥仍是近似）。
-- 阶梯烘焙是**单线程**的（`PrefilterJob` 只解决分帧，不解决并行）。
+- 没有 PMREM、没有多级预滤波 mip——`backgroundBlurriness` 已在第十七批接到已有的预滤波阶梯上
+  （§53.4 / D295：六档量化、host 选级、真卷积；阶梯从别处烘或没有阶梯时仍是 D156 的固定角度锥）。
+- 阶梯烘焙是**单线程**的（`PrefilterJob` 只解决分帧，不解决并行）——第十七批（§53.4 / D296）把一份
+  halving 链共用 + 子步细成「blur + 一张面」，但运行时里没有线程原语，并行仍是未做。
 - 探针与环境的 `fs7` 冲突只有「警告 + 忽略探针」，没有第二套混合方案。
 - D179（`adl` 下 cube 背景不画）待定位。
 
@@ -5507,7 +5508,9 @@ WebGL2 明确不支持、验收 demo，以及第一个真实负载（`ocean-m34`
   AS3 面与六个 C 缝符号、门控（默认构建不发射任何 compute 体）、三条「compute 不是图形程序」的拒绝、三臂符号齐全、
   `cs_5_1`、`uavDummy`、WebGL2 拒绝文本。`node --test --test-name-pattern='native-shader/' test/unit/native-shader.ts` → 7/7。
 - 未做（与 §49 的范围一致）：异步队列 / 间接派发 / subgroup / 计算阶段里的采样器 / 可写 storage buffer /
-  顶点片元阶段的 storage 读写；kit 未加高层 compute 类（按 §49.4 的约定，等第二个负载再抽）。
+  顶点片元阶段的 storage 读写；kit 未加高层 compute 类（按 §49.4 的约定，等第二个负载再抽）——
+  其中高层类已在第十七批补上（§53.5 / D298：`compute/ComputeKernel` + `RendererFactory.supportsCompute()`），
+  另六条仍未做（§53.5 逐条记了阻滞）。
 - **R137**：`precision highp image2D;` 必须与 `precision highp float;` 一起写在 compute 源开头。
 - **R138**：`layout(rgba32f)` 的 image 必须 `readonly` 或 `writeonly`；读写只能 `r32f` / `r32i` / `r32ui`。
 - **D266**：compute 的 `$Globals` 复用片元 CB 环（compute 只有一个阶段），不新开 CB 区域。
@@ -5876,3 +5879,155 @@ PowerShell 每次要 0.5–1.5 s 的 Add-Type 编译，把按键间隔全部拉�
   gcmax 0.00、rss 524 MB；驾驶 30 s（`temp/nyc-roam-st2.log`）：p50 17 / p95 18 / p99 25–26、over17ms 60–64 / 512、
   gcmax 0.00、rss 525 MB、对象数恒定；直线 `x=-2 z=666 → z=739, 82 km/h`、右转 `x=1 z=680 heading 79 deg`
   与第十五批一致。
+
+---
+
+## 53. 第十七批：材质状态 / 实例化拾取 / RawShader / 预滤波阶梯 / compute 高层类（D289–D298、R145–R146，2026-12-28）
+
+§45.5 盘点表里仍写「未做」的五组，这一批按 A–E 逐组收口。**A/B/C/D 四组落地并各自有探针或回归证据；
+E 组只落了高层 kit 类（§50.6 第 7 项），E1–E6 是 vendor/编译器侧的 C 改动，本轮没做**，阻滞逐条记在 §53.5。
+验证主机：Windows / D3D12（Metal 与 WebGL2 臂仍是源码对齐：本机没有 macOS 工具链、没有 emsdk）。
+
+### 53.1 A 组 —— 透明与材质状态（D289、D290、D294）
+
+- **D289（`premultipliedAlpha` 是真状态；`alphaToCoverage` 接受但出声）**：`Material` 新增
+  `premultipliedAlpha`（默认 false）与 `alphaToCoverage`（默认 false）。前者是 three.js 的
+  `premultiplied_alpha_fragment`（在 `colorspace_fragment` **之后**乘 alpha）：AGAL 侧基础程序尾与标准程序尾
+  各插一条 `mul …xyz, …xyz, ….wwww`（基础程序的 `ft0`、标准程序的 `ft4`，都紧贴 `mov oc` 之前），**烘焙进程序
+  变体键**（`_getBasicProgram` 与 `_getStandardProgram` 各多一位源码位），混合侧只把 `NormalBlending` 的**源因子**
+  换成 `one`（新公开纯函数 `AGALRenderer.blendSrcForMaterial(blending, premultipliedAlpha)`）；其他混合模式不动。
+  探针 A1/A2 与 A3/A4 分别钉「基础程序 / 标准程序：premultiplied 与非 premultiplied 的合成结果逐像素相同」
+  （只改混合因子而不乘 alpha 时 A2 会是 255 而不是 127）。
+  **`alphaToCoverage` 不做近似**：Stage3D 没有采样覆盖状态、AGAL 没有标量 `fwidth` 的 discard、D3D12 臂本身
+  单采样（`pd.BlendState.AlphaToCoverageEnable = FALSE`），所以只 `_warnOnce("alpha-to-coverage", …)` 出声，
+  不静默忽略。
+- **D294（修复：`ShaderMaterial.setValues` 不认 `samplers` / `alphaTest`）**：原先
+  `new ShaderMaterial({ samplers: … })` 直接抛 `ArgumentError("ShaderMaterial: unknown parameter …")`——
+  `samplers` 是构造器与 `_applySamplerStates` 都认的字段，却漏在 `setValues` 的 switch 外。补上
+  `samplers` / `alphaTest` / `premultipliedAlpha` / `alphaToCoverage` 四个键（探针 C12）。
+- **D290（D50 收口：透明材质也进 punctual 逐光 pass）**：点光/聚光的 additive pass 只画不透明列表，
+  透明材质此前**完全没有**点光贡献（§45.4 的 D50）。现在在透明基础 pass **之后**再跑两个 punctual pass：
+  混合 `('one','one')`、关深度测试、`_activePass = 1/2`、`_activeLight` 逐灯；punctual 片元尾
+  `mul ft4.xyz, ft4.xyz, fc15.wwww`（`fc15.w` = 该灯 `material.opacity`，在**线性**空间里缩放），
+  **输出 alpha 改成 0**（`mov ft4.w, fc4.wwww`，punctual 里 `fc4.w` 恒 0）——顺序与 alpha 两个细节缺一不可：
+  光加在 alpha 混合之前会被 `(1−alpha)` 压掉；alpha 若仍写 1，会在 `('one','one')` 下把目标 alpha 推过
+  `material.opacity`（旧 D50 的失效形状）。不透明 draw 的 punctual 常量传 1
+  （`_uploadToneConstants(0, material.transparent ? material.opacity : 1)`），行为不变。
+  探针 D0–D3：无光时 0；透明 0.5 → 190、0.25 → 139（随 opacity 缩放），不透明 → 255（不减光）。
+- 附带：`_getBasicProgram` 新增 `vertexColors` 变体位（见 D293）。
+
+### 53.2 B 组 —— InstancedMesh 的拾取与投影（D291）
+
+- **拾取**：`InstancedMesh` 原来只有一句 `// NOT IMPLEMENTED`。现在照 three.js 的
+  `InstancedMesh.raycast`：逐实例 `getMatrixAt` → `matrixWorld × instance` → 每实例包围球早退 → 交给 `Mesh`
+  的同一段局部三角形遍历。为不复制遍历，`Mesh` 的拾取拆成 `protected _raycastLocal(raycaster, intersects)`，
+  用两个可注入字段（`_pickWorldMatrix` / `_pickInstanceId`，`Mesh.raycast` 自己把它们复位成 `matrixWorld` / −1）
+  喂世界矩阵与实例号；`Intersection` 新增 `instanceId:int = -1`（普通 Mesh 命中保持 −1）。探针 B1–B8：
+  实例 0/1/3 的 `instanceId`、距离 4.5 与命中点、越界射线无命中、带网格自身 `position` 的世界位移、
+  普通 Mesh 仍是 −1。
+- **AGAL 阴影**：`InstancedMesh` 投影此前被 `_warnOnce("instanced-shadow", …)` 跳过。Stage3D 没有实例化 draw，
+  所以走 **CPU 展开**：阴影 pass 对每个实例单独 `drawTriangles`，只重传
+  `vc0..vc3 = shadowVP × (matrixWorld × instanceMatrix_i)`（每实例一次矩阵乘，顶点/索引不重传）。
+- `InstancedMesh.as` 是 LF-only 文件（补丁走 `pl.cjs`，跟随文件自身行尾）。
+
+### 53.3 C 组 —— RawShaderMaterial 与 LightProbeHelper（D292、D293）
+
+- **D292（RawShaderMaterial）**：three.js 的 raw 材质不注入任何前导（precision、attribute/varying、内建 uniform）。
+  本后端的 `ShaderMaterial` 本来就是「作者源码原样交 glslang」——**唯一**会替作者改的是对**没有 `#version`**
+  的源做 `#version 310 es` 升级。RawShaderMaterial 把这条也关掉：`NativeShaderRenderer._ensureProgram` 对 raw
+  材质先问新静态纯函数 `NativeShaderRenderer.hasVersionDirective`（跳过空行与 `//` 注释后首行须是 `#version`），
+  缺一条就 `_warn(…)` 并登记 dead 条目（不画、不猜）。`glslVersion` 只接受 `RawShaderMaterial.GLSL3`
+  （`"300 es"`）或 null，其他值抛 `ArgumentError`。**`isRawShaderMaterial` 标志声明在 `ShaderMaterial` 上**
+  （默认 false，RawShaderMaterial 构造时置 true）：绘制路径拿的是 `ShaderMaterial` 类型的引用，一个字段就够，
+  不必向下转型。探针 C6–C14：标志位、`hasVersionDirective` 三种源、非法 `glslVersion`、带 `#version` 的 raw
+  经原生通道画成纯绿、缺版本的同材质画不出来（像素保持黑且日志有诊断）。
+- **D293（LightProbeHelper + `MeshBasicMaterial.vertexColors`）**：`kit/asaot/three/helpers/LightProbeHelper.as`
+  （照 `examples/jsm/helpers/LightProbeHelper.js` r187）：单位球每顶点色 = `SphericalHarmonics3.getAt` 的
+  RADIANCE 重建，材质是不受光、`vertexColors = true`、`toneMapped = false` 的 `MeshBasicMaterial`；
+  构造时挂到 probe 下，`probe.version` 变了就在 `updateMatrixWorld` 里重算（`invalidate()` 生效）。
+  它要的 `MeshBasicMaterial.vertexColors` 是本批新增：基础程序多一条流 **va3**（`GPUMeshResources.colorBuffer`
+  + `_noteStreams` 的 bit 3 + `setVertexBufferAt(3, …)`），顶点 `mov v0.xyz, va3.xyz`（v1 在这个程序里是雾的世界
+  坐标，v0 空闲——线段程序的顶点色仍在 v1，那是另一条程序，不受影响），片元 `mul ft0.xyz, ft0.xyz, v0.xyz`，
+  同样是变体位。探针 C1–C5 + C15：父子关系、材质旗标、颜色属性并行、恒定 SH 的 C0·coeff 值、
+  `invalidate()` 后重算、上屏非黑。
+- 另修：`Mesh` 的拾取暂存字段（`_pickSphere` 等）改为 `protected`（`InstancedMesh.raycast` 共用）。
+
+### 53.4 D 组 —— IBL / 预滤波余项（D295–D297）
+
+- **D295（`backgroundBlurriness` = 预滤波阶梯的一级：真预卷积而不是锥）**：§36.6 的边界没动——AGAL 片段没有
+  LOD 操作数，PMREM 那套 cube UV mip 链在这条通道上仍然不存在。能动的在 **host 侧**：场景带的
+  `PrefilteredEnvironment` 就是同一张全景在 0/0.2/…/1.0 上卷积出来的六张 cube。新公开纯函数
+  `AGALRenderer.backgroundBlurCube(background, blurriness, ladder)`：**仅当 `ladder.sharpCube == background`
+  （同一对象）**且 `blurriness > 0` 时返回 `ladder.cubeFor(clamp(blurriness, 0, 1))`，否则 null；`_drawSkybox`
+  拿到非 null 就 `taps = 0` 走 `_bgCubeProgramHdr`，否则仍走 D156 的 5/9 tap 锥（`blurTapsFor`）。量化（六档、
+  每条 draw 一次、不按像素）的性质不变，只是模糊从固定 0.5 rad 锥变成对应档位的**真实卷积**。探针 G5–G11
+  钉五条选级规则 + 两条「不换」规则（无阶梯、阶梯是从别的 cube 烘的）。
+- **D296（一份 halving 链 + 逐面分片；「并行烘焙」改判为不并行）**：`blurFor(base, r)` 原先每个 level 都从 base
+  重新 downsample 到自己的 octave，并重算一次 base 的 sphere mean。新 `PrefilterPyramid`
+  （`kit/asaot/three/extras/`）一条链只建一次（octave 0..MAX_OCTAVE）且 base sphere mean 只测一次；
+  `EnvironmentPrefilter.blurFor(base, r)` 改成「建一个只装自己的 pyramid」，`bakeFromPanorama` 与
+  `PrefilterJob` 共用一个。**texel 位级不变**（G1 逐元素 `==` 比较；G3：六档共 5 次 downsample，旧路是 13 次）。
+  `PrefilterJob.step()` 的粒度从「一整个 level」细成 **7 个子步**：blur 一次 + 每步烘一张 cube 面
+  （`EquirectangularToCube.bakeFaceTexelsSampled` / `bitmapFromTexels` / `bakeFaceBitmapSampled`，
+  `bakeTexelsSampled` 只剩六面循环），`cubes[i]` 只在第六面落地时赋值，`partial()` 仍只给完整 level
+  （H1–H5：7 步/level、42 步、烘一半的 level 不可见、分步烘与一次烘逐 texel 相同）。
+  **实测（probe H6–H9，512×256 → 128 px）**：整个六档烘焙 139 → 128–131 ms；旧的一步一 level 最坏 62–63 ms（level 1），
+  新最坏子步 52–53 ms——**就是 level 1 的模糊**（octave 0、全 512 宽、sigma 2.3 px），一张面只要 1 ms。
+  也就是说这次分片只把「面数随 faceSize 涨」那部分从帧预算里拿掉；剩下的大头是全分辨率模糊，再降得改 octave
+  预算（会改 texel），本轮不动。**没有并行**：这个运行时里没有任何线程原语（Worker / MessageChannel 全仓
+  0 命中），§35.8 的「并行烘焙」保持未做——本轮用「减量 + 更细分片」替代，§35.8 的措辞已同步。
+- **D297（`debugAlbedo` 诊断开关；R1a 的逐纹素对拍未做）**：`AGALRenderer.debugAlbedo`（默认 false，进标准变体键
+  所以可逐 draw 开关）在标准程序尾**重取** base colour 的线性解码值直接写 `oc`（不过光照 / 色调映射 / 输出编码）。
+  这就是 §32.8 要的「把 albedo 直接画到屏幕」的开关，但**对拍本身没有做**：§32.8 的 A/B 需要同一场景的另一端
+  （浏览器 three.js 参考），本机没有 emsdk、起不了 web 构建。第一次在 306×203 探针窗口里试读纹素时，平面区域
+  整片恒为 `114,114,114`（基础程序与标准程序一样，4×4 与 64×64 两种灰度带一样，BitmapData 本身纹值已核对
+  正确），这个现象**没有查到根因**——记在 R146，albedo 逐纹素对拍在它查清之前不做结论。
+
+### 53.5 E 组 —— compute 余项：只落了高层 kit 类（D298）
+
+- **D298（`kit/asaot/three/compute/ComputeKernel.as` + `RendererFactory.supportsCompute()`）**：把两个 demo
+  各自手写的那串 native 调用收成一处：`new ComputeKernel(nativeContext, source)` → `upload()`（失败时
+  `infoLog` 是编译诊断，不抛）→ `bindTexture / bindBuffer / set1f…set4f / setFloats / setInts / setMatrix4 /
+  setBlock` → `dispatch(gx, gy, gz = 1)` / `dispatchFor(w, h)`（按反射的 `local_size` 向上取整）。
+  未上传就绑定或派发一律抛 `Error`（不做静默空转）。**kit 类不把 `Context3DNative` / `NativeProgram3D` 写进
+  类型位置**（默认构建与 `adl` 没有这两个类），上下文与 program 都是 `Object` + 下标调用，与 `ShaderMaterial`
+  的既有写法一致。`RendererFactory.supportsCompute()` 是 §49.4 提议、两个 demo 一直绕过去的那个能力查询：
+  只有 `hasNativeChannel()` 且 `Context3DNative.isComputeSupported()` 为真才为真，结果缓存。探针 E1–E5 钉住
+  （含 `local_size` 反射 4×4×1、被拒 kernel `uploaded=false` 且 `infoLog` 非空、对未上传 kernel dispatch 抛错）。
+- **E1–E6 未做**（都是 vendor / 编译器侧的 C 改动，逐条阻滞）：
+  - **E1 异步队列**：设计文档 §2.2 本来就把异步队列列为「不做」；真做要第二条
+    `D3D12_COMMAND_LIST_TYPE_COMPUTE` 队列 + 自己的一套 fence / CB 环 + 跨队列显式屏障，
+    `s3d_batch_begin/end` 与 `S3D_FRAMES_IN_FLIGHT` 都是按单队列写的。
+  - **E2 间接派发**（`ExecuteIndirect` / `dispatchThreadgroupsWithIndirectBuffer`）：D3D12 要 command signature
+    + DEFAULT 堆上的参数缓冲（现有 `S3DStorageBuf` 是 UPLOAD 堆），AS3 面要加 `dispatchIndirect` + 新 C 缝符号。
+  - **E3 subgroup**：要 glslang 的 subgroup 能力与环境配置、SPIRV-Cross 的 wave 内建、MSL 2.2（现在钉 2.1.0），
+    是六条里风险最高的一条。
+  - **E4 compute 阶段采样器**：compute 根签名没有采样器表 / sampled-SRV 范围，要加；shim 要放开
+    `first_compute_sampler` 的拒绝并给 sampled image 与 sampler 分出不与 storage buffer 冲突的寄存器；
+    `bindTexture` 对 compute 的 #2004 拒绝要换成真绑定；demo 的 E4 负例（要求 upload 被拒）要改成正例。
+  - **E5 可写 storage buffer**：要 UAV buffer 视图（`RWByteAddressBuffer`）、DEFAULT 堆资源 + READBACK 回读、
+    寄存器分配要从「全部 t」改成第二套 u 计数；AS3 面要加「GPU 持有的 buffer 句柄 + 回读」。
+  - **E6 顶点/片元阶段的 storage 读写**：图形根签名整条没有 UAV 表（参数索引 0..3 钉死），draw 路径要接状态
+    转换与 UAV 描述符表；是六条里 D3D 改动面最大的一条。
+  这六条与 §50.6 的清单一一对应；E4 + E5 会一起改 compute 根签名，真做时应在同一次改里做完并只加一组单测。
+
+### 53.6 探针与回归
+
+- `temp/pb17-run.cjs`（TEMP，不入库）：`temp/probe-b17/` 的窗口探针（306×203，D3D12），
+  A1–A4 / D0–D3 / B1–B8 / C1–C15 / E1–E5 全部 PASS（CPU 部分在开窗前跑完）。
+- `probes/prefilter-smoke-m25r1`（**入库**）：原有 A–F 通过，新增 G1–G11、H1–H5 全 PASS，H6–H9 只打实测毫秒
+  （数字见 D296）。
+- `probes/renderstate-smoke-m19`：ALL PASS。
+- `apps/nyc-m36` 重建 + 运行（`temp/nyc-b17.log`，dump `temp/nyc-b17.bmp`）：59.6 fps、ACES、shadows on
+  (native)、`3384 buildings / 55860 building triangles / 49 static meshes / 2100 cars`、39 mirrored + 55 native
+  材质——与本批之前一致；画面正常（实例化阴影走新的逐实例展开没有可见缺陷）。
+
+### 53.7 R 记录
+
+- **R145**：as-aot 允许对 `Class` 值（`getDefinitionByName` 的返回值）做**动态静态方法调用**
+  （`cls["isComputeSupported"]()`）。`RendererFactory.supportsCompute()` 靠它才能在不写出 `Context3DNative`
+  类型名（默认构建里该类不存在）的前提下问出 compute 能力；探针 E1 实测为真。
+- **R146（未解释）**：`temp/probe-b17` 里给 `MeshBasicMaterial` / `MeshStandardMaterial` 挂一张 64×64 灰度带
+  贴图（`NearestFilter`、`generateMipmaps = false`、clamp、`SRGBColorSpace`），平面区域读回恒 `114,114,114`；
+  换成 4×4 贴图同样 114；`BitmapData.getPixel32` 读回纹值正确（`0xFF202020` / `0xFF606060` / `0xFF808080`）。
+  **未查到根因**，albedo 逐纹素对拍（D297）在它查清前不做结论。

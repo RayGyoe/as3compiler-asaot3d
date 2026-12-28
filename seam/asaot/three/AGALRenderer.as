@@ -197,6 +197,12 @@ package asaot.three
         // write |R| straight into the radiance term, so a black patch reads as
         // "R is NaN/invalid here" rather than "the cube sample returned 0".
         public static var debugReflect:Boolean = false;
+        // Batch 17 (§32.8, R1a): write the DECODED base colour straight to oc --
+        // no lighting, no tone map, no output encode -- so an albedo readback is
+        // the texel decode itself rather than a lighting result that happens to be
+        // proportional to it. Unlike dumpFragSource this IS part of the standard
+        // variant key, so it can be toggled per draw.
+        public static var debugAlbedo:Boolean = false;
 
         private var _assembler:AGALMiniAssembler;
 
@@ -259,6 +265,10 @@ package asaot.three
         private var _shadowBias:Matrix4;
         private var _shadowMatrix:Matrix4;
         private var _shadowMatrix3D:Matrix3D;
+        // Batch 17 (§46.2): an InstancedMesh caster is drawn once per instance
+        // with shadowMVP = shadowVP * matrixWorld * instanceMatrix_i.
+        private var _shadowInstance:Matrix4;
+        private var _shadowInstanceWorld:Matrix4;
         private var _shadowPassDepthConst:Vector.<Number>; // shadow program fc0
         // alpha shadow fc0 = (alphaTest, opacity, 1, 0)
         private var _shadowPassAlphaConst:Vector.<Number>;
@@ -561,6 +571,9 @@ package asaot.three
             this._shadowBias = new Matrix4();
             this._shadowMatrix = new Matrix4();
             this._shadowMatrix3D = new Matrix3D();
+            // Batch 17 (§46.2): scratch for the instanced shadow expansion.
+            this._shadowInstance = new Matrix4();
+            this._shadowInstanceWorld = new Matrix4();
 
             this._normalVec = new Vector.<Number>(12);
             this._fragConst = new Vector.<Number>(56);
@@ -889,13 +902,14 @@ package asaot.three
             // contributions in its single pass; our per-light passes are the
             // equivalent sum -- recorded in three-borrow-map).
             //
-            // M10 scope: punctual passes cover the OPAQUE list only. A
-            // transparent draw accumulates its light in a single blend, so an
-            // additive punctual pass over it would blend the light twice (once
-            // through alpha, once additively). Transparent materials therefore
-            // receive ambient + directional + IBL, the same subset three.js
-            // sends to an object when no punctual light is in range. Recorded in
-            // three-api-design.md §15.
+            // Batch 17 (§53, D50 follow-up): punctual passes cover the OPAQUE
+            // list HERE and the transparent list AFTER the transparent base pass
+            // (see below). M10 had excluded transparent materials because the
+            // additive pass wrote alpha 1.0 into a ('one','one') blend, so every
+            // light inflated the destination alpha past material.opacity. The
+            // transparent punctual pass now scales its RGB by the material
+            // opacity and writes alpha 0, so it adds light without touching
+            // alpha -- the D50 failure mode is gone.
             var i:int;
             var pc:int = this._pointLights.length;
             var sc:int = this._spotLights.length;
@@ -944,6 +958,35 @@ package asaot.three
                 this._drawMeshes(this._transparentMeshes);
                 this._context.setBlendFactors('one', 'zero');
                 this._context.setDepthTest(true, 'lessEqual');
+            }
+
+            // Batch 17 (§53, D50 follow-up): the transparent list's punctual
+            // additive passes, AFTER the transparent base pass. Order matters:
+            // additive light added BEFORE the alpha blend would be attenuated by
+            // (1 - alpha) when the base pass blended over it. Each pass multiplies
+            // its RGB by the material opacity and writes alpha 0, so under
+            // ('one','one') the light accumulates without inflating alpha, and the
+            // depth test still rejects anything behind the opaque geometry.
+            if (this._transparentMeshes.length > 0 && (pc > 0 || sc > 0))
+            {
+                this._context.setBlendFactors('one', 'one');
+                this._context.setDepthTest(false, 'lessEqual');
+                this._activePass = 1;
+                for (i = 0; i < pc; i++)
+                {
+                    this._activeLight = this._pointLights[i];
+                    this._drawMeshes(this._transparentMeshes);
+                }
+                this._activePass = 2;
+                for (i = 0; i < sc; i++)
+                {
+                    this._activeLight = this._spotLights[i];
+                    this._drawMeshes(this._transparentMeshes);
+                }
+                this._context.setBlendFactors('one', 'zero');
+                this._context.setDepthTest(true, 'lessEqual');
+                this._activePass = 0;
+                this._activeLight = null;
             }
         }
 
@@ -1199,9 +1242,44 @@ package asaot.three
             }
         }
 
+        // Batch 17 (§35.8 / §43): the background's blurriness as a LADDER LEVEL.
+        //
+        // three.js answers backgroundBlurriness with a PMREM LOD. This backend has
+        // no PMREM mip chain and an AGAL fragment program cannot select a cube LOD
+        // (§36.6: `tld` is vertex-only), so D156's fixed-angle cone
+        // (blurTapsFor, 0.5 rad) has been the stand-in. When the scene carries a
+        // prefilter ladder baked from THIS cube, its roughest entries already ARE
+        // the environment convolved at 0.2..1.0 roughness -- so the blurriness can
+        // be answered by picking one of them on the host, the same "one cube per
+        // draw" rule material.roughness follows (D174). What changes: the
+        // background blur is a real convolution at the nearest ladder level
+        // instead of a 5/9-tap cone. What does NOT change: the level is quantized
+        // to the ladder (6 steps) and chosen per draw, not per pixel, and the
+        // sharp cube's u/v derivatives still feed the hardware mip sampler.
+        //
+        // Returns null when the cone stays in charge: no ladder, no blur, or a
+        // ladder baked from some other panorama (sharpCube identity -- never swap
+        // a sky for an unrelated environment).
+        public static function backgroundBlurCube(background:CubeTexture, blurriness:Number,
+                                                  ladder:PrefilteredEnvironment):CubeTexture
+        {
+            if (background == null || ladder == null) return null;
+            if (!(blurriness > 0)) return null;                   // also rejects NaN
+            if (ladder.sharpCube != background) return null;
+            var b:Number = blurriness > 1 ? 1 : blurriness;
+            return ladder.cubeFor(b);
+        }
+
         private function _drawSkybox(cube:CubeTexture, camera:Camera):void
         {
             this._ensureBackgroundGeometry();
+
+            // Batch 17 (§35.8): a ladder level already carries the convolution, so
+            // the D156 cone taps are skipped for it. _scenePrefiltered is this
+            // frame's ladder (resolved in render() before the background pass).
+            var lod:CubeTexture = AGALRenderer.backgroundBlurCube(cube, this._bgBlurriness,
+                                                                  this._scenePrefiltered);
+            if (lod != null) cube = lod;
 
             var decode:Boolean = AGALRenderer.needsDecode(cube);
             var hdrScale:Number = cube.hdrScale > 0 ? cube.hdrScale : 1.0;
@@ -1215,7 +1293,8 @@ package asaot.three
                 // M25-R2: two blur tiers. `blurTapsFor` is the single source of
                 // truth (a probe pins it without a GPU), so the program choice and
                 // the documented semantics cannot drift apart.
-                var taps:int = AGALRenderer.blurTapsFor(this._bgBlurriness);
+                // Batch 17: a ladder level is already convolved -- no cone taps.
+                var taps:int = (lod != null) ? 0 : AGALRenderer.blurTapsFor(this._bgBlurriness);
                 program = (taps == 0) ? this._bgCubeProgramHdr
                         : (taps == 5 ? this._bgCubeProgramHdrBlur : this._bgCubeProgramHdrBlur9);
             }
@@ -1617,14 +1696,20 @@ package asaot.three
         // uv-transform rows, `decode` the sRGB pow, `fog` the fog mix; a
         // colour-only unlit draw still compiles the exact M1 source.
         private function _getBasicProgram(map:Boolean, decode:Boolean, fog:Boolean,
-                                          toneMapped:Boolean = true):Program3D
+                                          toneMapped:Boolean = true,
+                                          premultiplied:Boolean = false,
+                                          vertexColors:Boolean = false):Program3D
         {
+            // Batch 17: the premultiplied bit joins the variant key -- the
+            // rgb *= alpha instruction is baked into the fragment source -- and
+            // so does vertexColors (a va3 read + one multiply).
             var key:String = (map ? "1" : "0") + ":" + (decode ? "1" : "0") + ":" +
-                (fog ? "1" : "0") + ":" + (toneMapped ? "1" : "0");
+                (fog ? "1" : "0") + ":" + (toneMapped ? "1" : "0") + ":" + (premultiplied ? "1" : "0") +
+                ":" + (vertexColors ? "1" : "0");
             var program:Program3D = Program3D(this._basicVariants[key]);
             if (program == null)
             {
-                program = this._buildBasicProgram(map, decode, fog, toneMapped);
+                program = this._buildBasicProgram(map, decode, fog, toneMapped, premultiplied, vertexColors);
                 this._basicVariants[key] = program;
             }
             return program;
@@ -1637,7 +1722,8 @@ package asaot.three
         // 5-bit color-space mask (1 map, 2 emissive, 4 environment, 8 roughness,
         // 16 metalness).
         private function _getStandardProgram(dirs:int, shadows:int, decode:int, flat:Boolean,
-                                             fog:Boolean, prefiltered:Boolean = false):Program3D
+                                             fog:Boolean, prefiltered:Boolean = false,
+                                             premultiplied:Boolean = false):Program3D
         {
             if (dirs < 1) dirs = 1;
             if (dirs > AGALRenderer.MAX_DIR_LIGHTS) dirs = AGALRenderer.MAX_DIR_LIGHTS;
@@ -1658,12 +1744,20 @@ package asaot.three
             // level, so the M9 stand-in -- refetch at N and mix by roughness^4 --
             // is not emitted at all. That is a source-level change, so it is a
             // variant, not a uniform.
+            // Batch 17: premultipliedAlpha is another baked-in source bit
+            // (rgb *= alpha before `mov oc`), so it joins the key after
+            // prefiltered.
+            // Batch 17: debugAlbedo is a source-level bit too (the tail writes a
+            // re-fetched albedo over oc), so it joins the key -- off by default,
+            // so normal builds keep exactly the keys they had.
             var key:String = dirs + ":" + shadows + ":" + decode + ":" + (flat ? "1" : "0") +
-                             ":" + (fog ? "1" : "0") + ":" + (prefiltered ? "1" : "0");
+                             ":" + (fog ? "1" : "0") + ":" + (prefiltered ? "1" : "0") +
+                             ":" + (premultiplied ? "1" : "0") + ":" + (AGALRenderer.debugAlbedo ? "1" : "0");
             var program:Program3D = Program3D(this._standardVariants[key]);
             if (program == null)
             {
-                program = this._buildStandardProgram(dirs, shadows, decode, flat, fog, prefiltered);
+                program = this._buildStandardProgram(dirs, shadows, decode, flat, fog, prefiltered,
+                                                     premultiplied);
                 this._standardVariants[key] = program;
             }
             return program;
@@ -2350,21 +2444,11 @@ package asaot.three
                 // `if (object.castShadow)`). M7 drew every visible mesh, which
                 // made `castShadow` advisory and put receivers into the map
                 // themselves; M13 makes the flag authoritative.
-                if (mesh is InstancedMesh)
-                {
-                    // M40: the AGAL shadow pass draws ONE mesh with the depth program
-                    // and has no instanced draw, so an InstancedMesh would cast the
-                    // shadow of a single un-transformed copy. Report once and skip; the
-                    // native shadow pass (nyc-m36's CityShadow) keeps its own casters.
-                    if (mesh.visible && mesh.castShadow)
-                    {
-                        this._warnOnce("instanced-shadow",
-                            "InstancedMesh '" + AGALRenderer.labelOf(mesh.material) + "' does not cast an AGAL " +
-                            "shadow (the AGAL shadow pass has no instanced draw); set castShadow = false or use " +
-                            "the native shadow pass");
-                    }
-                }
-                else if (mesh.visible && mesh.castShadow)
+                // Batch 17 (§46.2): an InstancedMesh casts too. Stage3D/AGAL has no
+                // instanced draw, so the depth program is expanded into one draw per
+                // instance (see the loop at the bottom of this block) instead of
+                // being skipped with a diagnostic (M40).
+                if (mesh.visible && mesh.castShadow)
                 {
                     var geometry:BufferGeometry = mesh.geometry;
                     if (geometry != null)
@@ -2424,10 +2508,17 @@ package asaot.three
                             numTriangles = AGALRenderer.drawNumTriangles(geometry, totalIndices);
                             if (numTriangles > 0)
                             {
-                                // shadowMVP = shadowVP * modelWorld (uploaded as vc0..vc3).
-                                this._mvp.multiplyMatrices(this._shadowVP, mesh.matrixWorld);
-                                this._matrix3D.rawData = this._mvp.elements;
-                                this._context.setProgramConstantsFromMatrix(Context3DProgramType.VERTEX, 0, this._matrix3D, true);
+                                // Batch 17 (§46.2): an InstancedMesh caster is CPU-expanded
+                                // -- one depth draw per instance, each with its own
+                                // shadowMVP. A plain mesh uploads its matrix once here.
+                                var instanceCaster:InstancedMesh = mesh is InstancedMesh ? InstancedMesh(mesh) : null;
+                                if (instanceCaster == null)
+                                {
+                                    // shadowMVP = shadowVP * modelWorld (uploaded as vc0..vc3).
+                                    this._mvp.multiplyMatrices(this._shadowVP, mesh.matrixWorld);
+                                    this._matrix3D.rawData = this._mvp.elements;
+                                    this._context.setProgramConstantsFromMatrix(Context3DProgramType.VERTEX, 0, this._matrix3D, true);
+                                }
 
                                 // M13: cutout casters use the alphaTest program, which
                                 // also reads the uv attribute (va2).
@@ -2453,7 +2544,25 @@ package asaot.three
                                 // pre-M19 front-face path -- see the note there.
                                 this._context.setCulling(AGALRenderer.shadowCullingFor(
                                     mesh.material != null ? mesh.material.side : Material.FrontSide));
-                                this._context.drawTriangles(resources.indexBuffer, firstIndex, numTriangles);
+                                if (instanceCaster == null)
+                                {
+                                    this._context.drawTriangles(resources.indexBuffer, firstIndex, numTriangles);
+                                }
+                                else
+                                {
+                                    // One depth draw per instance: the program, streams
+                                    // and culling are already bound, only vc0..vc3 change.
+                                    var instanceCount:int = instanceCaster.count;
+                                    for (var instIdx:int = 0; instIdx < instanceCount; instIdx++)
+                                    {
+                                        instanceCaster.getMatrixAt(instIdx, this._shadowInstance);
+                                        this._shadowInstanceWorld.multiplyMatrices(mesh.matrixWorld, this._shadowInstance);
+                                        this._mvp.multiplyMatrices(this._shadowVP, this._shadowInstanceWorld);
+                                        this._matrix3D.rawData = this._mvp.elements;
+                                        this._context.setProgramConstantsFromMatrix(Context3DProgramType.VERTEX, 0, this._matrix3D, true);
+                                        this._context.drawTriangles(resources.indexBuffer, firstIndex, numTriangles);
+                                    }
+                                }
                             }
                         }
                     }
@@ -2565,6 +2674,8 @@ package asaot.three
             if (vertexSrc.indexOf('va0') >= 0) mask |= 1;
             if (vertexSrc.indexOf('va1') >= 0) mask |= 2;
             if (vertexSrc.indexOf('va2') >= 0) mask |= 4;
+            // Batch 17 (§35.8): va3 is the per-vertex colour stream.
+            if (vertexSrc.indexOf('va3') >= 0) mask |= 8;
             this._progStreams[program] = mask;
             // Same story for samplers (#3697): a slot left bound while the
             // fragment program never samples it is a hard AIR error.
@@ -2609,6 +2720,9 @@ package asaot.three
                 0, Context3DVertexBufferFormat.FLOAT_3);
             this._context.setVertexBufferAt(2, ((mask & 4) != 0) ? resources.uvBuffer : null,
                 0, Context3DVertexBufferFormat.FLOAT_2);
+            // Batch 17 (§35.8): va3 = per-vertex colour (MeshBasicMaterial.vertexColors).
+            this._context.setVertexBufferAt(3, ((mask & 8) != 0) ? resources.colorBuffer : null,
+                0, Context3DVertexBufferFormat.FLOAT_3);
         }
 
         public function get drawCalls():int
@@ -3021,8 +3135,22 @@ package asaot.three
                     "-- this port exposes no per-material blendSrc/blendDst, so NormalBlending is used " +
                     "(three-api-design.md 24)");
             }
-            this._context.setBlendFactors(AGALRenderer.blendSrcFor(blending),
-                                          AGALRenderer.blendDstFor(blending));
+            // Batch 17 (§53): premultipliedAlpha swaps the NormalBlending source
+            // factor to ONE (three.js WebGLState.setBlending). The destination
+            // stays ONE_MINUS_SOURCE_ALPHA.
+            this._context.setBlendFactors(
+                AGALRenderer.blendSrcForMaterial(blending, material.premultipliedAlpha),
+                AGALRenderer.blendDstFor(blending));
+
+            if (material.alphaToCoverage)
+            {
+                // Accepted field, not honoured -- reported once, never silent.
+                this._warnOnce("alpha-to-coverage",
+                    "Material.alphaToCoverage is not supported: three.js enables SAMPLE_ALPHA_TO_COVERAGE " +
+                    "and softens the alphaTest cut to smoothstep(alphaTest, alphaTest + fwidth(alpha), alpha). " +
+                    "Stage3D has no sample-coverage state, AGAL has no scalar fwidth discard, and the D3D12 " +
+                    "arm is single-sampled, so the cut stays a hard alphaTest (three-api-design.md §53)");
+            }
         }
 
         // M20: blending is only meaningful on a `transparent` material. three.js
@@ -3572,6 +3700,19 @@ package asaot.three
                 }
             }
 
+            // Batch 17 (§35.8): per-vertex colour (MeshBasicMaterial.vertexColors,
+            // LightProbeHelper). Only uploaded when the geometry carries one.
+            var colorAttr:BufferAttribute = geometry.getAttribute('color');
+            if (colorAttr != null)
+            {
+                if (resources.colorBuffer == null || resources.colorVersion != colorAttr.version)
+                {
+                    resources.colorBuffer = this._context.createVertexBuffer(colorAttr.count, colorAttr.itemSize);
+                    resources.colorBuffer.uploadFromVector(colorAttr.array, 0, colorAttr.count);
+                    resources.colorVersion = colorAttr.version;
+                }
+            }
+
             var index:BufferAttribute = geometry.index;
             var numTriangles:int;
             var totalIndices:int;
@@ -3657,7 +3798,9 @@ package asaot.three
                                 this._activePass == 0;
 
             var basicProgram:Program3D = this._getBasicProgram(map != null, decode, fogOn,
-                                                              material.toneMapped);
+                                                              material.toneMapped,
+                                                              material.premultipliedAlpha,
+                                                              material.vertexColors);
             this._bindProgram(basicProgram);
             this._curStreamMask = this._streamsOf(basicProgram);
             this._curSamplerMask = this._samplersOf(basicProgram);
@@ -3818,7 +3961,7 @@ package asaot.three
                 // it pays nothing for shadows. M17 adds the decode mask.
                 stdProgram = this._getStandardProgram(this._dirLights.length,
                                                      this._shadowLightCount, decode, flat, fogOn,
-                                                     prefilteredDraw);
+                                                     prefilteredDraw, material.premultipliedAlpha);
             }
             this._bindProgram(stdProgram);
             this._curStreamMask = this._streamsOf(stdProgram);
@@ -4748,6 +4891,16 @@ package asaot.three
             }
         }
 
+        // Batch 17 (§53): Material.premultipliedAlpha -> the SOURCE factor of
+        // NormalBlending becomes ONE (the fragment already multiplied rgb by
+        // alpha). three.js reads its premultipliedAlpha flag ONLY inside the
+        // NormalBlending branch of WebGLState.setBlending, so no other mode moves.
+        public static function blendSrcForMaterial(blending:int, premultipliedAlpha:Boolean):String
+        {
+            if (premultipliedAlpha && blending == Material.NormalBlending) return "one";
+            return AGALRenderer.blendSrcFor(blending);
+        }
+
         public static function blendDstFor(blending:int):String
         {
             switch (blending)
@@ -5077,7 +5230,9 @@ package asaot.three
         // ------------------------------------------------------------------
 
         private function _buildBasicProgram(map:Boolean, decode:Boolean, fog:Boolean,
-                                           toneMapped:Boolean = true):Program3D
+                                           toneMapped:Boolean = true,
+                                           premultiplied:Boolean = false,
+                                           vertexColors:Boolean = false):Program3D
         {
             // Vertex: MVP-transform position (va0). M20 adds the map slot's uv
             // transform (vc40/vc41) for a textured unlit material; without a
@@ -5113,6 +5268,16 @@ package asaot.three
                     'mov v1.xyz, vt0.xyz\n' +
                     'mov v1.w, vc0.xxxx\n';   // padding: AIR #3633 needs all four
             }
+            if (vertexColors)
+            {
+                // Batch 17 (§35.8): per-vertex colour rides in va3 and travels
+                // in v0 -- v1 is the fog world position in this program (the
+                // LINE program, whose colour lives in v1, has no fog). AIR #3633:
+                // every component of a varying must be written.
+                vertexSrc +=
+                    'mov v0.xyz, va3.xyz\n' +
+                    'mov v0.w, vc0.xxxx\n';
+            }
 
             var fragSrc:String = '';
             if (map)
@@ -5130,7 +5295,13 @@ package asaot.three
             {
                 fragSrc += 'mov ft0, fc0\n';
             }
-            fragSrc += this._basicFragmentTail(fog, toneMapped);
+            if (vertexColors)
+            {
+                // color_fragment.glsl.js: diffuseColor *= vColor (rgb only --
+                // vertex colours never carry alpha here).
+                fragSrc += 'mul ft0.xyz, ft0.xyz, v0.xyz\n';
+            }
+            fragSrc += this._basicFragmentTail(fog, toneMapped, premultiplied);
 
             // AGAL 2: the uv-transform rows live at vc40+ and the fog block at
             // fc37+, both above AGAL 1's 28-register file. Assembling with the
@@ -5173,7 +5344,8 @@ package asaot.three
 
         // Tone map -> R7 sRGB encode -> alpha test -> output, on the COLOR
         // already sitting in ft0 (rgb) with its alpha in ft0.w.
-        private function _basicFragmentTail(fog:Boolean = false, toneMapped:Boolean = true):String
+        private function _basicFragmentTail(fog:Boolean = false, toneMapped:Boolean = true,
+                                            premultiplied:Boolean = false):String
         {
             return (
                 // M20: fog mixes the LINEAR color toward the fog colour before
@@ -5195,6 +5367,9 @@ package asaot.three
                 // replicated across the register.
                 'sub ft1, ft0.wwww, fc15.zzzz\n' +
                 'kil ft1.xxxx\n' +
+                // Batch 17 (§53): PREMULTIPLIED_ALPHA -- three.js multiplies the
+                // fragment rgb by its alpha AFTER the colour-space encode.
+                (premultiplied ? 'mul ft0.xyz, ft0.xyz, ft0.wwww\n' : '') +
                 'mov oc, ft0\n');
         }
 
@@ -5521,7 +5696,8 @@ package asaot.three
         }
 
         private function _buildStandardProgram(dirs:int, shadows:int, decode:int, flat:Boolean,
-                                               fog:Boolean, prefiltered:Boolean = false):Program3D
+                                               fog:Boolean, prefiltered:Boolean = false,
+                                               premultiplied:Boolean = false):Program3D
         {
             // Vertex: MVP-transform position (va0), world-transform position via
             // the model matrix (vc4..vc7) into v1, transform the normal (va1) by
@@ -6059,9 +6235,27 @@ package asaot.three
                 // components (AIR #3701), so the alpha is parked in ft4.w
                 // before ft8 is consumed by the alpha test.
                 'mov ft4.w, ft8.xxxx\n' +
+                // Batch 17 (§53): PREMULTIPLIED_ALPHA -- rgb *= alpha after the
+                // colour-space encode (three.js premultiplied_alpha_fragment
+                // sits right after colorspace_fragment), before the alpha test.
+                (premultiplied ? 'mul ft4.xyz, ft4.xyz, ft4.wwww\n' : '') +
                 'sub ft8, ft8, fc15.zzzz\n' +
                 'kil ft8.xxxx\n' +
                 'mov oc, ft4\n';
+
+            // Batch 17 (§32.8, R1a): the albedo straight to the screen. ft2's xyz
+            // has been scratch since stage 3 (only its alpha survived, read by the
+            // opacity multiply above), so the base-colour fetch is repeated here
+            // rather than trusting a dead register; its LINEAR decoded value goes
+            // to oc with no lighting, tone map or output encode.
+            if (AGALRenderer.debugAlbedo)
+            {
+                fragSrc +=
+                    'tex ft2, v2.xy, fs0 <2d,clamp,linear,mipnone>\n' +
+                    AGALRenderer.srgbDecodeBlock('ft2', decode, AGALRenderer.DECODE_MAP, 'ft9') +
+                    'mul ft2.xyz, ft2.xyz, fc4.xyz\n' +
+                    'mov oc, ft2\n';
+            }
 
             var vertex:AGALMiniAssembler = new AGALMiniAssembler();
             vertex.assemble(Context3DProgramType.VERTEX, vertexSrc, AGAL_VERSION);
@@ -6501,7 +6695,12 @@ package asaot.three
                 'mul ft7.xyz, ft7.xyz, fc2.xyz\n' +
                 'mul ft7.xyz, ft7.xyz, ft14.xyz\n' +   // * multiScatteringCompensation (D173)
                 'mul ft7.xyz, ft7.xyz, ft10.yyyy\n' +
-                'add ft4.xyz, ft4.xyz, ft7.xyz\n';
+                'add ft4.xyz, ft4.xyz, ft7.xyz\n' +
+                // Batch 17 (§53, D50 follow-up): scale the additive contribution
+                // by the material opacity (fc15.w -- _fillPunctualConstants
+                // uploads 1.0 for an opaque draw) while the colour is still
+                // LINEAR, i.e. before the tone-map / sRGB encode below.
+                'mul ft4.xyz, ft4.xyz, fc15.wwww\n';
 
             // Encode to sRGB (fc41/fc42, D170) and output; no emissive in an
             // additive pass. M10: tone mapping is applied to the linear
@@ -6517,7 +6716,11 @@ package asaot.three
                 // sRGB material would be encoded differently in the additive
                 // punctual passes than in the pass underneath it.
                 AGALRenderer.srgbEncodeBlock('ft4') +
-                'mov ft4.w, fc6.wwww\n' +
+                // Batch 17 (§53, D50 follow-up): alpha 0, not 1.0. The additive
+                // pass blends with ('one','one'); writing 1.0 accumulated alpha
+                // on every light (the D50 failure mode). fc4.w is 0 in a punctual
+                // pass (baseColor.a is unused), so it is the zero register.
+                'mov ft4.w, fc4.wwww\n' +
                 'mov oc, ft4\n';
 
             var vertex:AGALMiniAssembler = new AGALMiniAssembler();
@@ -6667,7 +6870,11 @@ package asaot.three
             this._uploadSrgbConstants();
             // M10: the punctual fragment tone-maps its additive contribution too,
             // so it needs fc14..fc21 as well.
-            this._uploadToneConstants(material.alphaTest, material.opacity);
+            // Batch 17 (§53, D50 follow-up): fc15.w is the opacity the additive
+            // pass scales its RGB by. An OPAQUE material (transparent = false)
+            // has no alpha blend at all in three.js -- opacity is ignored -- so it
+            // uploads 1.0 and keeps the full light.
+            this._uploadToneConstants(0, material.transparent ? material.opacity : 1);
         }
 
         // Widen the geometry's Vector.<Number> index attribute to the

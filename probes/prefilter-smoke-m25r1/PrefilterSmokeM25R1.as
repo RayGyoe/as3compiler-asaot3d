@@ -17,6 +17,10 @@
 //   E. the bake end to end: a bright spot's peak must fall monotonically down the
 //      ladder -- this is the actual "roughness blurs the reflection" claim
 //   F. the storage round trip (D177): the sRGB OETF + the renderer's EOTF
+//   G. Batch 17: the shared halving chain (PrefilterPyramid) is texel-identical
+//      to the per-level derivation and halves the downsample passes; and
+//      backgroundBlurriness resolves to a ladder level when the ladder was baked
+//      from the background cube (otherwise null -> the D156 cone stays)
 //
 // Run from asaot3d/:
 //   node ../as3compiler/src/index.ts \
@@ -27,6 +31,7 @@ import asaot.three.AGALRenderer;
 import asaot.three.extras.EnvironmentPrefilter;
 import asaot.three.extras.EquirectangularToCube;
 import asaot.three.extras.LightProbeGenerator;
+import asaot.three.extras.PrefilterPyramid;
 import asaot.three.extras.PrefilteredEnvironment;
 import asaot.three.math.Vector3;
 import asaot.three.textures.CubeTexture;
@@ -371,6 +376,137 @@ check("F3 envIntensityOf folds that divisor into the per-draw scalar",
       near(AGALRenderer.envIntensityOf(1.0, cube, 2.0), 8.0, 1e-9));
 check("F4 the ladder keeps one divisor for every level (one scalar per slot)",
       ladder.hdrScale == 8.0);
+
+// ---------------------------------------------------------------------------
+// G. Batch 17: one halving chain per bake + backgroundBlurriness as a level
+// ---------------------------------------------------------------------------
+var pyramid:PrefilterPyramid = new PrefilterPyramid(base);
+var sameTexels:Boolean = true;
+var ll:int;
+for (ll = 1; ll < 6; ll++)
+{
+    var a:FloatPanorama = EnvironmentPrefilter.blurFor(base, EnvironmentPrefilter.LEVEL_ROUGHNESS[ll]);
+    var b2:FloatPanorama = pyramid.blurFor(EnvironmentPrefilter.LEVEL_ROUGHNESS[ll]);
+    if (a.width != b2.width || a.height != b2.height) sameTexels = false;
+    else
+    {
+        var q:int;
+        for (q = 0; q < a.data.length; q++)
+        {
+            if (a.data[q] != b2.data[q]) { sameTexels = false; break; }
+        }
+    }
+}
+check("G1 the shared chain gives texel-identical levels", sameTexels);
+check("G2 level 0 is the base itself (sharp bake)", pyramid.blurFor(0.0) == base);
+check("G3 one chain: 5 downsample passes for the whole six-level ladder",
+      pyramid.downsamples == EnvironmentPrefilter.MAX_OCTAVE);
+check("G4 the chain is the full ladder depth (octaves 0..MAX_OCTAVE)",
+      pyramid.builtOctaves == EnvironmentPrefilter.MAX_OCTAVE + 1);
+
+// backgroundBlurCube: ladder level only for a ladder baked from THIS cube.
+var bgCube:CubeTexture = ladder.sharpCube;
+var lod5:CubeTexture = AGALRenderer.backgroundBlurCube(bgCube, 1.0, ladder);
+check("G5 blurriness 1.0 resolves to the roughest level", lod5 == ladder.levels[5]);
+check("G6 blurriness 0.5 resolves to the nearest level (0.4 -> index 2)",
+      AGALRenderer.backgroundBlurCube(bgCube, 0.5, ladder) == ladder.levels[2]);
+check("G7 blurriness 0 keeps the sharp cube (null -> no substitution)",
+      AGALRenderer.backgroundBlurCube(bgCube, 0.0, ladder) == null);
+check("G8 NaN blurriness is not a level", AGALRenderer.backgroundBlurCube(bgCube, NaN, ladder) == null);
+check("G9 blurriness above 1 clamps to the roughest level",
+      AGALRenderer.backgroundBlurCube(bgCube, 4.0, ladder) == ladder.levels[5]);
+check("G10 no ladder -> null (the D156 cone stays in charge)",
+      AGALRenderer.backgroundBlurCube(bgCube, 1.0, null) == null);
+var otherCube:CubeTexture = EquirectangularToCube.decorate(new CubeTexture(), 8.0);
+check("G11 a ladder baked from another cube is never substituted",
+      AGALRenderer.backgroundBlurCube(otherCube, 1.0, ladder) == null);
+
+// ---------------------------------------------------------------------------
+// H. Batch 17: PrefilterJob slices a level into blur + six faces
+// ---------------------------------------------------------------------------
+var img2:HDRImage = discImage(128, 64, 10);
+var jobScale:Number = EquirectangularToCube.autoScale(img2);
+var job:PrefilterJob = new PrefilterJob(img2, 16, jobScale);
+var steps:int = 0;
+var sawHalf:Boolean = false;
+var worstStepMs:Number = 0;
+while (!job.done && steps < 500)
+{
+    var st0:Number = new Date().time;
+    job.step();
+    var dt:Number = new Date().time - st0;
+    if (dt > worstStepMs) worstStepMs = dt;
+    steps++;
+    if (steps == 7) check("H1 a complete level is 7 sub-steps: blur + 6 faces", job.completed == 1 && job.cubes[0] != null);
+    if (steps == 8) { sawHalf = job.cubes[1] == null && job.partial().levelCount == 1; }
+}
+check("H2 the whole ladder takes 42 sub-steps", steps == job.levelCount * 7);
+check("H3 a level in flight is not exposed as a cube", sawHalf);
+check("H4 partial() only ever has complete levels", job.result != null && job.result.levelCount == 6);
+
+var refLadder:PrefilteredEnvironment = EnvironmentPrefilter.bake(img2, 16, jobScale);
+var faceOk:Boolean = true;
+var ff:int;
+for (ff = 0; ff < 6 && faceOk; ff++)
+{
+    var fa:BitmapData = job.cubes[5].images[ff];
+    var fb:BitmapData = refLadder.levels[5].images[ff];
+    var fy:int;
+    for (fy = 0; fy < 16 && faceOk; fy++)
+    {
+        var fx:int;
+        for (fx = 0; fx < 16; fx++)
+        {
+            if (fa.getPixel32(fx, fy) != fb.getPixel32(fx, fy)) { faceOk = false; break; }
+        }
+    }
+}
+check("H5 staged bake == single-shot bake, texel for texel (roughest level)", faceOk);
+
+var bigImg:HDRImage = discImage(512, 256, 20);
+var tA:Number = new Date().time;
+EnvironmentPrefilter.bake(bigImg, 128);
+var bakeMs:Number = new Date().time - tA;
+trace("  H6 whole 6-level 128px bake: " + int(bakeMs) + " ms (pyramid path)");
+var job2:PrefilterJob = new PrefilterJob(bigImg, 128, 0);
+var tB:Number = new Date().time;
+var maxStep:Number = 0;
+var maxWhich:int = -1;
+var sc:int = 0;
+while (!job2.done && sc < 500)
+{
+    var s0:Number = new Date().time;
+    job2.step();
+    var d1:Number = new Date().time - s0;
+    if (d1 > maxStep) { maxStep = d1; maxWhich = sc; }
+    sc++;
+}
+trace("  H7 staged 128px bake: worst sub-step " + int(maxStep) + " ms (sub-step " + maxWhich + " of " + sc + "), whole job " + int(new Date().time - tB) + " ms");
+
+// Old-style per-level step (one whole level per call) vs the staged worst sub-step,
+// so the doc claims match a measurement rather than an expectation.
+var oldBase:FloatPanorama = FloatPanorama.fromHDRImage(bigImg);
+var oldScale:Number = EquirectangularToCube.autoScale(bigImg);
+var oldWorst:Number = 0;
+var oldWhich:int = -1;
+var oi:int;
+for (oi = 0; oi < 6; oi++)
+{
+    var o0:Number = new Date().time;
+    var osrc:PanoramaSampler = EnvironmentPrefilter.blurFor(oldBase, EnvironmentPrefilter.LEVEL_ROUGHNESS[oi]);
+    EquirectangularToCube.bakeBitmapsSampled(osrc, 128, oldScale);
+    var od:Number = new Date().time - o0;
+    if (od > oldWorst) { oldWorst = od; oldWhich = oi; }
+}
+trace("  H8 old per-level step (blurFor + 6 faces): worst " + int(oldWorst) + " ms (level " + oldWhich + "), vs staged worst " + int(maxStep) + " ms");
+var freshPy:PrefilterPyramid = new PrefilterPyramid(oldBase);
+var p0:Number = new Date().time;
+var l1src:PanoramaSampler = freshPy.blurFor(0.2);
+var l1blur:Number = new Date().time - p0;
+var f0:Number = new Date().time;
+EquirectangularToCube.bakeFaceBitmapSampled(l1src, 0, 128, oldScale);
+var f1:Number = new Date().time - f0;
+trace("  H9 level 1: blur " + int(l1blur) + " ms (octave 0, full 512-wide), one face " + int(f1) + " ms");
 
 // ---------------------------------------------------------------------------
 if (failed == 0) trace("ALL PASS");

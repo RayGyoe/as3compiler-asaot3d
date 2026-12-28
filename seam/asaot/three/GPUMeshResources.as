@@ -19,10 +19,14 @@ package asaot.three
         public var vertexBuffer:VertexBuffer3D = null;
         public var normalBuffer:VertexBuffer3D = null;
         public var uvBuffer:VertexBuffer3D = null;
+        // Batch 17 (§35.8): per-vertex colour stream (va3) for
+        // MeshBasicMaterial.vertexColors / LightProbeHelper.
+        public var colorBuffer:VertexBuffer3D = null;
         public var indexBuffer:IndexBuffer3D = null;
         public var positionVersion:int = -1;
         public var normalVersion:int = -1;
         public var uvVersion:int = -1;
+        public var colorVersion:int = -1;
         public var indexVersion:int = -1;
 
         // M19 wireframe: the same CPU-expanded quad buffers the M11 LineSegments

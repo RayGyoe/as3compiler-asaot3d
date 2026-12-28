@@ -58,17 +58,24 @@ package asaot.three.objects
         // Raycaster hits run once per click, but a single hit walks every triangle
         // of the mesh, so the per-triangle path must not allocate (AGENTS.md).
         // These are per-instance: two meshes can be visited inside one traversal.
-        private var _pickSphere:Sphere = new Sphere();
-        private var _pickRay:Ray = new Ray();
-        private var _pickInverse:Matrix4 = new Matrix4();
-        private var _pickHitAt:Vector3 = new Vector3();
-        private var _pickInterPoint:Vector3 = new Vector3();
-        private var _pickWorldPoint:Vector3 = new Vector3();
-        private var _pickVA:Vector3 = new Vector3();
-        private var _pickVB:Vector3 = new Vector3();
-        private var _pickVC:Vector3 = new Vector3();
-        private var _pickBary:Vector3 = new Vector3();
-        private var _pickDistance:Number = 0;
+        // Batch 17 (§19.7): protected so InstancedMesh.raycast can share them
+        // (it runs the same walk per instance).
+        protected var _pickSphere:Sphere = new Sphere();
+        protected var _pickRay:Ray = new Ray();
+        protected var _pickInverse:Matrix4 = new Matrix4();
+        protected var _pickHitAt:Vector3 = new Vector3();
+        protected var _pickInterPoint:Vector3 = new Vector3();
+        protected var _pickWorldPoint:Vector3 = new Vector3();
+        protected var _pickVA:Vector3 = new Vector3();
+        protected var _pickVB:Vector3 = new Vector3();
+        protected var _pickVC:Vector3 = new Vector3();
+        protected var _pickBary:Vector3 = new Vector3();
+        protected var _pickDistance:Number = 0;
+        // Batch 17 (§19.7): the world matrix the hit point/distance is measured
+        // with (null = this.matrixWorld) and the instance id stamped on hits.
+        // InstancedMesh.raycast sets both before each shared local walk.
+        protected var _pickWorldMatrix:Matrix4 = null;
+        protected var _pickInstanceId:int = -1;
 
         public function Mesh(geometry:BufferGeometry = null, material:Material = null)
         {
@@ -213,12 +220,26 @@ package asaot.three.objects
         // metre would still be walked triangle by triangle on every pointer move.
         override public function raycast(raycaster:Raycaster, intersects:Vector.<Intersection>):Boolean
         {
+            this._pickWorldMatrix = null;
+            this._pickInstanceId = -1;
+            return this._raycastLocal(raycaster, intersects);
+        }
+
+        // Batch 17 (§19.7): the local-space triangle walk, shared with
+        // InstancedMesh.raycast (which sets _pickWorldMatrix = matrixWorld *
+        // instanceMatrix and _pickInstanceId before each call). The bounds test
+        // and the inverse ray use _pickWorldMatrix when it is set, so a mesh and
+        // an instance go through the exact same code.
+        protected function _raycastLocal(raycaster:Raycaster, intersects:Vector.<Intersection>):Boolean
+        {
             var geometry:BufferGeometry = this.geometry;
             var material:Material = this.material;
             if (geometry == null || material == null) return true;
 
             var position:BufferAttribute = geometry.getAttribute("position");
             if (position == null) return true;
+
+            var world:Matrix4 = this._pickWorldMatrix != null ? this._pickWorldMatrix : this.matrixWorld;
 
             // World-space bounding sphere first (computed lazily, as three.js does).
             if (geometry.boundingSphere == null) geometry.computeBoundingSphere();
@@ -228,7 +249,7 @@ package asaot.three.objects
                 // so applying the world matrix to geometry.boundingSphere itself
                 // would corrupt the local bounds (and the next frame's culling).
                 this._pickSphere.copy(geometry.boundingSphere);
-                this._pickSphere.applyMatrix4(this.matrixWorld);
+                this._pickSphere.applyMatrix4(world);
 
                 this._pickRay.copy(raycaster.ray).recast(raycaster.near);
                 if (!this._pickSphere.containsPoint(this._pickRay.origin))
@@ -241,7 +262,7 @@ package asaot.three.objects
 
             // Everything below runs in the mesh's LOCAL space, which is what makes
             // one geometry reusable by many meshes at different transforms.
-            this._pickInverse.copy(this.matrixWorld).invert();
+            this._pickInverse.copy(world).invert();
             this._pickRay.copy(raycaster.ray).applyMatrix4(this._pickInverse);
 
             if (geometry.boundingBox != null && !this._pickRay.intersectsBox(geometry.boundingBox)) return true;
@@ -304,6 +325,7 @@ package asaot.three.objects
             hit.distance = this._pickDistance;
             hit.point = this._pickWorldPoint.clone();
             hit.object = this;
+            hit.instanceId = this._pickInstanceId;
 
             var bary:Vector3 = new Vector3();
             Triangle.getBarycoord(this._pickInterPoint, this._pickVA, this._pickVB, this._pickVC, bary);
@@ -354,7 +376,8 @@ package asaot.three.objects
             }
             if (hit == null) return false;
 
-            this._pickWorldPoint.copy(hit).applyMatrix4(this.matrixWorld);
+            this._pickWorldPoint.copy(hit).applyMatrix4(
+                this._pickWorldMatrix != null ? this._pickWorldMatrix : this.matrixWorld);
             this._pickDistance = raycaster.ray.origin.distanceTo(this._pickWorldPoint);
             if (this._pickDistance < raycaster.near || this._pickDistance > raycaster.far) return false;
             return true;

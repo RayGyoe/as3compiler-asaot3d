@@ -26,6 +26,11 @@ package asaot.three.materials
         // Device-pixel edge width (three.js MeshBasicMaterial.js
         // `wireframeLinewidth = 1`); see MeshStandardMaterial.wireframeLinewidth.
         public var wireframeLinewidth:Number;
+        // Batch 17 (§35.8): per-vertex colour (va3, three.js
+        // Material.vertexColors). Only MeshBasicMaterial draws vertex colours;
+        // the basic program gained the colour stream for LightProbeHelper.
+        // LineBasicMaterial has its own flag for the LINE program (D149).
+        public var vertexColors:Boolean;
 
         public function MeshBasicMaterial()
         {
@@ -34,6 +39,7 @@ package asaot.three.materials
             this.map = null;
             this.wireframe = false;
             this.wireframeLinewidth = 1;
+            this.vertexColors = false;
         }
     }
 }

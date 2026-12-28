@@ -152,32 +152,47 @@ package asaot.three.extras
             if (!(scale > 0)) scale = 1.0;
 
             var faces:Vector.<Vector.<uint>> = new Vector.<Vector.<uint>>(6, true);
+            var face:int;
+            for (face = 0; face < 6; face++)
+            {
+                faces[face] = EquirectangularToCube.bakeFaceTexelsSampled(src, face, faceSize, scale);
+            }
+            return faces;
+        }
+
+        // Batch 17 (§35.8): ONE face of the bake loop, split out so PrefilterJob
+        // can bake (and keep) one face per frame. The direction math, the bilinear
+        // lookup and the D154 encode are unchanged -- bakeTexelsSampled above is
+        // just the six-face loop over this, so the two cannot drift.
+        public static function bakeFaceTexelsSampled(src:PanoramaSampler, face:int, faceSize:int,
+                                                     scale:Number):Vector.<uint>
+        {
+            if (src == null) throw new Error("EquirectangularToCube.bakeFaceTexelsSampled: null sampler");
+            if (faceSize <= 0) throw new Error("EquirectangularToCube.bakeFaceTexelsSampled: faceSize must be > 0");
+            if (face < 0 || face > 5) throw new Error("EquirectangularToCube.bakeFaceTexelsSampled: face must be 0..5");
+            if (!(scale > 0)) scale = 1.0;
+
+            var texels:Vector.<uint> = new Vector.<uint>(faceSize * faceSize, true);
             var dir:Vector3 = new Vector3();
             var uv:Vector2 = new Vector2();
             var px:Vector.<Number> = new Vector.<Number>(3, true);
             var invScale:Number = 1.0 / scale;
 
-            var face:int;
-            for (face = 0; face < 6; face++)
+            var y:int;
+            for (y = 0; y < faceSize; y++)
             {
-                var texels:Vector.<uint> = new Vector.<uint>(faceSize * faceSize, true);
-                var y:int;
-                for (y = 0; y < faceSize; y++)
+                var v:Number = (y + 0.5) / faceSize;
+                var x:int;
+                for (x = 0; x < faceSize; x++)
                 {
-                    var v:Number = (y + 0.5) / faceSize;
-                    var x:int;
-                    for (x = 0; x < faceSize; x++)
-                    {
-                        var u:Number = (x + 0.5) / faceSize;
-                        EquirectangularToCube.faceDirection(face, u, v, dir);
-                        EquirectangularToCube.equirectUv(dir, uv);
-                        src.sampleBilinear(uv.x, uv.y, px);
-                        texels[y * faceSize + x] = EquirectangularToCube.encode(px, invScale);
-                    }
+                    var u:Number = (x + 0.5) / faceSize;
+                    EquirectangularToCube.faceDirection(face, u, v, dir);
+                    EquirectangularToCube.equirectUv(dir, uv);
+                    src.sampleBilinear(uv.x, uv.y, px);
+                    texels[y * faceSize + x] = EquirectangularToCube.encode(px, invScale);
                 }
-                faces[face] = texels;
             }
-            return faces;
+            return texels;
         }
 
         // The sRGB OETF (IEC 61966-2-1), the exact inverse of the shader's
@@ -229,34 +244,49 @@ package asaot.three.extras
                                                  faceSize:int):Vector.<BitmapData>
         {
             var out:Vector.<BitmapData> = new Vector.<BitmapData>(6, true);
-            var rect:Rectangle = new Rectangle(0, 0, faceSize, faceSize);
-            var px:ByteArray = new ByteArray();
             var face:int;
             for (face = 0; face < 6; face++)
             {
-                var bd:BitmapData = new BitmapData(faceSize, faceSize, false, 0xFF000000);
-                // setPixels reads 32-bit words off a ByteArray whose CURSOR drives
-                // them, in A,R,G,B byte order for the default big endian (see
-                // BitmapData_setPixels). Handing it anything else is not a short
-                // copy, it is #2030 -- so the pack below is explicit.
-                var t:Vector.<uint> = texels[face];
-                px.length = 0;
-                px.position = 0;
-                var k:int;
-                var n:int = t.length;
-                for (k = 0; k < n; k++)
-                {
-                    var v:uint = t[k];
-                    px.writeByte((v >> 24) & 0xFF);
-                    px.writeByte((v >> 16) & 0xFF);
-                    px.writeByte((v >> 8) & 0xFF);
-                    px.writeByte(v & 0xFF);
-                }
-                px.position = 0;
-                bd.setPixels(rect, px);
-                out[face] = bd;
+                out[face] = EquirectangularToCube.bitmapFromTexels(texels[face], faceSize);
             }
             return out;
+        }
+
+        // Batch 17 (§35.8): ONE face's ARGB words -> its BitmapData, split out of
+        // bitmapsFromTexels so PrefilterJob can hold faces one at a time.
+        public static function bitmapFromTexels(t:Vector.<uint>, faceSize:int):BitmapData
+        {
+            var rect:Rectangle = new Rectangle(0, 0, faceSize, faceSize);
+            var px:ByteArray = new ByteArray();
+            var bd:BitmapData = new BitmapData(faceSize, faceSize, false, 0xFF000000);
+            // setPixels reads 32-bit words off a ByteArray whose CURSOR drives
+            // them, in A,R,G,B byte order for the default big endian (see
+            // BitmapData_setPixels). Handing it anything else is not a short
+            // copy, it is #2030 -- so the pack below is explicit.
+            px.length = 0;
+            px.position = 0;
+            var k:int;
+            var n:int = t.length;
+            for (k = 0; k < n; k++)
+            {
+                var v:uint = t[k];
+                px.writeByte((v >> 24) & 0xFF);
+                px.writeByte((v >> 16) & 0xFF);
+                px.writeByte((v >> 8) & 0xFF);
+                px.writeByte(v & 0xFF);
+            }
+            px.position = 0;
+            bd.setPixels(rect, px);
+            return bd;
+        }
+
+        // Batch 17 (§35.8): one face of the prefilter bake, sampled from any
+        // panorama sampler, as a BitmapData.
+        public static function bakeFaceBitmapSampled(src:PanoramaSampler, face:int, faceSize:int,
+                                                    scale:Number):BitmapData
+        {
+            return EquirectangularToCube.bitmapFromTexels(
+                EquirectangularToCube.bakeFaceTexelsSampled(src, face, faceSize, scale), faceSize);
         }
 
         // D154: mark a baked cube as gamma-encoded LINEAR radiance (not sRGB

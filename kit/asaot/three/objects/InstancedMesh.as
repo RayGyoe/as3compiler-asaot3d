@@ -13,7 +13,9 @@
 //     instanceCount cap) instances through Context3DNative.drawTrianglesInstanced.
 //   * AGAL path / AIR: Stage3D has no instancing API. AGALRenderer does NOT draw
 //     the base geometry once (that would be a silently wrong picture): it prints
-//     one diagnostic and skips the object, and the same for the AGAL shadow pass.
+//     one diagnostic and skips the object. The AGAL SHADOW pass is different:
+//     Batch 17 expands the caster into one depth draw per instance (CPU
+//     expansion), so castShadow works on AIR too -- at one draw per instance.
 //
 // DIVERGENCE (D253): the per-instance matrix is FOUR vec4 column attributes,
 // `instanceMatrix0` .. `instanceMatrix3`, not one itemSize-16 attribute. The
@@ -29,15 +31,18 @@
 // `setMatrixAt` bumps the version of the four columns it touched, so the seam
 // re-uploads on the next draw without any manual dirty flag.
 //
-// NOT IMPLEMENTED (registered): raycast (three-api-design.md §19.7), and
-// castShadow on the AGAL shadow pass (skipped with a diagnostic; the native
-// shadow pass -- what nyc-m36 uses -- draws its own casters).
+// PICKING (Batch 17, three-api-design.md §19.7): raycast walks every instance
+// through Mesh._raycastLocal and stamps Intersection.instanceId (three.js
+// InstancedMesh.js:149).
 package asaot.three.objects
 {
     import asaot.three.core.BufferAttribute;
     import asaot.three.core.BufferGeometry;
     import asaot.three.core.InstancedBufferAttribute;
     import asaot.three.core.InstancedBufferGeometry;
+    import asaot.three.core.Intersection;
+    import asaot.three.core.Raycaster;
+    import asaot.three.core.Sphere;
     import asaot.three.materials.Material;
     import asaot.three.math.Color;
     import asaot.three.math.Matrix4;
@@ -70,6 +75,12 @@ package asaot.three.objects
         // Optional per-instance RGB (itemSize 3, attribute "instanceColor"), created
         // by the first setColorAt.
         public var instanceColor:InstancedBufferAttribute = null;
+
+        // Picking scratch (Batch 17): the instance matrix and its world product,
+        // plus the per-instance bounding sphere copy.
+        private var _pickInstance:Matrix4 = new Matrix4();
+        private var _pickInstanceWorld:Matrix4 = new Matrix4();
+        private var _pickInstanceSphere:Sphere = new Sphere();
 
         public function InstancedMesh(geometry:BufferGeometry = null, material:Material = null, count:int = 0)
         {
@@ -184,6 +195,53 @@ package asaot.three.objects
             this.instanceColor.array[o + 1] = color.g;
             this.instanceColor.array[o + 2] = color.b;
             this.instanceColor.needsUpdate = true;
+        }
+
+        // Batch 17 (§19.7): per-instance picking. three.js runs the base
+        // geometry's raycast for each instance with the instance matrix folded
+        // into the world matrix and sets intersection.instanceId. Mesh.raycast
+        // used to run once on the wrapper (one un-transformed instance-0 copy at
+        // the mesh's own matrix) -- silently wrong as soon as instances moved.
+        override public function raycast(raycaster:Raycaster, intersects:Vector.<Intersection>):Boolean
+        {
+            var geometry:BufferGeometry = this.geometry;
+            var material:Material = this.material;
+            if (geometry == null || material == null) return true;
+            var position:BufferAttribute = geometry.getAttribute("position");
+            if (position == null) return true;
+
+            if (geometry.boundingSphere == null) geometry.computeBoundingSphere();
+            var sphere:Sphere = geometry.boundingSphere;
+            this._pickRay.copy(raycaster.ray).recast(raycaster.near);
+            var reach:Number = raycaster.far - raycaster.near;
+
+            var n:int = this._count;
+            for (var i:int = 0; i < n; i++)
+            {
+                this.getMatrixAt(i, this._pickInstance);
+                this._pickInstanceWorld.multiplyMatrices(this.matrixWorld, this._pickInstance);
+
+                // Same bounding-sphere reject as Mesh.raycast, per instance: a
+                // missed instance costs no triangle work.
+                if (sphere != null && !sphere.isEmpty())
+                {
+                    this._pickInstanceSphere.copy(sphere);
+                    this._pickInstanceSphere.applyMatrix4(this._pickInstanceWorld);
+                    if (!this._pickInstanceSphere.containsPoint(this._pickRay.origin))
+                    {
+                        if (this._pickRay.intersectSphere(this._pickInstanceSphere, this._pickHitAt) == null) continue;
+                        if (this._pickRay.origin.distanceToSquared(this._pickHitAt) > reach * reach) continue;
+                    }
+                }
+
+                this._pickWorldMatrix = this._pickInstanceWorld;
+                this._pickInstanceId = i;
+                this._raycastLocal(raycaster, intersects);
+            }
+
+            this._pickWorldMatrix = null;
+            this._pickInstanceId = -1;
+            return true;
         }
 
         public function getColorAt(index:int, color:Color):void
