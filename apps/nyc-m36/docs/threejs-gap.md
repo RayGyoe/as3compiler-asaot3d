@@ -21,8 +21,8 @@
 | 树 | 3 种 × 2 变体 × 3 LOD，4 叉叶簇卡片 + 风摆 + 透光，按 200 m 网格实例化 | 1 种 × 3 变体，8 张交叉卡 + 顶盖，焊死 | **B** |
 | 车辆 | 200 车 + 12 公交循环再生、6 种车型（放样车身）+ 警车/绿出租、IDM + 路口转向 + 红绿灯 + 转向灯/刹车灯/警灯 | 2,100 辆，3 种配色，盒 + 梯形舱 + 圆柱轮，车道直行 | **C**（系统） |
 | 行人 | 480 个 15 骨人物、34 vec4/人 GPU 姿态、IK 步态、过街排队、避让、交谈、撞倒 → 17 点 ragdoll → 起身 | 1,260 个 5 盒方块人，步态只有相位 | **C** |
-| 光照 | 4 个时间预设（golden 6°/19:50、midday 71°/12:57、twilight 月 8°、midnight 月 22°）+ 2 s 过渡 + 两级联阴影 + ~240 聚簇灯 | 24 h 太阳时钟（真实太阳几何，赤纬 15°）+ 单张 2048 R32F + 灯池贴片 | **B** |
-| 后期 | SSR(0.5) + GTAO(2.0 m) + FSR1 + bloom + split-tone/对比/饱和/暗角 + ACES；每个预设一套 LOOK | FS 内直接 ACES（6 算子可切）+ 自己的平面反射/探针 | **B** |
+| 光照 | 4 个时间预设（golden 6°/19:50、midday 71°/12:57、twilight 月 8°、midnight 月 22°）+ 2 s 过渡 + 两级联阴影 + ~240 聚簇灯 | 22 批已对齐：4 预设精确常量 + 2 s 混合过渡（`LightPresets` / `SkyRig.applyLightState`：光/半球/天穹/雾/interiorGlow/湿路/探针）；24 h 时钟保留；两级联阴影与 ~240 聚簇灯见 §4 | **B** |
+| 后期 | SSR(0.5) + GTAO(2.0 m) + FSR1 + bloom + split-tone/对比/饱和/暗角 + ACES；每个预设一套 LOOK | FS 内直接 ACES（6 算子可切）+ 自己的平面反射/探针；22 批把 4 套 LOOK 常量收进 `LightPresets`，exposure 折进光常量，屏幕空间 LOOK（对比/饱和/平衡/暗角/bloom）登记 §4 | **B** |
 | 相机/控制 | 4 玩家模式（走/车/自行车/直升机）+ 3 跟随相机 + 8 场景相机 + 拖动/滚轮 orbit | 轨道相机 + F 步行 + C 跟车 + V 驾驶 + 6 预设 | **B** |
 | UI/地图 | DOM HUD（品牌/工具条/传送/街牌/小地图/模式切换/速度表/相机切换）+ 全屏地图（缩放/平移/搜索/传送） | 文本 HUD + asaotui 面板 + 172 px 迷你地图 | **B–C** |
 | 音频 | 全程序化 WebAudio：风床/引擎 5 档/警笛/喇叭/碰撞/脚步/人声/信号滴答 + 3 射线遮挡 + 多普勒 | 1 条 4 s 合成环境声循环 | **C** |
@@ -108,10 +108,10 @@
 
 | 项 | 参考（`lighting.js`） | 我们（`SkyRig`） | 差距 |
 |---|---|---|---|
-| 时间 | 4 预设：golden（日光 6°@19:50、日光色 0xffbb78 ×5.0、天顶 0x2c568c、地平 0xebd1b5、雾 0xdcc5ae/0.00024、interiorGlow 0.48、wetness 0.28、exposure 1.04）、midday（71°、0xfff5e8×6.6、0x225ea8/0xc8dff5、0xc6dcf2/0.00018、0.24/0.08/0.42）、twilight（月 8°，天光 0x4c6ca8、0x102248/0xb86b6c、0x353c58/0.00032、1.25/0.55/1.06）、midnight（月 22°，0x3b3a44、0x10131a/0x3a3029、0x1a1816/0.0002、1.55/0.62/1.04） | 24 h 太阳（纬度 40.73°/赤纬 15°/网格 29.02° 真实太阳）+ 昼夜色插值 + 色温 | 两套模型；缺预设/过渡 |
-| 天光 | 半球光 sky/ground + 强度（1.48/1.58/1.3/0.72） | AmbientLight + 单向 fill（0.44/0.46 常值调参） | 缺 |
-| 天空 | three SkyMesh（Preetham，cloudCoverage 0.36…）+ 夜 glow（天顶/地平） | 位图渐变 + 卷云（`paintSky`） | 近似 |
-| 雾 | 指数高度雾 + Henyey-Greenstein 散射（uFogHeight 900） | `Fog` 线性 near/far（按 extent/fogScale） | 近似 |
+| 时间 | 4 预设：golden（日光 6°@19:50、日光色 0xffbb78 ×5.0、天顶 0x2c568c、地平 0xebd1b5、雾 0xdcc5ae/0.00024、interiorGlow 0.48、wetness 0.28、exposure 1.04）、midday（71°、0xfff5e8×6.6、0x225ea8/0xc8dff5、0xc6dcf2/0.00018、0.24/0.08/0.42）、twilight（月 8°，天光 0x4c6ca8、0x102248/0xb86b6c、0x353c58/0.00032、1.25/0.55/1.06）、midnight（月 22°，0x3b3a44、0x10131a/0x3a3029、0x1a1816/0.0002、1.55/0.62/1.04） | 22 批已对齐：`LightPresets.PRESETS` 逐字保存 4 套预设与 4 套 LOOK（`post-processing.js:19-24`）；`blendStates` 照参考（颜色/标量线性、`skyExposure` 对数、方向 slerp、日月切换淡出淡入），`NycM36` 2 s `t*t*(3−2t)` 过渡；`P` 键 / 面板 CLOCK 四按钮切换，滑杆或 `[` `]` `N` 退回 24 h 时钟 | 已对齐（LOOK 屏幕空间部分 §4） |
+| 天光 | 半球光 sky/ground + 强度（1.48/1.58/1.3/0.72） | 22 批：`SkyRig.applyLightState` 把半球光拆成 Ambient（sky）+ fill（ground），强度 `hemiIntensity × hemiK(night)`（`hemiK = 0.82 + 4.18·night`，夜间抬升替代 ~240 盏动态灯 + IBL）；主光 = `lightColor × lightIntensity × SUN_K 0.47` | 已对齐（标定常数见 `three-api-design.md` §53.13 D323） |
+| 天空 | three SkyMesh（Preetham，cloudCoverage 0.36…）+ 夜 glow（天顶/地平） | 位图渐变 + 卷云（`paintSky`）；22 批：天顶/地平 = 预设 `skyTop/skyHorizon`，夜光层 = `glowZenith → glowHorizon` 按 `nightFactor` 混入，卷云量 × `cloudDensity / 0.38`；Preetham `skyExposure` 对数窗常量化（§4） | 近似 |
+| 雾 | 指数高度雾 + Henyey-Greenstein 散射（uFogHeight 900） | `Fog` 线性 near/far（按 extent/fogScale）；22 批：`fogColor` 直取，`fogDensity` 按 `0.00024 / fogDensity` 缩放 near/far（golden 1.0 / midday 1.33 / twilight 0.75 / midnight 1.2） | 近似（FogExp2 + 高度雾不做，§4） |
 | 阴影 | 两级联，每级 2048，`far` 随高度 220–600，`normalBias 0.05` | 单张 2048 R32F，ortho 1..3000，bias −0.0002 / normalBias 0.45（18 批） | 偏大 1 级 |
 | 动态光 | 约 240 个聚簇聚光/点光（头灯 96、路灯 36+48、店面 28、警灯 6…） | 无（贴片灯池） | 引擎不支持多灯 |
 
@@ -121,8 +121,8 @@
 |---|---|---|---|
 | SSR | 屏幕空间反射（0.75 分辨率、0.5 强度、最大 42 m、roughness 0.75 门限、距离 180–360 淡出） | 自己的平面反射（路面）+ 探针（幕墙） | 机制不同，效果接近 |
 | GTAO | 0.375 分辨率、半径 2.0 m + 去噪 | 无 | 缺 |
-| Bloom | 0.35 分辨率、strength 0.24 / radius 0.40 / threshold 1.20（各预设不同） | 无 | 缺 |
-| 调色 | split-tone（暗部 ×[0.965,1.005,1.045] 亮部 ×[1.035,1.005,0.965]）、对比 1.12（绕 0.18）、饱和 1.08、暗角 0.12、每预设 balance RGB | 仅 ACES + 可选 6 算子 | 缺 |
+| Bloom | 0.35 分辨率、strength 0.24 / radius 0.40 / threshold 1.20（各预设不同） | 无（22 批把 4 套 LOOK 的 bloom / threshold 收进 `LightPresets`；需要后期 RT 链，§4） | 缺 |
+| 调色 | split-tone（暗部 ×[0.965,1.005,1.045] 亮部 ×[1.035,1.005,0.965]）、对比 1.12（绕 0.18）、饱和 1.08、暗角 0.12、每预设 balance RGB | 仅 ACES + 可选 6 算子；22 批把 4 套 LOOK 的 exposure / contrast / saturation / balance 收进 `LightPresets`，exposure 折进光常量（`SUN_K` / `hemiK`），其余需屏幕空间后期（§4） | 缺 |
 
 ### 2.8 相机与玩家控制
 
@@ -165,7 +165,7 @@
 | **19** ✅ | 街面物件实体化（一） | 地铁口实体（框架/图集/绿灯球）、热狗车 9 站（伞/菜单/玻璃）、树池 + 篦子、消防栓规格、文字贴图能力（BitmapData.draw(TextField)） | — |
 | **20** ✅ | 街面物件（二） | 路名牌贴图、信号杆整套 + 行人信号 + 信号时钟（`signalPhase/walkSignal`）、cobra 头/铸铁路灯区分（1,358 + 3,879）、消防栓 §6 重布、god ray ×6（长椅/花池 → 28） | 19 |
 | **21** ✅ | 立面系统 | 5 样式按年代（mulberry32 首抽逐位复刻，2258/489/308/178/151）+ 每样式 256×512 立面/夜间 tile（砖 0.24×0.56、6 层腰线、窗 50 %×58 %、AC 12 %、亮窗 ×0.62/0.65 + warmth）；屋顶檐口 7000 / HVAC 1149 / 脚手架 196 实例；消防梯跟样式；canyon AO / 视差室内 / 转角石垛 / 水塔三部件 → §4 | — |
-| 22 | 光照预设与调色 | 4 预设精确常量 + 2 s 过渡；曝光/平衡/对比/饱和/暗角；bloom；雾常数；walk 信号等夜间系数（interiorGlow） | 21 |
+| **22** ✅ | 光照预设与调色 | 4 预设精确常量 + 2 s 混合过渡（`LightPresets` / `SkyRig.applyLightState`）；光/半球/天穹/雾/interiorGlow/湿路/探针映射（`City.setInteriorGlow`）；`P` 键 + 面板 CLOCK 四按钮；LOOK 的 exposure 折进标定常数，对比/饱和/平衡/暗角/bloom 登记 §4 | 21 |
 | 23 | 车辆系统 | 200 车 + 12 公交（循环再生、IDM、路口转向、红绿黄灯/让行、变道、6 车型 + 公交、警车/boro、转向灯/警灯） | 20（信号） |
 | 24 | 行人 | 分节人体（大腿/小腿/脚/上臂/前臂/手/躯干/头/发）+ 步态 + 过街/避让/交谈 + 撞倒 ragdoll | 23 |
 | 25 | 控制与相机 | 4 模式（走/车/自行车/直升机）+ 3 跟随 + 8 场景 + 传送 9 处 + orbit 参数 + 键位（1–0, V, M, H, N, B） | 23 |
@@ -178,6 +178,8 @@
 **批次 20 完成记录（2026-12-29）**：信号杆整套（218 路口 / 385 根杆 / 770 灯箱 / 385 WALK 盒与路名牌，`CitySignals` 时钟材质 ×3 + `CityTextures.streetBlade()`）、cobra 与铸铁路灯（1,358 + 3,879，沿街块路缘边规则，实例化 + `CityNative.UNLIT_INST_VS`）、消防栓 §6 重布（290 只）、god ray ×6（`CityGodRays`）；旧灯笼球路灯 / 垃圾桶 / 锥筒 / 无字路牌去掉。顺带修掉 `CityGeo._boxFaces` 的 ±Z 面 extent 用反与四侧面 u 镜像（R154）。长椅 / 花池依赖广场矩形与 `landmarks.js` 的草坪数据，改归第 28 批（§4）。
 
 **批次 21 完成记录（2026-12-29）**：5 样式按年代逐位复刻（`CityBuilder.facadeStyle` + AS3 版 mulberry32，计数 2258/489/308/178/151 与 `temp/b21-count.cjs` 相等）；每样式 256×512 立面 tile + 夜间 tile（砖石 2 开间×6 层：跑马砖 0.24×0.56、顶格腰线、窗 50 %×58 %、过梁/窗台/中梃、约 12 % AC；幕墙 2 开间×4 层：mullion 0.075 / spandrel 0.20 / 天空渐变 / 1/3 邻楼倒影；夜间亮窗 `litProbability × 0.62` / `× 0.65` + warmth）；屋顶檐口 7000 实例、HVAC 1149、脚手架 196；消防梯跟样式。静态网格 89 → 93、原生材质 76 → 80、遮挡体 51 → 55（16 instanced）。canyon 天空 AO / 视差室内 / 远景聚簇亮窗 / 转角石垛与压顶 / 水塔三部件记入 §4。
+
+**批次 22 完成记录（2026-12-29）**：4 套 TIME_PRESETS 与 4 套 LOOK 原值进 `LightPresets`；`blendStates` 照参考（线性标量/颜色、`skyExposure` 对数、方向 slerp、日月切换 |1−2t| 淡出淡入）；`NycM36` 2 s `t*t*(3−2t)` 过渡；`SkyRig.applyLightState` 映射主光（×0.47）/ 半球光（拆 Ambient + fill，`hemiK` 夜间抬升）/ 天穹渐变 + 夜光层 / 雾（density 缩放 near/far）；`City.setInteriorGlow` 让窗按 `uInteriorGlow` 线性、路灯/灯池/god ray 走 24 h 曲线；`roadWetness` → `reflectStrength`、`envIntensity` → `probeStrength`；`P` 键 + 面板 CLOCK 四按钮（滑杆/`[`/`]`/`N` 退出预设）。顺带删掉 `City.as` 第 20 批遗留的重复 `godRays` 块。屏幕空间 LOOK（对比/饱和/平衡/暗角/bloom）、Preetham skyExposure、`canyonBounce` consumer 记入 §4。
 
 ---
 
@@ -202,3 +204,6 @@
 | 立面逐像素细节（室内视差 `evaluateApartmentInterior`、远景聚簇亮窗 `distantWindowLight`、转角石垛 1.2 m / 女儿墙 0.32 m 压顶 / 按米对齐开间） | TSL 片元计算；本渲染器立面只读两张 256×512 位图，按 2 开间 × 6/4 层平铺（批 21 登记） |
 | 水塔三部件实例化（腿架/桶/锥 12 边，桶板/铁箍纹理，MAX 1400） | 保留每 4 栋一个焊接六棱柱水塔（约 500 个）；三部件几何与纹理未做（批 21 登记） |
 | 网页键盘输入、Web GPU 专属降级提示 | 引擎侧未接（见上） |
+| 屏幕空间 LOOK（`LOOKS` 的 exposure / contrast 绕 0.18 / saturation / balance split-tone / vignette 0.12 / bloom 0.35 分辨率 + 阈值 + 模糊） | 本渲染器是直接呈现（`CityNative.FS` 内 ACES），没有后期 RT 链；22 批把 4 套 LOOK 原值收进 `LightPresets`，exposure 通过 `SUN_K` / `hemiK` 标定折进光常量，`toneMappingExposure` 保持 1.30（批 22 登记） |
+| Preetham `skyExposure` 物理亮度窗（twilight 6.0 / midnight 0.022 的对数过渡） | 无 Preetham 天空，天穹是位图渐变；22 批把 `skyExposure` 保留在状态对象并对数插值，但天穹按 `skyTop/skyHorizon` 常量化（批 22 登记） |
+| `canyonBounce`（预设的街谷反弹光量 0.52/0.58/0.32/0.18） | 状态对象保留该值；本渲染器没有间接反弹项可乘（ HemisphereLight fill 的 ground 色承担等效作用）（批 22 登记） |

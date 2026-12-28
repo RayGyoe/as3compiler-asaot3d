@@ -44,6 +44,10 @@ package city
         }
 
         public var hour:Number = 15.5;
+        // Lighting preset (batch 22, reference TIME_PRESETS): 0 golden / 1 midday /
+        // 2 twilight / 3 midnight; -1 = the free 24 h clock above. Set by the four
+        // CLOCK buttons (NycPanelView), cleared by any slider move.
+        public var lightPreset:int = -1;
         public var glow:Number = 1.0;        // multiplies the window/lamp emissive
         public var traffic:Number = 1.0;     // 0..1 of the 900 cars actually drawn
         public var crowd:Number = 1.0;       // 0..1 of the 384 pedestrians
@@ -92,6 +96,7 @@ package city
         public function reset():void
         {
             hour = 15.5;
+            lightPreset = -1;
             glow = 1.0;
             traffic = 1.0;
             crowd = 1.0;

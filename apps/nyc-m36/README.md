@@ -491,12 +491,38 @@ over17ms **41–50 / 512**、gcmax 1.00、rss 632 MB；web 构建 11.90 MB（58.
 PASS（23 行、0 error、1258×702、59.5 fps）；`temp/regress-b17.cjs scene-m20 shadow-m13 instancing-m40` 3/3 ok。
 
 
+### 第二十二批：光照预设与调色 —— 4 套 TIME_PRESETS · 2 s 过渡 · LOOK 映射（2026-12-29）
+
+按 `docs/threejs-gap.md` §3 的批次 22。参考源码 `temp/refnew/slop/js/lighting.js`（`TIME_PRESETS`
+第 47–128 行、`blendStates`、`AMOUNT_KEYS`、`skyDirection`）与 `js/post-processing.js`（`LOOKS` 表）。
+**同一套常量、同一套混合规则**：`LightPresets` 逐字保存 4 套预设与 4 套 LOOK，`blendStates` 按参考
+「颜色 / 标量线性插值、`skyExposure` 对数插值、方向 slerp、日月切换时直射光淡出淡入」跨 2 s
+用 `t*t*(3-2t)` 缓动；映射到本渲染器（没有屏幕空间后期通道）的部分见下表。
+
+| 项 | 改了什么 | 实测 / 结果 |
+|---|---|---|
+| **4 套预设**（§2.6） | 新 `city/LightPresets.as`：`PRESETS` = 参考 `TIME_PRESETS` 原值——**golden**（日 6°@299°、光 `0xffbb78` ×5.0、半球 `0x9abbe6/0xc88a62` 1.48、天 `0x2c568c/0xebd1b5`、雾 `0xdcc5ae`/0.00024、`interiorGlow 0.48`、wetness 0.28、env 0.54、canyonBounce 0.52、mie 0.03、云 0.36/0.38、skyExposure 0.25、LOOK 1.04/1.12/1.08/bal[1.045,1.00,0.955]/bloom .24/阈值 1.20）、**midday**（71°、`0xfff5e8` ×6.6、1.58、`0x225ea8/0xc8dff5`、`0xc6dcf2`/0.00018、0.24/0.08/0.58、0.02/0.32/0.35、0.07、LOOK 0.42/1.10/1.06/[1.015,1.00,0.985]/.18/1.35）、**twilight**（月 8°@125°、`0x8cb0e8` ×0.0、`0x4c6ca8/0x6e5048` 1.3、`0x102248/0xb86b6c`、`0x353c58`/0.00032、1.25/0.55/0.50、0.02/0.40/0.42、6.0、glow `0x22386e/0x2e3a5e`、LOOK 1.06/1.10/1.08/[1.025,0.995,1.015]/.28/1.05）、**midnight**（月 22°@165°、`0x8cb0e8` ×0.5、`0x3b3a44/0x382e36` 0.72、`0x10131a/0x3a3029`、`0x1a1816`/0.0002、1.55/0.62/0.30、0.025/0.22/0.25、0.022、glow `0x15171d/0x524840`、nightFactor 1、LOOK 1.04/1.08/1.06/[0.985,1.00,1.035]/.30/1.00） | 常量逐项对过 `lighting.js:47-128` 与 `post-processing.js:19-24`；`HOURS = [19.8333, 12.95, 20.9167, 23.0]` 是滑块位置 |
+| **2 s 过渡** | `LightPresets.skyDirection(elevation, bearing)`（网格偏角 29.02°，北 = −Z）；`blendStates(a, b, t, out)`：3 元组 lerp、标量 lerp、`skyExposure` 对数 `exp(lerp(log))`、`sunDir`/`lightDir` slerp（夹角 < 1e-4 退化取端点）；**日月不同侧时直射光 `lightIntensity × |1 − 2t|`**、方向取近侧，`moon` 标记切到近侧；`NycM36` 每帧 `updateLightTransition(dt)` 以 2 s 推进 `t`（缓动 `t*t*(3-2t)`），终点跳变（首帧 / 首次选预设）直接落到目标 | 过渡中帧 `temp/b22f-crop.png`（暖天光已到、立面仍偏白昼）与四个落定帧 `temp/b22g2-crop.png` / `b22d2-crop.png` / `b22m-crop.png` / `b22m2-crop.png` |
+| **光 / 半球光 / 天空** | `SkyRig.applyLightState(state)`：主光 = 参考 `lightColor` × `lightIntensity` × `SUN_K 0.47`；半球光拆成 Ambient（sky 色）+ fill（ground 色），总强度 `hemiIntensity × hemiK(night)`（`hemiK = 0.82 + (5.0−0.82)·nightFactor`，参考用夜间抬升的半球光替代 ~240 盏动态灯与 IBL）；天穹天顶/地平 = `skyTop/skyHorizon`，夜光层 = `glowZenith → glowHorizon` 按 `nightFactor` 混入；卷云量 × `cloudDensity / 0.38` | 4 张落定帧：golden 暖粉天光 + 低角度暖光，midday 晴蓝 + 短影，twilight 玫红地平 + 蓝紫天，midnight 暗灰天 + 亮窗 |
+| **雾** | `fogColor` → `Fog` 颜色；`fogDensity` 按 `FOG_REF 0.00024 / fogDensity` 缩放线性雾 near/far（golden 1.0、midday 1.33、twilight 0.75、midnight 1.2）；24 h 时钟仍用 0.00024（dk = 1） | 天穹地平色 + 雾色随预设一致 |
+| **亮窗 / 路灯 / god ray**（interiorGlow） | `City.setInteriorGlow(ig)`（新）：**窗**按参考 `uInteriorGlow` **线性**（`interior × max(ig, 0.62)`，`emissiveIntensity = ig / 1.55 × 1.3`，日光窗保留 15 %，golden 31 %，midnight 满）；**路灯颜色 / 灯池 / 店招 / 地面洗光 / god-ray 太阳强度**走 24 h 曲线（`v = (ig − 0.24)/1.31` 反解后调 `setNight`）；`glow` 滑杆在 ig 模式下重算同一线性值 | golden 亮窗微亮、twilight 约 80 %、midnight 满；`_glow` 关闭时传 0 |
+| **湿路反射 / 探针** | `roadWetness × 2.14` → `CityNativeSet.reflectStrength`（golden 0.60、midday 0.17、twilight 1.18、midnight 1.33，夹 0.05..1.4）；`envIntensity / 0.54` → `probeStrength`（golden 1.0 → midnight 0.56） | midnight 路面反射最亮（`b22m2-crop.png`） |
+| **UI / 键位** | `NycPanelState.lightPreset`（-1 = 24 h 滑杆；0..3 = 预设）；面板 CLOCK 行四个按钮（`19:50` / `12:57` / `20:55` / `23:00`）改设 `lightPreset`，滑杆任一拖动或 `[` `]` `N` 调时间即清回 -1；**`P` 键**循环四预设；`applyPanel()` 在预设变化时把滑杆移到该预设时刻并启动 2 s 过渡，HUD 显示 `light golden` 而不是 `time` | 键位注入 `P` → 日志 `NycM36 light preset golden  19:50 golden`（`temp/b22p-run.txt`、`b22m2-run.txt`）；`P` 后按 `N` 日志回到 `time 21.5h`（`temp/b22x-run.txt`） |
+| **明确不做 / 登记 §4** | **屏幕空间 LOOK**：exposure / split-tone `balance` / contrast（绕 0.18）/ saturation / vignette 0.12 / bloom（0.35 分辨率 + 阈值 + 模糊）需要一条后期 RT 通道，本渲染器是直接呈现（无后期链）；exposure 通过 `SUN_K` / `hemiK` 的标定折进光常量，ACES 曝光保持 1.30；**Preetham `skyExposure` 对数窗**（twilight 6.0 / midnight 0.022 的物理天空亮度窗）用天穹渐变常量化；`canyonBounce` 已保存进状态但本渲染器无对应 consumer；FogExp2 + 高度雾 / HG 散射仍是线性 Fog | 记入 `docs/threejs-gap.md` §4；设计记录 `three-api-design.md` §53.13（D322–D325） |
+| **顺带修复** | `City.as` 里第 20 批留下的重复块（`godRays` 字段与 `setSunActive` 段各出现两次，随 21 批一起提交）删除第二份 | 编译无警告变化 |
+
+回归：`NycM36 light preset …` 日志逐预设出现；窗口/灯池/反射随预设变化（四张街面帧 + 过渡中帧
+`temp/b22{g2,d2,m,m2,f}-crop.png`）；无 `constant regions exhausted`；web 构建 **11.97 MB**（59.1 s）、
+`verify-web --only nyc-m36 --shots` PASS（23 行、0 error、1258×702、3.6 s、223 KB 截图）；
+`temp/regress-b17.cjs scene-m20 shadow-m13 instancing-m40` 3/3 ok。
+
 ## 键位
 | 键 | 作用 |
 |---|---|
 | `1`–`6` | 观景点：第五大道街面 / 时代广场 / 帝国大厦观景台 / Bryant Park / 航拍 / 中央公园南 |
 | `[` `]` | 时刻 −/+ 0.5 h（0–24） |
 | `N` | 21.5 时（夜景） |
+| `P` | 循环 4 个光照预设（golden 19:50 → midday 12:57 → twilight 20:55 → midnight 23:00，2 s 过渡；与面板 CLOCK 行四个按钮等价，任一时间调整退出预设） |
 | `G` | 切原生阴影（**默认开**，`NycPanelState.shadows = true`） |
 | `R` | 切湿路平面反射（默认开） |
 | `L` | 发光强度 |

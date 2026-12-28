@@ -6318,5 +6318,55 @@ roughness 0.76 / 0.76 / 0.24 / 0.26 / 0.20，三套幕墙都命名 `"glass"`（`
 逐墙段的转交石垛 1.2 m / 女儿墙 0.32 m 压顶 / 按米对齐开间（`facadeCell` 的 `cornerPier` 与地板对齐）；
 三部件实例化水塔（腿架/桶/锥 12 边；保留每 4 栋一个焊接六棱柱约 500 个）；檐口的邻居重叠剔除。
 
+### §53.13 第二十二批：光照预设与调色 —— 4 套 TIME_PRESETS / 2 s 过渡 / LOOK 映射
 
+依据 `apps/nyc-m36/docs/threejs-gap.md` §3 批次 22。参考源码 `temp/refnew/slop/js/lighting.js`
+（`TIME_PRESETS` :47-128、`blendStates`、`AMOUNT_KEYS`、`skyDirection`、`uInteriorGlow` :417）与
+`js/post-processing.js`（`LOOKS` 表 :19-24）。
 
+**D322 4 套预设与混合规则照参考原值。** 新 `city/LightPresets.as`：`PRESETS` 保存 4 套
+（golden / midday / twilight / midnight）的名字、太阳/月亮 `(elevation, bearing)`、全部颜色与标量、
+4 套 LOOK；`skyDirection(elevation, bearing)` 与参考同式（网格偏角 29.02°，北 = −Z，返回
+`[cos(el)·sin(az), sin(el), −cos(el)·cos(az)]`）；`hexLin` 做 sRGB→线性（`THREE.Color` 口径），
+`presetState(i, out)` 产出「太阳/月亮方向分开 + 当前直射方向 + 线性颜色 + 标量」的状态对象。
+`blendStates(a, b, t, out)` 逐条对齐参考：颜色三元组与 `AMOUNT_KEYS` 线性插值、`skyExposure`
+对数插值（`a·(b/a)^t`）、`sunDir` 与同侧时的 `lightDir` slerp（夹角 < 1e-4 退化取端点）；
+**日月不同侧时**（golden→midnight 这类跨预设）直射方向取近侧、强度 `|1 − 2t|` 淡出淡入、`moon`
+切到近侧——与参考 `blendStates` 的 `moon` 分支同构。`NycM36.updateLightTransition(dt)` 按参考的
+2 s 与 `t*t*(3−2t)` 缓动推进（每次预设变化 `copyState(cur, from)` / `copyState(target, to)`，`t = 0`），
+首帧与无当前状态时直接落定。
+
+**D323 光 / 半球光 / 天穹 / 雾的映射与标定。** `SkyRig.applyLightState(state)` 是新入口（`presetMode = true`，
+`setHour` 把它清回 false 并恢复 24 h 常量）：主光 `sun.color = lightColor`、`sun.intensity = lightIntensity × SUN_K 0.47`；
+参考的半球光（天空色 + 地面色）拆成 `ambient`（sky）+ `fill`（ground），总强度
+`hemiIntensity × hemiK(nightFactor)`，`hemiK = 0.82 + (5.0 − 0.82)·nightFactor`——夜间的抬升与 24 h 时钟的
+night ambient 同量级，替代参考渲染器的 ~240 盏动态灯 + IBL。天穹：`skyZenithHex` / `skyHorizonHex` = 预设的
+`skyTop` / `skyHorizon`（线性→sRGB），夜光层 `glowZenith → glowHorizon` 按 `glowWeight = nightFactor` 混入
+（24 h 时钟两色都设回 `0x3b3630`，与原扁平米色抬升逐像素等价）；卷云乘 `cloudDensity / 0.38`。雾：
+`fogDensity / fogColor` 进 `Fog`，`setFocus` 的 near/far 乘 `FOG_REF / fogDensity`（`FOG_REF = 0.00024` = golden，
+24 h 时钟同值 ⇒ dk = 1 不改 24 h 观感）。`SUN_K` / `HEMI_*_K` 是本移植的标定常数（24 h 时钟 ~2.35 太阳、
+~1.3 环境），不是参考数值。
+
+**D324 interiorGlow / 湿路 / 探针一一对应。**
+* `City.setInteriorGlow(ig)`（新）：窗走参考的**线性** `uInteriorGlow`（`tsl-materials.js:841-853`：
+  `glassEmission = interior × max(uInteriorGlow, 0.62)`，`interior = lit × (0.55 + fixture × 2.2)`），
+  `facades[i].emissiveIntensity = ig / 1.55 × glowScale × 1.3`；路灯颜色（`smoothstep(0.4, 1.1, ig)`）、
+  灯池不透明度、店招、地面洗光、广告牌、塔冠、god-ray `sunActive` 仍走 24 h 曲线，用
+  `v = (ig − 0.24) / 1.31` 反解后调 `setNight(v)`；`setGlow(k)` 在 ig 模式（`_igMode`）下重算 `setInteriorGlow(_igValue)`，
+  `setNight` 清 `_igMode`。`NycM36.applyRigToCity(nightV, interiorGlow = -1)` 统一 24 h 与预设两条路（-1 → `setNight`）。
+* `roadWetness × 2.14` → `CityNativeSet.reflectStrength`（0.28 → 0.60 = 原调定值；0.08 → 0.17；0.55 → 1.18；0.62 → 1.33；
+  夹 0.05..1.4）；`envIntensity / 0.54` → `probeStrength`（golden 1.0、midday 1.07、twilight 0.93、midnight 0.56）。
+* `canyonBounce` 进状态对象但没有 consumer（本渲染器无间接反弹项），登记 §4。
+
+**D325 面板 / 键位 / 明确不做。** `NycPanelState.lightPreset`（默认 −1，`reset()` 也清）；面板 CLOCK 行四个按钮
+（`lp0..lp3`：`19:50` / `12:57` / `20:55` / `23:00`）只写模型，`applyPanel()` 见 `s.lightPreset != _appliedLightPreset`
+且 ≥0 时：`_appliedHour = _clockHour = LightPresets.HOURS[id]`、把 `s.hour` 同步过去（滑块跟随）并**不**调
+`setHour`（`setHour` 会清预设），`startLightPreset(id, _lightCur == null ? 0 : 2.0)`；滑杆 / `[` `]` / `N` 任一
+调时间 → `setHour` 清 `lightPreset` 与 `_appliedLightPreset`。**`P` 键**循环 4 预设（参考无此键，是本移植给无面板
+运行的入口，与按钮写同一个模型字段）。HUD 在预设模式下显示 `light <id>`。**明确不做（登记 `threejs-gap.md` §4）**：
+屏幕空间 LOOK（exposure / split-tone `balance` / contrast 绕 0.18 / saturation / vignette 0.12 / bloom 0.35 分辨率 +
+阈值 + 模糊）——本渲染器是直接呈现，没有后期 RT 链；LOOK 的 exposure 以 `SUN_K` / `hemiK` 的标定折进光常量，
+`renderer.toneMappingExposure` 保持 1.30；Preetham `skyExposure`（twilight 6.0 / midnight 0.022）的物理亮度窗
+常量化进天穹渐变；FogExp2 + 高度雾 / HG 散射仍为线性 Fog。
+
+顺带修掉第 20 批遗留在 `City.as` 的重复块（`godRays` 字段与 `setSunActive` 段各两份，21 批提交时带进去）。

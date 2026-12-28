@@ -100,18 +100,20 @@ package city
                     text("CLOCK", { text: { fontSize: 9, fontWeight: "bold", color: 0x5C6779 } }),
                     slider(timeLabel(s.hour), { key: "hour", value: s.hour01(),
                         onChange: function (v:Number):void { s.setHour01(v); cb(Dirty.ALL); } }),
-                    // Quick clock presets: the four moments the look was tuned for
-                    // (dawn, noon, golden hour, night). Each writes the model and
-                    // invalidates; applyPanel() -> setHour() does the scene + slider.
+                    // Batch 22: the four buttons are the reference's four TIME_PRESETS
+                    // (golden 19:50 / midday 12:57 / twilight 20:55 / midnight 23:00),
+                    // cross-faded over 2 s by NycM36. They write the model; applyPanel()
+                    // moves the slider to the preset's hour and starts the transition.
+                    // The slider above stays the free 24 h clock.
                     row({ key: "quickHour", gap: 4 }, [
-                        button({ key: "h06", label: "06:00",
-                                 onClick: function ():void { s.hour = 6; cb(Dirty.ALL); } }),
-                        button({ key: "h12", label: "12:00",
-                                 onClick: function ():void { s.hour = 12; cb(Dirty.ALL); } }),
-                        button({ key: "h1730", label: "17:30",
-                                 onClick: function ():void { s.hour = 17.5; cb(Dirty.ALL); } }),
-                        button({ key: "h2130", label: "21:30",
-                                 onClick: function ():void { s.hour = 21.5; cb(Dirty.ALL); } })
+                        button({ key: "lp0", label: "19:50",
+                                 onClick: function ():void { s.lightPreset = 0; cb(Dirty.ALL); } }),
+                        button({ key: "lp1", label: "12:57",
+                                 onClick: function ():void { s.lightPreset = 1; cb(Dirty.ALL); } }),
+                        button({ key: "lp2", label: "20:55",
+                                 onClick: function ():void { s.lightPreset = 2; cb(Dirty.ALL); } }),
+                        button({ key: "lp3", label: "23:00",
+                                 onClick: function ():void { s.lightPreset = 3; cb(Dirty.ALL); } })
                     ]),
                     slider("Glow " + round2(s.glow), { key: "glow", value: s.glow01(),
                         onChange: function (v:Number):void { s.setGlow01(v); cb(Dirty.ALL); } }),

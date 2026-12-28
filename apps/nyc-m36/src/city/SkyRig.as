@@ -80,6 +80,16 @@ package city
         // that detaches the fog object entirely (three.js's `scene.fog = null`).
         public var fogScale:Number = 1;
         public var fogOn:Boolean = true;
+        // Batch 22: lighting presets (city.LightPresets). When presetMode is on
+        // the light / sky / fog values come from applyLightState() instead of
+        // setHour(); the 24 h clock switches it back off.
+        public var presetMode:Boolean = false;
+        public var glowZenithHex:uint = 0x3b3630;
+        public var glowHorizonHex:uint = 0x3b3630;
+        public var glowWeight:Number = 0;       // paintSky blends the glow layer by this
+        public var fogDensity:Number = 0.00024; // reference golden fogDensity; setFocus scales far by FOG_REF / this
+        public var cloudCoverage:Number = 0.36;
+        public var cloudDensity:Number = 0.38;
         private var _skyBmp:BitmapData = null;
         private var _skyTex:Texture = null;
 
@@ -181,6 +191,14 @@ package city
             if (night > 1) night = 1;
             nightFactor = night;
             var day:Number = 1 - night;
+            // Leaving preset mode: restore the 24 h rig's own glow / fog / cloud constants.
+            presetMode = false;
+            glowZenithHex = 0x3b3630;
+            glowHorizonHex = 0x3b3630;
+            glowWeight = nightFactor;
+            fogDensity = 0.00024;
+            cloudCoverage = 0.36;
+            cloudDensity = 0.38;
 
             // Golden hour peaks at the horizon and is gone by +14 deg.
             var golden:Number = 1 - Math.min(1, Math.abs(altitudeDeg) / 14);
@@ -306,10 +324,14 @@ package city
                 // Light pollution: the sky over Manhattan at night is never the
                 // black of the zenith -- it lifts to a warm grey within ~15 deg of
                 // the horizon, because that is 4 million windows' worth of glow.
-                if (nightFactor > 0.01 && t > 0.30)
+                if (glowWeight > 0.01 && t > 0.30)
                 {
-                    var g:Number = Math.min(1, (t - 0.30) / 0.22) * nightFactor * 0.75;
-                    col = CityTextures.mixColor(col, 0x3b3630, g);
+                    var gk:Number = Math.min(1, (t - 0.30) / 0.22);
+                    var g:Number = gk * glowWeight * 0.75;
+                    // Batch 22: the glow layer is the reference's glowZenith ->
+                    // glowHorizon gradient (midnight 0x15171d -> 0x524840); the
+                    // 24 h clock sets both to 0x3b3630, the old flat lift.
+                    col = CityTextures.mixColor(col, CityTextures.mixColor(glowZenithHex, glowHorizonHex, gk), g);
                 }
                 // Cirrus, as horizontal bands. The dome is painted row by row, so a
                 // band is what this representation can express -- and at a street
@@ -332,6 +354,9 @@ package city
                         // peak so cirrus actually shows at the horizon.
                         var fade:Number = Math.min(1, t / 0.10) * Math.min(1, (0.52 - t) / 0.07);
                         var amount:Number = Math.min(1, (cw - 0.60) / 0.30) * 0.62 * fade * (1 - nightFactor);
+                        // Batch 22: preset cloudDensity scales the painted cirrus
+                        // (the 24 h clock sets 0.38, the value this 0.62 was tuned at).
+                        amount *= cloudDensity / 0.38;
                         col = CityTextures.mixColor(col, 0xeef2f7, amount);
                     }
                 }
@@ -365,10 +390,76 @@ package city
                 // at 6 km. Tying them means one number per camera preset. The panel's
                 // visibility knob multiplies that base rather than replacing it --
                 // otherwise picking a preset would silently discard the knob.
-                _fog.near = Math.max(60, extent * 0.55 * fogScale * _fogSun);
-                _fog.far = extent * 8.5 * fogScale * _fogSun;
+                // Batch 22: reference fogDensity scales the linear fog range
+                // (FogExp2 density -> our linear extent): golden 0.00024 is the
+                // reference point (dk = 1), midday 0.00018 reaches 1.33x farther,
+                // twilight 0.00032 0.75x, midnight 0.0002 1.2x.
+                var dk:Number = LightPresets.FOG_REF / fogDensity;
+                _fog.near = Math.max(60, extent * 0.55 * fogScale * _fogSun) * dk;
+                _fog.far = extent * 8.5 * fogScale * _fogSun * dk;
             }
             updateLightPositions();
+        }
+
+        // ---------------------------------------------------------- presets (batch 22)
+
+        // Apply one blended lighting state (city.LightPresets state object).
+        // The preset constants are the reference's; SUN_K / hemiK / the fog-density
+        // scale are this port's calibration into the simplified light rig (see the
+        // LightPresets header comment).
+        public function applyLightState(s:Object):void
+        {
+            presetMode = true;
+            var ld:Array = s["lightDir"] as Array;
+            _dir.set(Number(ld[0]), Number(ld[1]), Number(ld[2]));
+            var dl:Number = Math.sqrt(_dir.x * _dir.x + _dir.y * _dir.y + _dir.z * _dir.z);
+            if (dl > 1e-6)
+            {
+                _dir.set(_dir.x / dl, _dir.y / dl, _dir.z / dl);
+            }
+            var sy:Number = _dir.y;
+            if (sy > 1) sy = 1;
+            if (sy < -1) sy = -1;
+            altitudeDeg = Math.asin(sy) * 180 / Math.PI;
+
+            nightFactor = Number(s["nightFactor"]);
+            var lc:Array = s["lightColor"] as Array;
+            sun.color.setRGB(Number(lc[0]), Number(lc[1]), Number(lc[2]));
+            sun.intensity = Number(s["lightIntensity"]) * LightPresets.SUN_K;
+            sunHex = LightPresets.linearToHex(Number(lc[0]), Number(lc[1]), Number(lc[2]));
+
+            var hs:Array = s["hemiSky"] as Array;
+            var hg:Array = s["hemiGround"] as Array;
+            var hi:Number = Number(s["hemiIntensity"]) * LightPresets.hemiK(nightFactor);
+            ambient.color.setRGB(Number(hs[0]), Number(hs[1]), Number(hs[2]));
+            ambient.intensity = hi * 0.5;
+            fill.color.setRGB(Number(hg[0]), Number(hg[1]), Number(hg[2]));
+            fill.intensity = hi * 0.5;
+
+            var st:Array = s["skyTop"] as Array;
+            var sh:Array = s["skyHorizon"] as Array;
+            skyZenithHex = LightPresets.linearToHex(Number(st[0]), Number(st[1]), Number(st[2]));
+            skyHorizonHex = LightPresets.linearToHex(Number(sh[0]), Number(sh[1]), Number(sh[2]));
+            var gz:Array = s["glowZenith"] as Array;
+            var gh:Array = s["glowHorizon"] as Array;
+            glowZenithHex = LightPresets.linearToHex(Number(gz[0]), Number(gz[1]), Number(gz[2]));
+            glowHorizonHex = LightPresets.linearToHex(Number(gh[0]), Number(gh[1]), Number(gh[2]));
+            glowWeight = nightFactor;
+
+            var fc:Array = s["fogColor"] as Array;
+            var fogHex:uint = LightPresets.linearToHex(Number(fc[0]), Number(fc[1]), Number(fc[2]));
+            fogDensity = Number(s["fogDensity"]);
+            cloudCoverage = Number(s["cloudCoverage"]);
+            cloudDensity = Number(s["cloudDensity"]);
+            _fogSun = 1;
+            if (_fog != null) _fog.color.setHex(fogHex);
+            if (_scene.background is Color)
+            {
+                (_scene.background as Color).setHex(skyHorizonHex);
+            }
+
+            paintSky();
+            setFocus(_focus.x, _focus.z, _extent);
         }
 
         private function updateLightPositions():void

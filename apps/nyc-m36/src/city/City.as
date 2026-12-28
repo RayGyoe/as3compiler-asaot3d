@@ -76,21 +76,48 @@ package city
         // below drives its sunActive fade-in/out from the interior-glow value.
         public var godRays:CityGodRays;
 
-        // Batch 20: the six golden-hour canyon sun shafts. Same wiring as the
-        // plume: NycM36 feeds it the FX clock and the sky tint, and setNight()
-        // below drives its sunActive fade-in/out from the interior-glow value.
-        public var godRays:CityGodRays;
+        private var _igMode:Boolean = false;
+        private var _igValue:Number = 0.24;
 
         public function setGlow(k:Number):void
         {
             glowScale = k < 0 ? 0 : (k > 4 ? 4 : k);
-            setNight(_night);
+            if (_igMode) setInteriorGlow(_igValue);
+            else setNight(_night);
+        }
+
+        // Batch 22: the reference feeds uInteriorGlow straight from the lighting
+        // preset (0.24 midday .. 1.55 midnight); the 24 h rig derived the same
+        // value from nightFactor (ig = 0.24 + value * 1.31). Invert that so
+        // setNight()'s glow curves (facades / storefronts / lamps / god rays) are
+        // driven by the preset's exact interiorGlow: golden 0.48 -> 0.183,
+        // midday 0.24 -> 0, twilight 1.25 -> 0.771, midnight 1.55 -> 1.
+        public function setInteriorGlow(ig:Number):void
+        {
+            // Lamps, pools, god-ray sun strength, billboards and the ground /
+            // storefront washes keep the 24 h curve: invert ig = 0.24 + night * 1.31.
+            var v:Number = (ig - 0.24) / 1.31;
+            if (v < 0) v = 0; else if (v > 1) v = 1;
+            setNight(v);
+            _igMode = true;
+            _igValue = ig;
+            // Windows follow the reference's LINEAR uInteriorGlow:
+            // glassEmission = interior * max(uInteriorGlow, 0.62), interior = lit *
+            // (0.55 + fixture * 2.2), so the window glow at golden (0.48) is 31 %
+            // of midnight (1.55) and at midday (0.24) 15 % -- not the 24 h rig's
+            // pow(v, 1.9) hold-back. Rescale to ig / 1.55 of the midnight value.
+            var k:Number = ig / 1.55 * glowScale;
+            for (var i:int = 0; i < facades.length; i++)
+            {
+                facades[i].emissiveIntensity = k * 1.3;
+            }
         }
 
         public function setNight(value:Number):void
         {
             night = value;
             _night = value;
+            _igMode = false;
             var i:int;
             // Windows do not switch on at dusk the way the sky darkens: at 18:48
             // the solar altitude is already 1 degree (nightFactor 0.59), and a
@@ -135,15 +162,6 @@ package city
                 pedGlobe.color.setRGB(0.8256 + (0.9487 - 0.8256) * gk,
                                       0.8221 + (0.9297 - 0.8221) * gk,
                                       0.8041 + (0.8799 - 0.8041) * gk);
-            }
-            // God-ray sun strength: clamp(1.45 - uInteriorGlow * 0.95, 0.08, 1.0)
-            // -- full at midday (1.0), nearly gone at midnight (0.08).
-            if (godRays != null)
-            {
-                var sa:Number = 1.45 - ig * 0.95;
-                if (sa < 0.08) sa = 0.08;
-                if (sa > 1.0) sa = 1.0;
-                godRays.setSunActive(sa);
             }
             // God-ray sun strength: clamp(1.45 - uInteriorGlow * 0.95, 0.08, 1.0)
             // -- full at midday (1.0), nearly gone at midnight (0.08).

@@ -202,6 +202,17 @@ package
         private var _appliedViewReq:int = -1;
         private var _appliedHour:Number = -999;
         private var _appliedToneMode:int = -1;
+        // Batch 22: lighting presets (reference TIME_PRESETS / LOOKS). A preset
+        // owns the light rig and the interior glow; _lightCur is what is shown,
+        // cross-faded from _lightFrom to _lightTo over _lightDur seconds with the
+        // reference's t*t*(3-2t) ease.
+        private var _lightPreset:int = -1;
+        private var _appliedLightPreset:int = -999;
+        private var _lightCur:Object = null;
+        private var _lightFrom:Object = null;
+        private var _lightTo:Object = null;
+        private var _lightT:Number = 1;
+        private var _lightDur:Number = 2.0;
 
         // First-person walk (F): eye height and a building-collision test, off by
         // default because the six presets are the documented way to see the city.
@@ -370,8 +381,17 @@ package
             var fps:Number = _msAvg > 0 ? 1000 / _msAvg : 0;
             var s:String = "";
             s += "SLOP NEW YORK / M36    " + PRESET_NAMES[p] + "\n";
-            s += "time " + round1(_clockHour) + "h   sun " + round1(_sky.altitudeDeg)
-                 + " deg   night " + round1(_sky.nightFactor * 100) + "%\n";
+            if (_lightPreset >= 0)
+            {
+                s += "light " + String(LightPresets.IDS[_lightPreset]) + "   sun "
+                     + round1(_sky.altitudeDeg) + " deg   night "
+                     + round1(_sky.nightFactor * 100) + "%\n";
+            }
+            else
+            {
+                s += "time " + round1(_clockHour) + "h   sun " + round1(_sky.altitudeDeg)
+                     + " deg   night " + round1(_sky.nightFactor * 100) + "%\n";
+            }
             s += "calls " + frameDrawCalls() + "   tris " + frameTriangles()
                  + "   " + round1(fps) + " fps\n";
             s += "shadows " + (_shadowsOn ? "on (native " + Math.round(_sky.sun.shadow.intensity * 100) + "%)" : "off")
@@ -391,7 +411,7 @@ package
                          + " km/h   (C releases)\n";
                 }
             }
-            s += "1-6 presets  [ ] hour  N night  L glow  G shadows  R reflect  H hud  S sound\n";
+            s += "1-6 views  [ ] hour  P light preset  N night  L glow  G shadows  R reflect  H hud  S sound\n";
             s += "C chase  M map  F walk  V drive  |  drag orbit  wheel dolly  WASD fly  Q/E down-up  T tone";
             return s;
         }
@@ -469,6 +489,17 @@ package
 
         private function setHour(h:Number):void
         {
+            // Any clock move leaves preset mode (batch 22): the 24 h rig owns the
+            // rig again, and a change of the preset's own hour is ignored because
+            // applyPanel() set _appliedHour to it.
+            if (_panelState != null && _panelState.lightPreset != -1)
+            {
+                _panelState.lightPreset = -1;
+                if (_ui != null) _ui.invalidate(Dirty.ALL);
+            }
+            _appliedLightPreset = -1;
+            _lightPreset = -1;
+            _lightT = 1;
             _clockHour = h - Math.floor(h / 24) * 24;
             // The panel's slider and the clock are the SAME value: setHour is the
             // only applier, and it writes the model back so a `[`/`]`/`N` press
@@ -480,9 +511,20 @@ package
                 if (_ui != null) _ui.invalidate(Dirty.ALL);
             }
             _sky.setHour(_clockHour);
+            applyRigToCity(_glow ? _sky.nightFactor : 0);
+            logLine("NycM36 time " + round1(_clockHour) + "h  sun " + round1(_sky.altitudeDeg)
+                    + "deg  night " + round1(_sky.nightFactor));
+        }
+
+        // Push the sky rig's current sky / sun colours and the glow level into the
+        // city: window / lamp / god-ray emissives (City.setNight) and the traffic
+        // night state. Shared by the 24 h clock and the lighting presets.
+        private function applyRigToCity(nightV:Number, interiorGlow:Number = -1):void
+        {
             if (_city != null)
             {
-                _city.setNight(_glow ? _sky.nightFactor : 0);
+                if (interiorGlow >= 0) _city.setInteriorGlow(interiorGlow);
+                else _city.setNight(nightV);
                 if (_city.godRays != null)
                 {
                     _city.godRays.setSky(_sky.sunHex, _sky.skyHorizonHex);
@@ -491,10 +533,70 @@ package
                 {
                     _city.steam.setSky(_sky.skyZenithHex, _sky.skyHorizonHex, _sky.sunHex);
                 }
-                if (_traffic != null) _traffic.setNight(_glow ? _sky.nightFactor : 0);
             }
-            logLine("NycM36 time " + round1(_clockHour) + "h  sun " + round1(_sky.altitudeDeg)
-                    + "deg  night " + round1(_sky.nightFactor));
+            if (_traffic != null) _traffic.setNight(nightV);
+        }
+
+        // ---------------------------------------------------- lighting presets (batch 22)
+
+        // Start a lighting preset. seconds = 0 jumps (first apply); the panel asks
+        // for the reference's 2 s cross-fade (eased in updateLightTransition).
+        private function startLightPreset(id:int, seconds:Number):void
+        {
+            var target:Object = LightPresets.presetState(id, null);
+            _lightPreset = id;
+            if (_lightCur == null || !(seconds > 0))
+            {
+                if (_lightCur == null) _lightCur = LightPresets.copyState(target, null);
+                else LightPresets.copyState(target, _lightCur);
+                if (_lightFrom == null) _lightFrom = LightPresets.copyState(target, null);
+                if (_lightTo == null) _lightTo = LightPresets.copyState(target, null);
+                LightPresets.copyState(target, _lightTo);
+                _lightT = 1;
+                applyLightState(_lightCur);
+                return;
+            }
+            LightPresets.copyState(_lightCur, _lightFrom);
+            LightPresets.copyState(target, _lightTo);
+            _lightT = 0;
+            _lightDur = seconds;
+        }
+
+        // Apply one blended preset state to the rig, the city's emissives, the road
+        // wetness (reflectStrength) and the probe weight (probeStrength). The
+        // reference LOOK's exposure / balance / contrast / saturation / vignette /
+        // bloom need a screen-space post pass this present path does not have
+        // (threejs-gap.md §4); the exposure is folded into LightPresets' calibrated
+        // light constants and renderer.toneMappingExposure stays 1.30.
+        private function applyLightState(s:Object):void
+        {
+            _sky.applyLightState(s);
+            var ig:Number = Number(s["interiorGlow"]);
+            var v:Number = (ig - 0.24) / 1.31;
+            if (v < 0) v = 0; else if (v > 1) v = 1;
+            // City.setInteriorGlow is the reference's uInteriorGlow (windows
+            // linear in ig; lamps / pools / god-ray sun on the 24 h curve).
+            applyRigToCity(v, _glow ? ig : 0);
+            if (_native != null)
+            {
+                // roadWetness 0.28 (golden) <-> the 0.60 the reflection was tuned
+                // at; envIntensity 0.54 (golden) <-> probe weight 1.0.
+                var wet:Number = Number(s["roadWetness"]) * 2.14;
+                if (wet < 0.05) wet = 0.05; else if (wet > 1.4) wet = 1.4;
+                _native.reflectStrength = wet;
+                _native.probeStrength = Number(s["envIntensity"]) / 0.54;
+            }
+        }
+
+        private function updateLightTransition(dt:Number):void
+        {
+            if (_lightCur == null || _lightT >= 1) return;
+            _lightT += dt / _lightDur;
+            if (_lightT > 1) _lightT = 1;
+            var t:Number = _lightT;
+            var e:Number = t * t * (3 - 2 * t);
+            LightPresets.blendStates(_lightFrom, _lightTo, e, _lightCur);
+            applyLightState(_lightCur);
         }
 
         // ---------------------------------------------------------------- presets
@@ -549,6 +651,7 @@ package
 
             applyPanel();
             handleKeys();
+            updateLightTransition(dt);
 
             if (_traffic != null)
             {
@@ -678,6 +781,17 @@ package
             if (keys.justPressed(Keyboard.RIGHTBRACKET)) setHour(_clockHour + 1);
             if (keys.justPressed(Keyboard.LEFTBRACKET)) setHour(_clockHour - 1);
             if (keys.justPressed(Keyboard.N)) setHour(21.5);
+            if (keys.justPressed(Keyboard.P))
+            {
+                // Batch 22: cycle the four lighting presets (golden -> midday ->
+                // twilight -> midnight), the same buttons the panel's CLOCK row
+                // carries. Writes the MODEL only; applyPanel() starts the fade.
+                if (_panelState != null)
+                {
+                    _panelState.lightPreset = (_panelState.lightPreset + 1) % LightPresets.COUNT;
+                    if (_ui != null) _ui.invalidate(Dirty.ALL);
+                }
+            }
             if (keys.justPressed(Keyboard.L))
             {
                 _glow = !_glow;
@@ -1224,6 +1338,26 @@ package
             if (_panelState == null) return;
             var s:NycPanelState = _panelState;
 
+            if (s.lightPreset != _appliedLightPreset)
+            {
+                _appliedLightPreset = s.lightPreset;
+                if (s.lightPreset >= 0)
+                {
+                    // A preset owns the clock: move the slider to the preset's hour
+                    // WITHOUT calling setHour() (setHour clears the preset).
+                    var ph:Number = Number(LightPresets.HOURS[s.lightPreset]);
+                    _appliedHour = ph;
+                    _clockHour = ph;
+                    if (s.hour != ph)
+                    {
+                        s.hour = ph;
+                        if (_ui != null) _ui.invalidate(Dirty.ALL);
+                    }
+                    startLightPreset(s.lightPreset, _lightCur == null ? 0 : 2.0);
+                    logLine("NycM36 light preset " + String(LightPresets.IDS[s.lightPreset]) + "  "
+                            + String(LightPresets.LABELS[s.lightPreset]));
+                }
+            }
             if (s.hour != _appliedHour)
             {
                 _appliedHour = s.hour;
