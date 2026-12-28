@@ -463,6 +463,34 @@ PASS（19 行、0 error）、`temp/web-fps.cjs` **60.2 fps**（worst gap 16.9 ms
 over17ms **57–84 / 512**、gcmax 0.00、rss 624 MB；web 构建 11.87 MB、`verify-web --only nyc-m36 --shots`
 PASS（21 行、0 error、1258×702、59.7 fps）。设计记录在 `three-api-design.md` §53.11（D310–D316、R152–R154）。
 
+### 第二十一批：立面系统 —— 5 样式按年代 / 程序化立面 tile / 屋顶檐口・HVAC・脚手架（2026-12-29）
+
+按 `docs/threejs-gap.md` §3 的批次 21。参考源码 `temp/refnew/slop/js/buildings.js`（`facades[]` 常数、
+`buildings.js:338-346` 的样式选择、`addBuildingDetails` 的檐口 / HVAC / 脚手架规则、`MAX_CORNICES 7000` /
+`MAX_HVAC 1600` / `MAX_SHEDS 300`）与 `js/tsl-materials.js`（`facadeCell`、`createPreWarBuildingMaterial`、
+`createCurtainWallMaterial`）。样式选择与数量逐位复刻；像素级 TSL 立面烘焙成**每样式一张 256×512 位图 tile**
+（本渲染器的立面材质只读贴图，没有逐像素的世界坐标 uv 分支）。
+
+| 项 | 改了什么 | 实测 / 结果 |
+|---|---|---|
+| **5 种立面样式**（§2.2） | `CityTextures.FACADE_STYLES = 5`，常数照参考 `facades[]`：0 石灰岩 `0xd8cdb8/0x9e937f`、1 红砖 `0xa45a45/0xcab9a0`、2 幕墙青 `0x1a3a52/0x3b4c5b`、3 幕墙深铜 `0x242220/0x3c3631`、4 幕墙银 `0x264664/0xb0bcc8`；层高 3.7/3.5/3.9/3.8/4.1，窗宽 2.6/2.4/2.7/2.5/2.9，亮窗概率 0.54/0.56/0.60/0.64/0.58，warmth 0.80/0.86/0.52/0.72/0.48。`CityBuilder.facadeStyle(cx, cz, year)` 逐位复刻 `mulberry32(Math.round(cx*31+cz*17))()` 的首个抽样与分支：`year<1945 → 0/1 (0.8)`、`<1980 → 0/3 (0.55)`、否则 `2/4 (0.6)`，`year=0`（未知）落现代分支。AS3 没有 `Math.imul`，用 16 位拆分的 `mulberryImul`（与 JS `Math.imul` 20 万随机样本 0 失配） | 计数 **2258 / 489 / 308 / 178 / 151**（共 3384），与独立 JS 复算 `temp/b21-count.cjs` 逐位相等；5 个材质桶，幕墙三套都命名 `"glass"` 以拿到反射探针；材质色改白（tile 自带参考原色），roughness 0.76 / 0.76 / 0.24 / 0.26 / 0.20 |
+| **程序化立面 tile（砖石）** | 新 `CityTextures._masonryTile`：2 开间 × **6 层**（层高按样式；整张 tile 的 v 周期 `6×floorH`），跑马砖 `0.24×0.56 m`（整砖数取整，接缝隐形）逐砖色差 + 错缝头缝；**顶格 14 % 为每 6 层腰线**（trim 色 + 下缘阴影带，参考 `isCornice`）；窗洞 `50 % × 58 %`（参考 `windowRatioX/Y`），过梁（trim 条 + 阴影）、侧壁凹槽（0.08 开间左暗条）、窗台（顶亮/下影，腰线层无窗台）、双悬窗中梃（0.46 窗高）与中竖；玻璃基色为样式 `windowGlass`，上 30 % 混入 `0x7f9eb8` 天空反射；**约 12 % 窗下有窗式空调机**（`cellHash >= 0.88`，`0xf0eee8/0xcac6bc` 塑料 + 5 道百叶槽 + 下影，腰线层无） | 街面近景 `temp/b21a-crop.png`（左墙红砖 + 过梁 + 白窗台 + 窗下 AC 机）、`temp/b21a-top.png`；腰线层 / 砖缝在远景读作腰带 |
+| **程序化立面 tile（幕墙）** | 新 `CityTextures._glassTile`：2 开间 × 4 层，`mullion 0.075`、`spandrel 0.20`（参考默认）；底框 `frameTint`，窗下 20 % 裙板 `frame × 0.52`；玻璃 `glassTint` + 顶部天空反射 `mix(glass,0xdcebf4,0.52)` → 中段 `0x9fc4e0` → 底部；**约 1/3 窗格带邻楼倒影**（下部深带 `mix(glass,0x0c1420,0.70)` + 顶边亮线 + 6 px 行格），高光短条与窗洞内阴影 | 近景 `temp/b21a-glass.png`（青/银幕墙的三段渐变与倒影带）；航拍 `temp/b21c-crop.png`（石灰岩 / 红砖 / 青 / 深铜 / 银五色并存） |
+| **夜间 tile** | 砖石：`litProbability × 0.62`、幕墙 × 0.65（参考 `apartmentInteriorBehind` 的系数）；亮窗颜色按 warmth 取暖钨 `0xffd79a` / 冷荧光 `0xcfe0f4`（幕墙 `0xc9dcf2`），亮度 0.55–1.0 抖动，下半更亮（室内地面回光）+ 45 % 顶部窗帘暗带，双悬中梃/窗中竖画黑（参考 sash 不进发光掩码）；幕墙另加 30 % 竖向暗条（隔墙/窗帘） | 夜间街面 `temp/b21n2-crop.png`：红砖暖窗、幕墙冷暖混合、亮度参差 |
+| **屋顶檐口（7000）** | `buildBuildings()` 尾部新增屋顶细节段：砖石楼每条 ≥4 m 的外环边（每栋最多 16 条）一个实例盒——中心沿法线内移 0.1 m、`w = len − 0.1`、`h 0.55`、`d 0.65`、y 为屋顶下 `0.33`（参考 `roofY − 0.6h`）、yaw `atan2(−nx, −nz)`、色 `0xc8bca6` r .78 m .08；上限 `7000` | **7000 个实例**（上限打满，未封顶 13709，`temp/b21-count.cjs`） |
+| **屋顶 HVAC（1600）** | 每栋（`h ≥ 6`）用独立 `roofRng(seed)` 流抽 3 个数（w、d、roll 0.35）；`w/d = 2.4 + rand·2.6`、`h = 2.4`（砖石）/ `3.4`（幕墙），放在屋顶矩形内偏西北（避开水塔的 +0.18/−0.14），盒心 y = 屋顶 + h/2；色 `0x7c848c` r .52 m .45；上限 `1600` | **1149 个**（与 `b21-count.cjs` 相等） |
+| **人行道脚手架（300）** | 每栋 `rand() < 0.06` 且在最长「街面边」（外法线 2.6 m 处 `_data.blocked(…,0.4)` 为假）处放一个实例盒：中心离墙 2.0 m、y 3.82（参考 `0.22 + 3.6`）、`3.8 × 0.85 × min(8.5, len − 0.5)`、yaw 同檐口；色 `0x214f37` r .6 m .25；上限 `300` | **196 个**（217 次抽取里 21 栋无街面边） |
+| **消防梯** | `maybeFireEscape` 改收样式：`style ≥ 2` 不做（参考只给 1945 年前的砖石楼）；层高改用 `CityTextures.facadeFloorH(style)`；其余规则不变（高度 10–60 m、1/4 哈希选中、最长朝街边） | 无几何数量变化；砖石样式 2747 栋 |
+| **明确不做 / 登记 §4** | **canyon 天空 AO**（参考 `aoNode = canyonSkyAONode()`，按世界高度 0–68 m 与中央公园掩码的 `smoothstep`）：本渲染器立面是 `MeshStandardMaterial` 位图贴图，没有 `aoNode`；**室内视差房间**（`evaluateApartmentInterior` 的逐像素视差映射）与**远景聚簇亮窗**（`distantWindowLight`）需要 TSL 片元；**转角石垛 1.2 m / 女儿墙 0.32 m 压顶 / 每墙段按米对齐开间**（`facadeCell` 的 `cornerPier`、地板对齐与顶层残余）是逐墙段而非逐 tile 的计算；**水塔三部件实例化**（腿架/桶/锥 12 边 + 桶板/铁箍纹理，MAX 1400）保留现有每 4 栋一个焊接六棱柱（约 500 个） | 记入 `docs/threejs-gap.md` §4；设计记录 `three-api-design.md` §53.12（D317–D321） |
+
+回归：静态网格 89 → **93**、`60 → 64 materials mirrored`、`76 → 80 materials native`、阴影遮挡体
+`51 → 55 casters（16 instanced）`；日志新增 `[CityBuilder] roof details: 7000 cornices, 1149 HVAC, 196 scaffold sheds`
+与 `[CityBuilder] facades: 2258/489/308/178/151 (limestone/brick/teal/bronze/silver)`；无
+`constant regions exhausted`。30 s `ASC_FRAME_STATS`（`temp/nyc-b21b.log`）p50 17 / p95 18 / p99 18 ms、
+over17ms **41–50 / 512**、gcmax 1.00、rss 632 MB；web 构建 11.90 MB（58.9 s）、`verify-web --only nyc-m36 --shots`
+PASS（23 行、0 error、1258×702、59.5 fps）；`temp/regress-b17.cjs scene-m20 shadow-m13 instancing-m40` 3/3 ok。
+
+
 ## 键位
 | 键 | 作用 |
 |---|---|

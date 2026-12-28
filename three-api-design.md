@@ -6270,4 +6270,53 @@ Times Square bowtie 三段、Herald Sq / Greeley Sq、`bryantParkLawn` 的 `line
 （全岛数据与地标）。规格已记：长椅 `0x34503a` r .66 m .15，座面朝 +z，`addBench(x, y, z, rotY)`；花池 `0x86837c` r .8，
 `addPlanter(x, z, w, d, baseY = PLAZA_Y)`，`PLAZA_Y = 0.24`。
 
+### §53.12 第二十一批：立面系统 —— 5 样式按年代 / 程序化立面 tile / 屋顶檐口・HVAC・脚手架
+
+依据 `apps/nyc-m36/docs/threejs-gap.md` §3 批次 21。参考源码 `temp/refnew/slop/js/buildings.js`（`facades[]` 常数、
+样式选择 `:338-346`、`addBuildingDetails` 的檐口 / HVAC / 脚手架、`MAX_CORNICES 7000` / `MAX_HVAC 1600` / `MAX_SHEDS 300`）
+与 `js/tsl-materials.js`（`facadeCell`、`createPreWarBuildingMaterial`、`createCurtainWallMaterial`）。
+
+**D317 五样式与 mulberry32 选择逐位复刻。** `CityTextures.F_STONE / F_TRIM / F_GLASS / F_WINW / F_FLOORH / F_LIT / F_WARM`
+＝ 参考 `facades[]` 的七个常数向量（index 0..4）。`CityBuilder.facadeStyle(cx, cz, year)` 只取
+`mulberry32(Math.round(cx*31 + cz*17))` 的**首个抽样**看单调：`year>0 && year<1945 → tone<0.8 ? 0 : 1`；
+`year>0 && year<1980 → tone<0.55 ? 0 : 3`；否则 `tone<0.6 ? 2 : 4`（`year=0` 的未知年份按参考落现代分支）。
+`cx/cz` 取建筑外环的 bbox 中心（参考 `b.cx/b.cz` 同口径）。**AS3 无 `Math.imul`**：`mulberryImul` 用 16 位拆分
+`al*bl + ((ah*bl + al*bh) << 16)`（AVM2 的 int 乘法按 32 位回绕），与 JS `Math.imul` 二十万随机样本 0 失配；
+`roofRng(seed)` 闭包返回整条 mulberry32 流，供屋顶细节的 `rand()` 抽样。样式计数 2258/489/308/178/151 与
+`temp/b21-count.cjs` 的 JS 复算逐位相等（同脚本同时验证 HVAC 1149 与未封顶檐口 13709）。
+
+**D318 位图 tile 烘焙参考常数（砖石 2 开间×6 层 / 幕墙 2 开间×4 层）。** 本渲染器的立面料只有 `map`/`emissiveMap`
+两张贴图，没有逐像素世界坐标 uv 的 `facadeCell()` 分支；做法是把参考片元的**几何常数**烘进位图，并把墙 uv 的
+周期改为「每样式米数」：`facadePeriodU = windowWidth × 2`，`facadePeriodV = floorHeight × (砖石 6 / 幕墙 4)`，
+`extrudeShell` 不再传固定 3.5/3.5。砖石（`_masonryTile`）：跑马砖 `0.24 × 0.56 m`（整砖数取整）、顶格 14 % 腰线带
+（参考 `isCornice` = `gridV mod 6` 的 86–100 %）、窗洞 `50 % × 58 %`、过梁条 + 阴影、0.08 开间侧壁暗条、窗台
+（腰线层无）、中梃 0.46、窗玻璃基色 + 上 30 % 天空反射 `0x7f9eb8`、AC 机 `cellHash ≥ 0.88`（约 12 %，腰线层无）。
+幕墙（`_glassTile`）：`mullion 0.075`、`spandrel 0.20`、裙板 `frame × 0.52`、三段天空渐变、
+`cellHash < 0.34` 的邻楼倒影带。夜间两张 tile：亮窗概率 `× 0.62`（砖石）/ `× 0.65`（幕墙）（参考
+`apartmentInteriorBehind` 的系数），颜色按 warmth 取暖钨 / 冷荧光，亮度 0.55–1.0、窗帘暗带 45 %、幕墙 30 % 竖向暗条；
+砖石的窗中梃在发光 tile 里画黑（参考 `isWindowGlass` 不含 `sashMask`）。材质：色改白（tile 自带参考原色），
+roughness 0.76 / 0.76 / 0.24 / 0.26 / 0.20，三套幕墙都命名 `"glass"`（`CityNativeSet` 的探针选择按名字）。
+
+**D319 屋顶细节全实例化（檐口 7000 / HVAC 1149 / 脚手架 196）。** 复用第 20 批的 `_addInstanced` + `_unitBox()`
+（每网格独立一份 unit 几何，`iXform`/`iSize` 建造时写一次），三个网格各一种 `MeshStandardMaterial`，全部
+`castShadow/receiveShadow = true`。逐栋 `roofRng(seed)` 流（第 1 抽为 facadeStyle 已消耗的 tone）：
+* 檐口只给砖石楼：外环每条 ≥ 4 m 的边（每栋 ≤ 16 条）一个盒，中心内移 0.1 m、`w = len − 0.1`、`h 0.55`、`d 0.65`、
+  `y = roofY − 0.33`（参考 `roofY − 0.6h`）、yaw `atan2(−nx, −nz)`（与 `VS_INSTANCED` 的本地轴旋转约定一致）、
+  色 `0xc8bca6`（r .78 m .08）；上限 7000 先到先得（未封顶 13709）。
+* HVAC：w、d 两次抽样 `2.4 + rand·2.6`，roll `< 0.35` 且屋顶矩形能容下（`w+1`, `d+1`）时放，高 2.4（砖石）/ 3.4（幕墙），
+  位置取屋顶矩形内偏西北（与焊接水塔的 +0.18/−0.14 相对），色 `0x7c848c`（r .52 m .45）。
+* 脚手架：第 4 抽 `< 0.06` 且在最长「街面边」（外法线 2.6 m 处 `_data.blocked(…, 0.4)` 为假）放一个
+  `3.8 × 0.85 × min(8.5, len − 0.5)` 的盒，中心离墙 2.0 m、y 3.82（参考 `0.22 + 3.6`），色 `0x214f37`（r .6 m .25）。
+参考的邻居重叠检查（`polygonBoxOverlaps` 对 `neighbours`）在本 fixture 没有空间索引，省略；檐口可能贴到相邻楼墙
+（视觉无害，计入 D321）。
+
+**D320 消防梯跟随样式。** `maybeFireEscape(…, style, i)`：`style ≥ 2` 不做，层高用 `facadeFloorH(style)`；
+其余（10–60 m、1/4 哈希、最长朝街边）维持第 7 批口径。
+
+**D321 明确不做（登记 `threejs-gap.md` §4）。** canyon 天空 AO（`aoNode = canyonSkyAONode()` 按世界高度 0–68 m 与
+中央公园掩码）；逐像素室内视差房间（`evaluateApartmentInterior`）与远景聚簇亮窗（`distantWindowLight`）；
+逐墙段的转交石垛 1.2 m / 女儿墙 0.32 m 压顶 / 按米对齐开间（`facadeCell` 的 `cornerPier` 与地板对齐）；
+三部件实例化水塔（腿架/桶/锥 12 边；保留每 4 栋一个焊接六棱柱约 500 个）；檐口的邻居重叠剔除。
+
+
 

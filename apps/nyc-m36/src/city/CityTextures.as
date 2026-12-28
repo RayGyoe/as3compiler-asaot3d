@@ -6,8 +6,10 @@
 // pattern at night) is a small tiling bitmap, and the geometry already carries
 // metre-scaled uv runs (see CityGeo.addWall). Two things come out of that split:
 //
-//   * the facade tile is 4 floors x 2 bays, so ONE texture serves an 8 m
-//     walk-up and a 300 m tower at the same real-world window size;
+//   * a facade tile is 2 bays wide and 6 storeys (masonry, belt course) or 4
+//     storeys (curtain wall) tall, so ONE texture serves an 8 m walk-up and a
+//     300 m tower at the same real-world window size; five styles (batch 21)
+//     carry the reference's storey heights, bay widths and palettes;
 //   * the night version is a SEPARATE emissive tile rather than a shader branch,
 //     so "windows light up after dark" is one float (emissiveIntensity) per
 //     material and the fragment program never changes.
@@ -26,15 +28,6 @@ package city
 
     public class CityTextures
     {
-        // Facade tile geometry, in metres. A tile is TILE_BAYS windows wide and
-        // TILE_FLOORS storeys tall; the wall uv walks it in periods so the window
-        // stays 3.5 m everywhere.
-        public static const FLOOR_HEIGHT:Number = 3.5;
-        public static const BAY_WIDTH:Number = 3.5;
-
-        public static const MASONRY:int = 0;
-        public static const GLASS:int = 1;
-
         // Deterministic LCG: the lit-window pattern must be identical on every run
         // (a screenshot diff would otherwise never reproduce).
         private static function rng(seed:int):Function
@@ -47,210 +40,338 @@ package city
             };
         }
 
-        // Masonry facade: 2 bays x 4 floors per tile, punched windows with sills.
-        // `night` draws the emissive companion: black walls, warm lit windows.
+        // ------------------------------------------------------------- facades
         //
-        // 256x512 (was 128x256). One tile covers 7 m x 14 m, so 128 px was ~4.5
-        // px/m: on a building 10 m away every window edge landed on a half texel
-        // and the whole facade turned into a checkerboard. 256 doubles the texel
-        // density for 4 extra 512 KB bitmaps -- the cheapest visual fix in the file.
-        public static function facadeTile(kind:int, night:Boolean, tone:int = 0):BitmapData
+        // BATCH 21: five facade styles, one per reference material (buildings.js
+        // facades[]): two pre-war masonry styles (limestone / red brick) and three
+        // curtain-wall styles (blue-teal, dark bronze, silver). Each style owns its
+        // own storey height, bay width, palette, lit-window probability and warmth
+        // (warm tungsten vs cool fluorescent); the style is picked per building
+        // from its surveyed year and a mulberry32 tone of its footprint centre
+        // (CityBuilder.facadeStyle), so the street mix comes out the same way.
+        //
+        // The reference evaluates all of this per pixel in TSL. We bake each style
+        // into a 256x512 tile: 2 bays wide, 6 storeys tall for masonry (the
+        // reference runs a belt course every 6 floors -- the top cell of the tile
+        // carries it) and 4 storeys tall for curtain wall. The wall uv walks the
+        // tile in metres (CityBuilder uses facadePeriodU/V), so a window is exactly
+        // windowWidth x floorHeight on every building whatever its height.
+        public static const FACADE_STYLES:int = 5;
+
+        // Reference constants (buildings.js:159-210). Index = style.
+        //   masonry 0/1: stone, trim, window glass;  curtain wall 2/3/4: glass tint, frame tint.
+        private static const F_STONE:Array = [0xd8cdb8, 0xa45a45, 0x1a3a52, 0x242220, 0x264664];
+        private static const F_TRIM:Array = [0x9e937f, 0xcab9a0, 0x3b4c5b, 0x3c3631, 0xb0bcc8];
+        private static const F_GLASS:Array = [0x1a2836, 0x16222e, 0x1a3a52, 0x242220, 0x264664];
+        private static const F_WINW:Array = [2.6, 2.4, 2.7, 2.5, 2.9];
+        private static const F_FLOORH:Array = [3.7, 3.5, 3.9, 3.8, 4.1];
+        private static const F_LIT:Array = [0.54, 0.56, 0.60, 0.64, 0.58];
+        private static const F_WARM:Array = [0.80, 0.86, 0.52, 0.72, 0.48];
+
+        public static function facadeIsGlass(style:int):Boolean
+        {
+            return style >= 2;
+        }
+
+        public static function facadeFloorH(style:int):Number
+        {
+            return Number(F_FLOORH[style]);
+        }
+
+        public static function facadeBayW(style:int):Number
+        {
+            return Number(F_WINW[style]);
+        }
+
+        // One tile is 2 bays wide; masonry is 6 storeys tall (belt course), glass 4.
+        public static function facadePeriodU(style:int):Number
+        {
+            return Number(F_WINW[style]) * 2.0;
+        }
+
+        public static function facadePeriodV(style:int):Number
+        {
+            return Number(F_FLOORH[style]) * (style >= 2 ? 4.0 : 6.0);
+        }
+
+        // Deterministic 0..1 hash for a facade cell (column, storey) of a style.
+        private static function cellHash(ix:int, iy:int, seed:int):Number
+        {
+            var h:int = (ix * 374761393 + iy * 668265263 + seed * 1274126177) | 0;
+            h = (h ^ (h >>> 13)) | 0;
+            h = (h * 1274126177) | 0;
+            h = (h ^ (h >>> 16)) | 0;
+            return ((h >>> 0) % 100000) / 100000.0;
+        }
+
+        // style in 0..4, night = emissive companion (black walls, lit windows only).
+        public static function facadeTile(style:int, night:Boolean):BitmapData
         {
             var w:int = 256;
             var h:int = 512;
             var bmp:BitmapData = new BitmapData(w, h, false, 0x000000);
-            var r:Function = rng(night ? 0x51af93 : 0x2f8c11);
+            var r:Function = rng(night ? (0x51af93 + style * 977) : (0x2f8c11 + style * 977));
+            var stone:uint = uint(F_STONE[style]);
+            var trim:uint = uint(F_TRIM[style]);
+            var gcol:uint = uint(F_GLASS[style]);
+            var litP:Number = Number(F_LIT[style]);
+            var warmth:Number = Number(F_WARM[style]);
+            if (style >= 2) _glassTile(bmp, w, h, r, style, night, stone, trim, litP, warmth);
+            else _masonryTile(bmp, w, h, r, style, night, stone, trim, gcol, litP, warmth);
+            return bmp;
+        }
 
-            var bays:int = (kind == GLASS) ? 3 : 2;
-            var floors:int = (kind == GLASS) ? 5 : 4;
-            var cellW:Number = w / bays;
-            var cellH:Number = h / floors;
-
-            // Wall base. Night leaves everything black except the windows, so
-            // emissiveIntensity is the only knob that changes at dusk.
-            //
-            // TONE (gap batch P0-C): the masonry tile used to be one pale stone
-            // tile tinted per bucket, so a whole avenue read as the same beige
-            // mass. The reference's streets are a mix of red brick, pale stone
-            // and brown brick; the hue belongs in the TILE (with its own mortar),
-            // and the bucket tint stays near white (see CityBuilder.BUCKET_COLORS).
-            var wall:uint = 0xcfc8bc;
-            if (kind != GLASS)
-            {
-                if (tone == 1) wall = 0xbfb29c;        // pale stone / limestone
-                else if (tone == 2) wall = 0x9d8b76;   // brown brick
-                else wall = 0xa9624f;                  // red brick
-            }
-            if (night) bmp.fillRect(new Rectangle(0, 0, w, h), 0x000000);
-            else if (kind == GLASS) bmp.fillRect(new Rectangle(0, 0, w, h), 0x9aa7b0);
-            else bmp.fillRect(new Rectangle(0, 0, w, h), wall);
-
+        // Pre-war masonry: running-bond brick (0.24 x 0.56 m) with per-brick tint,
+        // a 6-storey belt course in the top cell, 50% x 58% window openings with a
+        // lintel shadow, recess, sill and double-hung sash, and a window AC unit on
+        // ~12% of the windows (reference windowRatioX/Y, brickH/L, hasAC).
+        private static function _masonryTile(bmp:BitmapData, w:int, h:int, r:Function, style:int,
+                                            night:Boolean, stone:uint, trim:uint, gcol:uint,
+                                            litP:Number, warmth:Number):void
+        {
+            var bays:int = 2;
+            var floors:int = 6;
+            var cw:Number = w / bays;
+            var ch:Number = h / floors;
+            var pu:Number = facadePeriodU(style);
+            var pv:Number = facadePeriodV(style);
             var i:int;
             var j:int;
+            var x0:int;
+            var y0:int;
+            var ww:int;
+            var wh:int;
 
-            // Masonry: per-course tone jitter. Without this a 40 m wall is one flat
-            // colour and the only visible detail is the window grid -- which is
-            // exactly what made the first pass read as a checkerboard.
-            if (!night && kind != GLASS)
+            if (night) bmp.fillRect(new Rectangle(0, 0, w, h), 0x000000);
+            else
             {
-                // Courses of brick: a mortar line every 8 px (a tile is 14 m tall,
-                // so 8 px is ~0.2 m -- a course), each course split into 16 px
-                // blocks (two bricks, ~0.9 m) with a per-block tint and a 1 px
-                // head joint; odd courses are staggered by 8 px. At a street
-                // camera this reads as brick texture rather than as flat paint.
-                var cy:int;
-                var course:int = 0;
-                for (cy = 0; cy < h; cy += 8)
+                bmp.fillRect(new Rectangle(0, 0, w, h), stone);
+                // Running bond: a whole number of bricks per tile so the seam is invisible.
+                var nRow:int = int(Math.round(pv / 0.24));
+                var nCol:int = int(Math.round(pu / 0.56));
+                var bh:Number = h / nRow;
+                var bw:Number = w / nCol;
+                var row:int;
+                for (row = 0; row < nRow; row++)
                 {
-                    bmp.fillRect(new Rectangle(0, cy, w, 1), scaleColor(wall, 0.78));
-                    var cx2:int;
-                    var off2:int = (course & 1) * 8;
-                    for (cx2 = -off2; cx2 < w; cx2 += 16)
+                    var ry0:int = int(Math.round(row * bh));
+                    var ry1:int = int(Math.round((row + 1) * bh));
+                    bmp.fillRect(new Rectangle(0, ry0, w, 1), scaleColor(stone, 0.66));
+                    var off:Number = (row & 1) * bw * 0.5;
+                    var col:int;
+                    for (col = -1; col < nCol; col++)
                     {
+                        var bx0:int = int(Math.round(col * bw + off));
+                        var bx1:int = int(Math.round((col + 1) * bw + off));
+                        if (bx1 <= 0 || bx0 >= w) continue;
                         var kb:Number = 0.90 + r() * 0.18;
-                        var bx0:int = cx2 < 0 ? 0 : cx2;
-                        var bw0:int = cx2 + 16 > w ? w - bx0 : 16;
-                        if (bw0 <= 0) continue;
-                        bmp.fillRect(new Rectangle(bx0, cy + 1, bw0, 7), scaleColor(wall, kb));
-                        if (cx2 >= 0) bmp.fillRect(new Rectangle(cx2, cy + 1, 1, 7), scaleColor(wall, 0.86));
-                    }
-                    course++;
-                }
-            }
-
-            // Floor slab band. Masonry: a slightly proud band under each floor line
-            // with a shadow beneath it (reads as a string course). Glass: a
-            // continuous spandrel, which is what reads as "curtain wall".
-            if (!night)
-            {
-                for (j = 0; j < floors; j++)
-                {
-                    var bandY:int = int(j * cellH + cellH - 8);
-                    if (kind == GLASS)
-                    {
-                        bmp.fillRect(new Rectangle(0, bandY, w, 5), 0x7f8d97);
-                    }
-                    else
-                    {
-                        bmp.fillRect(new Rectangle(0, bandY, w, 4), scaleColor(wall, 1.10));
-                        bmp.fillRect(new Rectangle(0, bandY + 4, w, 2), scaleColor(wall, 0.74));
+                        var warmShift:Number = (r() - 0.5) * 0.10;
+                        var tint:uint = scaleColor(stone, kb);
+                        var tr:int = int(((tint >> 16) & 0xff) * (1 + warmShift));
+                        var tg:int = int((tint >> 8) & 0xff);
+                        var tb:int = int((tint & 0xff) * (1 - warmShift));
+                        if (tr > 255) tr = 255;
+                        if (tb > 255) tb = 255;
+                        tint = (tr << 16) | (tg << 8) | tb;
+                        var cx0:int = bx0 < 0 ? 0 : bx0;
+                        var cx1:int = bx1 > w ? w : bx1;
+                        if (cx1 - cx0 > 1)
+                        {
+                            bmp.fillRect(new Rectangle(cx0, ry0 + 1, cx1 - cx0 - 1, ry1 - ry0 - 1), tint);
+                        }
+                        if (bx0 >= 0 && bx0 < w)
+                        {
+                            bmp.fillRect(new Rectangle(bx0, ry0 + 1, 1, ry1 - ry0 - 1), scaleColor(stone, 0.72));
+                        }
                     }
                 }
             }
 
             for (j = 0; j < floors; j++)
             {
+                var belt:Boolean = (j == 0);
+                var cy0:int = int(Math.round(j * ch));
+                var chI:int = int(Math.round((j + 1) * ch)) - cy0;
+
+                // Belt course (reference isCornice: top 14% of the belt floor):
+                // trim stone with a shadow band under it.
+                if (!night && belt)
+                {
+                    var bandH:int = int(chI * 0.14);
+                    bmp.fillRect(new Rectangle(0, cy0, w, bandH), trim);
+                    bmp.fillRect(new Rectangle(0, cy0, w, 2), scaleColor(trim, 1.22));
+                    bmp.fillRect(new Rectangle(0, cy0 + bandH, w, int(chI * 0.06)), scaleColor(stone, 0.68));
+                }
+
                 for (i = 0; i < bays; i++)
                 {
-                    // Window opening inside the cell. Masonry openings are narrow:
-                    // 0.24 of the bay made every window square, and a square window
-                    // on a stone wall reads as a punched hole, not as a sash.
-                    var padX:Number = (kind == GLASS) ? cellW * 0.10 : cellW * 0.30;
-                    var padTop:Number = (kind == GLASS) ? cellH * 0.12 : cellH * 0.16;
-                    var padBottom:Number = (kind == GLASS) ? cellH * 0.24 : cellH * 0.26;
-                    var x0:int = int(i * cellW + padX);
-                    var x1:int = int((i + 1) * cellW - padX);
-                    var y0:int = int(j * cellH + padTop);
-                    var y1:int = int((j + 1) * cellH - padBottom);
-                    var ww:int = x1 - x0;
-                    var wh:int = y1 - y0;
-                    if (ww < 4 || wh < 4) continue;
+                    x0 = int(Math.round(i * cw + cw * 0.25));
+                    ww = int(Math.round(cw * 0.50));
+                    y0 = cy0 + int(Math.round(chI * 0.21));
+                    wh = int(Math.round(chI * 0.58));
+                    var x1:int = x0 + ww;
+                    var y1:int = y0 + wh;
 
                     if (night)
                     {
-                        // 34% of the windows are lit; the palette is warm tungsten
-                        // with a few cool fluorescent offices. Above ~40% an office
-                        // tower stops reading as "night" and starts reading as a
-                        // lightbox -- the reference sits near a third.
+                        // Lit probability: uLitProbability * 0.62 (reference apartmentInteriorBehind).
                         var roll:Number = r();
-                        if (roll < 0.34)
+                        if (roll < litP * 0.62)
                         {
-                            var lit:uint = (roll < 0.27) ? 0xffd79a : (roll < 0.31 ? 0xffe9c4 : 0xc9ddf5);
-                            // Slight per-window brightness jitter keeps a whole
-                            // facade from reading as one flat rectangle.
-                            var k:Number = 0.72 + r() * 0.28;
-                            bmp.fillRect(new Rectangle(x0, y0, ww, wh), scaleColor(lit, k));
-                            // Blinds: a lit window with a darker strip at the top is
-                            // the single cheapest "somebody lives here" cue.
-                            if (r() < 0.4)
+                            var isWarm:Boolean = r() < warmth;
+                            var lit:uint = isWarm ? 0xffd79a : 0xcfe0f4;
+                            if (!isWarm && r() < 0.3) lit = 0xe6eefc;
+                            var kk:Number = 0.55 + r() * 0.45;
+                            bmp.fillRect(new Rectangle(x0, y0, ww, wh), scaleColor(lit, kk));
+                            // Interior depth: a brighter lower band (a lit room's
+                            // floor bounce) and an optional darker ceiling / blind band.
+                            bmp.fillRect(new Rectangle(x0, y1 - int(wh * 0.28), ww, int(wh * 0.28)), scaleColor(lit, kk * 1.08));
+                            if (r() < 0.45)
                             {
-                                var bh:int = int(wh * (0.15 + r() * 0.4));
-                                bmp.fillRect(new Rectangle(x0, y0, ww, bh), scaleColor(lit, k * 0.35));
+                                var bhN:int = int(wh * (0.15 + r() * 0.38));
+                                bmp.fillRect(new Rectangle(x0, y0, ww, bhN), scaleColor(lit, kk * 0.30));
                             }
-                        }
-                    }
-                    else if (kind == GLASS)
-                    {
-                        // There is no environment map in this build, so a window
-                        // pane has no reflection to sample: the "reflected sky" is
-                        // baked in as a vertical gradient per pane. Without it every
-                        // window reads as a hole punched through the wall.
-                        // 0x46606f was too dark to survive a shaded facade: a whole
-                        // glass tower read as navy, because the pane occupies ~85% of
-                        // its cell and the mullions disappear under minification. The
-                        // pane now starts at 0x5d7c8e (a shade lighter than the sky it
-                        // reflects) and the gradient tops out near white.
-                        // P2: there is no room env probe in this build, so the
-                        // reflection of the OPPOSITE block is baked in: ~1 pane in 3
-                        // carries the silhouette of a neighbouring tower across its
-                        // lower two thirds (a dark band that rises from the sill),
-                        // which is what gives a curtain wall its vertical variety.
-                        if (r() < 0.34)
-                        {
-                            bmp.fillRect(new Rectangle(x0, y0, ww, wh), 0x7f9eb0);
-                            bmp.fillRect(new Rectangle(x0, y0, ww, int(wh * 0.16)), 0xc4d9e6);
-                            bmp.fillRect(new Rectangle(x0, y0 + int(wh * 0.30), ww, int(wh * 0.70)), 0x44586a);
-                            bmp.fillRect(new Rectangle(x0, y0 + int(wh * 0.30), ww, int(wh * 0.12)), 0x566d81);
-                            bmp.fillRect(new Rectangle(x0, y0 + int(wh * 0.62), ww, 2), 0x6c8496);
-                        }
-                        else
-                        {
-                            bmp.fillRect(new Rectangle(x0, y0, ww, wh), 0x7695a6);
-                            bmp.fillRect(new Rectangle(x0, y0, ww, int(wh * 0.42)), 0xa3c2d6);
-                            bmp.fillRect(new Rectangle(x0, y0, ww, int(wh * 0.15)), 0xd2e6f2);
-                            // Inter-floor transom: a slim light band splits the pane and
-                            // breaks a 5-storey run of identical glass.
-                            bmp.fillRect(new Rectangle(x0, y0 + int(wh * 0.62), ww, 2), 0x9fb2bd);
+                            // The sash is opaque: dark cross over the lit pane.
+                            bmp.fillRect(new Rectangle(x0, y0 + int(wh * 0.46), ww, 2), 0x000000);
+                            bmp.fillRect(new Rectangle(x0 + (ww >> 1), y0, 1, wh), 0x000000);
                         }
                     }
                     else
                     {
-                        // Reveal (the lit edges of the masonry around the opening),
-                        // then the pane, then the sash.
-                        bmp.fillRect(new Rectangle(x0 - 3, y0 - 3, ww + 6, wh + 6), 0xe8e2d5);
-                        bmp.fillRect(new Rectangle(x0, y0, ww, wh), 0x2b3c4a);
-                        bmp.fillRect(new Rectangle(x0, y0, ww, int(wh * 0.3)), 0x5f7f99);
-                        // Double-hung sash: a horizontal meeting rail at 45% and a
-                        // light frame around the pane. Two lines, and the window
-                        // stops being a black rectangle.
+                        // Lintel (proud trim) with its shadow line, then the reveal.
+                        var lh:int = int(chI * 0.13);
+                        bmp.fillRect(new Rectangle(x0 - 3, y0 - lh, ww + 6, lh - 2), scaleColor(trim, 1.06));
+                        bmp.fillRect(new Rectangle(x0 - 3, y0 - 2, ww + 6, 2), scaleColor(stone, 0.55));
+                        bmp.fillRect(new Rectangle(x0 - 2, y0, ww + 4, wh + 2), scaleColor(stone, 0.60));
+                        // Pane: grimy soda-lime glazing -- the window glass colour
+                        // with the reflected sky baked into the upper third.
+                        bmp.fillRect(new Rectangle(x0, y0, ww, wh), gcol);
+                        var topH:int = int(wh * 0.30);
+                        bmp.fillRect(new Rectangle(x0, y0, ww, topH), mixColor(gcol, 0x7f9eb8, 0.58));
+                        bmp.fillRect(new Rectangle(x0, y0 + topH, ww, int(wh * 0.14)), mixColor(gcol, 0x5d7c96, 0.32));
+                        // Jamb shadow on the left reveal (reference jambShadow).
+                        bmp.fillRect(new Rectangle(x0, y0, int(cw * 0.08), wh), scaleColor(gcol, 0.45));
+                        // Double-hung sash: meeting rail at 0.52 of the cell (46% of the opening).
                         var rail:uint = 0xd8d1c4;
-                        bmp.fillRect(new Rectangle(x0, y0 + int(wh * 0.45), ww, 3), rail);
-                        bmp.fillRect(new Rectangle(x0 + (ww >> 1) - 1, y0, 2, wh), rail);
-                        bmp.fillRect(new Rectangle(x0, y0, ww, 2), rail);
-                        bmp.fillRect(new Rectangle(x0, y1 - 2, ww, 2), rail);
-                        // Sill: proud, lit on top, shadowed underneath.
-                        bmp.fillRect(new Rectangle(x0 - 4, y1, ww + 8, 4), 0xd8d1c4);
-                        bmp.fillRect(new Rectangle(x0 - 4, y1 + 4, ww + 8, 2), 0x9d9488);
+                        bmp.fillRect(new Rectangle(x0, y0 + int(wh * 0.46), ww, 2), rail);
+                        bmp.fillRect(new Rectangle(x0 + (ww >> 1), y0, 1, wh), scaleColor(rail, 0.72));
+                        bmp.fillRect(new Rectangle(x0, y0, ww, 1), scaleColor(rail, 0.80));
+                        bmp.fillRect(new Rectangle(x0, y1 - 1, ww, 1), scaleColor(rail, 0.80));
+                        // Sill: proud, lit on top, shadowed underneath -- none on the belt floor.
+                        if (!belt)
+                        {
+                            var sillH:int = int(chI * 0.032);
+                            bmp.fillRect(new Rectangle(x0 - 4, y1 + 2, ww + 8, sillH), scaleColor(trim, 1.12));
+                            bmp.fillRect(new Rectangle(x0 - 4, y1 + 2 + sillH, ww + 8, int(chI * 0.043)), scaleColor(stone, 0.62));
+                        }
+                        // Window AC unit on ~12% of the windows (reference hasAC: hash >= 0.88).
+                        if (!belt && cellHash(i, j, style + 11) >= 0.88)
+                        {
+                            var ax0:int = int(Math.round(i * cw + cw * 0.31));
+                            var aw:int = int(Math.round(cw * 0.38));
+                            var ay0:int = cy0 + int(Math.round(chI * 0.57));
+                            var ah:int = int(Math.round(chI * 0.22));
+                            var pk:Number = cellHash(i, j, style + 53);
+                            var plastic:uint = mixColor(0xf0eee8, 0xcac6bc, pk);
+                            bmp.fillRect(new Rectangle(ax0, ay0, aw, ah), plastic);
+                            bmp.fillRect(new Rectangle(ax0, ay0, aw, 1), scaleColor(plastic, 1.08));
+                            bmp.fillRect(new Rectangle(ax0, ay0 + ah - 1, aw, 1), scaleColor(plastic, 0.55));
+                            var sl:int;
+                            for (sl = 0; sl < 5; sl++)
+                            {
+                                var sy:int = ay0 + 2 + int(sl * (ah - 4) / 5.0);
+                                bmp.fillRect(new Rectangle(ax0 + 2, sy, aw - 4, 1), scaleColor(plastic, 0.70));
+                            }
+                            bmp.fillRect(new Rectangle(ax0 - 1, ay0 + ah, aw + 2, 2), scaleColor(stone, 0.60));
+                        }
                     }
                 }
             }
+        }
 
-            // Glass towers get a continuous mullion grid drawn over the whole tile.
-            if (kind == GLASS && !night)
+        // Curtain wall (reference createCurtainWallMaterial): mullion 0.075 of a bay,
+        // spandrel 0.20 of a storey, frame tint with a darker spandrel band, and a
+        // pane whose baked gradient runs from the reflected sky at the top to the
+        // glass tint at the sill; ~1 pane in 3 carries a neighbouring tower's
+        // silhouette. Night: litProbability * 0.65 (reference apartmentInteriorBehind).
+        private static function _glassTile(bmp:BitmapData, w:int, h:int, r:Function, style:int,
+                                           night:Boolean, glass:uint, frame:uint,
+                                           litP:Number, warmth:Number):void
+        {
+            var bays:int = 2;
+            var floors:int = 4;
+            var cw:Number = w / bays;
+            var ch:Number = h / floors;
+            var i:int;
+            var j:int;
+
+            if (night) bmp.fillRect(new Rectangle(0, 0, w, h), 0x000000);
+            else bmp.fillRect(new Rectangle(0, 0, w, h), frame);
+
+            for (j = 0; j < floors; j++)
             {
-                // 3 px at 256 wide is ~1.3 px at the old resolution: a mullion any
-                // thinner collapses into the pane once the tile is minified on a
-                // 300 m tower (the observed monotone navy facade).
-                for (i = 0; i <= bays; i++)
+                for (i = 0; i < bays; i++)
                 {
-                    bmp.fillRect(new Rectangle(int(i * cellW) - 1, 0, 3, h), 0xa8b6c0);
-                }
-                for (j = 0; j <= floors; j++)
-                {
-                    bmp.fillRect(new Rectangle(0, int(j * cellH) - 1, w, 3), 0xa8b6c0);
+                    var cx0:int = int(Math.round(i * cw));
+                    var cy0:int = int(Math.round(j * ch));
+                    var cwi:int = int(Math.round((i + 1) * cw)) - cx0;
+                    var chi:int = int(Math.round((j + 1) * ch)) - cy0;
+                    // Pane: cellUV.x in [0.075, 0.925], cellUV.y in [0.20, 0.925].
+                    var px0:int = cx0 + int(Math.round(cwi * 0.075));
+                    var px1:int = cx0 + int(Math.round(cwi * 0.925));
+                    var py0:int = cy0 + int(Math.round(chi * 0.075));
+                    var py1:int = cy0 + int(Math.round(chi * 0.80));
+                    var pw:int = px1 - px0;
+                    var ph:int = py1 - py0;
+
+                    if (night)
+                    {
+                        var roll:Number = r();
+                        if (roll < litP * 0.65)
+                        {
+                            var isWarm:Boolean = r() < warmth;
+                            var lit:uint = isWarm ? 0xffd79a : 0xc9dcf2;
+                            var kk:Number = 0.50 + r() * 0.50;
+                            bmp.fillRect(new Rectangle(px0, py0, pw, ph), scaleColor(lit, kk));
+                            bmp.fillRect(new Rectangle(px0, py0, pw, int(ph * 0.18)), scaleColor(lit, kk * 0.55));
+                            bmp.fillRect(new Rectangle(px0, py0 + int(ph * 0.70), pw, int(ph * 0.30)), scaleColor(lit, kk * 1.06));
+                            if (r() < 0.30)
+                            {
+                                var bx:int = px0 + int(pw * (0.25 + r() * 0.45));
+                                bmp.fillRect(new Rectangle(bx, py0, int(pw * 0.16), ph), 0x000000);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        // Spandrel panel below the sill (cellUV.y < 0.20): frame * 0.52.
+                        bmp.fillRect(new Rectangle(cx0, py1, cwi, cy0 + chi - py1), scaleColor(frame, 0.52));
+                        // Pane: glass tint with the sky reflected at the top.
+                        bmp.fillRect(new Rectangle(px0, py0, pw, ph), glass);
+                        bmp.fillRect(new Rectangle(px0, py0, pw, int(ph * 0.26)), mixColor(glass, 0xdcebf4, 0.52));
+                        bmp.fillRect(new Rectangle(px0, py0 + int(ph * 0.26), pw, int(ph * 0.30)), mixColor(glass, 0x9fc4e0, 0.28));
+                        bmp.fillRect(new Rectangle(px0, py0 + int(ph * 0.74), pw, ph - int(ph * 0.74)), mixColor(glass, 0x8fa8ba, 0.10));
+                        // Reflected neighbour tower on ~1 pane in 3: a dark band over
+                        // the lower part with a lit edge at its top.
+                        if (cellHash(i, j, style + 31) < 0.34)
+                        {
+                            var th:Number = 0.42 + cellHash(i, j, style + 67) * 0.30;
+                            var ty0:int = py0 + int(ph * (1.0 - th));
+                            bmp.fillRect(new Rectangle(px0, ty0, pw, py1 - ty0), mixColor(glass, 0x0c1420, 0.70));
+                            bmp.fillRect(new Rectangle(px0, ty0, pw, 2), mixColor(glass, 0x9fb8c8, 0.35));
+                            var gy:int;
+                            for (gy = ty0 + 5; gy < py1 - 2; gy += 6)
+                            {
+                                bmp.fillRect(new Rectangle(px0 + 2, gy, pw - 4, 1), mixColor(glass, 0x2a3a48, 0.55));
+                            }
+                        }
+                        // Sun glint high on the pane and the mullion's inner shadow.
+                        bmp.fillRect(new Rectangle(px0 + int(pw * 0.18), py0 + 3, int(pw * 0.26), 2), mixColor(glass, 0xffffff, 0.30));
+                        bmp.fillRect(new Rectangle(px0, py0, pw, 1), scaleColor(frame, 0.40));
+                        bmp.fillRect(new Rectangle(px0, py0, 1, ph), scaleColor(frame, 0.55));
+                    }
                 }
             }
-            return bmp;
         }
 
         private static function scaleColor(hex:uint, k:Number):uint
@@ -261,9 +382,9 @@ package city
             return (r << 16) | (g << 8) | b;
         }
 
-        public static function facade(kind:int, night:Boolean, tone:int = 0):Texture
+        public static function facade(style:int, night:Boolean):Texture
         {
-            var tex:Texture = new Texture(facadeTile(kind, night, tone));
+            var tex:Texture = new Texture(facadeTile(style, night));
             tex.wrapS = Texture.RepeatWrapping;
             tex.wrapT = Texture.RepeatWrapping;
             tex.magFilter = Texture.LinearFilter;
