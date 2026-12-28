@@ -266,36 +266,42 @@ package city
         private function _boxFaces(cx:Number, cy:Number, cz:Number,
                                    hx:Number, hy:Number, hz:Number, c:Number, s:Number):void
         {
-            // Four side normals in world space.
-            var ax:Number;
-            var az:Number;
-            var bx:Number;
-            var bz:Number;
+            // Local horizontal axes: A = local +X = (c, 0, -s), B = local +Z =
+            // (s, 0, c). A*hx / B*hx are (ax, az) / (bx, bz); A*hz / B*hz are
+            // (dx, dz) / (ex, ez).
+            var ax:Number = c * hx, az:Number = -s * hx;
+            var bx:Number = s * hx, bz:Number = c * hx;
+            var dx:Number = c * hz, dz:Number = -s * hz;
+            var ex:Number = s * hz, ez:Number = c * hz;
 
-            // +X face
-            ax = c * hx; az = -s * hx;
-            bx = s * hz; bz = c * hz;
-            this._quad(cx + ax - bx, cy - hy, cz + az - bz,
-                       cx + ax + bx, cy - hy, cz + az + bz,
-                       cx + ax + bx, cy + hy, cz + az + bz,
-                       cx + ax - bx, cy + hy, cz + az - bz, c, 0, -s);
-            // -X face
-            this._quad(cx - ax + bx, cy - hy, cz - az + bz,
-                       cx - ax - bx, cy - hy, cz - az - bz,
-                       cx - ax - bx, cy + hy, cz - az - bz,
-                       cx - ax + bx, cy + hy, cz - az + bz, -c, 0, s);
-            // +Z face
-            ax = s * hx; az = c * hx;
-            bx = c * hz; bz = -s * hz;
-            this._quad(cx + ax + bx, cy - hy, cz + az + bz,
-                       cx + ax - bx, cy - hy, cz + az - bz,
-                       cx + ax - bx, cy + hy, cz + az - bz,
-                       cx + ax + bx, cy + hy, cz + az + bz, s, 0, c);
-            // -Z face
-            this._quad(cx - ax - bx, cy - hy, cz - az - bz,
-                       cx - ax + bx, cy - hy, cz - az + bz,
-                       cx - ax + bx, cy + hy, cz - az + bz,
-                       cx - ax - bx, cy + hy, cz - az - bz, -s, 0, -c);
+            // Corners go (u0 bottom, u1 bottom, u1 top, u0 top) with u running
+            // LEFT TO RIGHT as the face is seen from OUTSIDE -- three's
+            // BoxGeometry convention. Until batch 20 the u axis ran the other way
+            // (a mapped face, the street-name blade, would have read mirrored).
+            // (v is already right for this renderer: v = 1 is the bitmap's top
+            // row, and the top corners carry v = 1.)
+
+            // +X face: normal +A. Seen from +A, right is -B, so u0 is at +B*hz.
+            this._quad(cx + ax + ex, cy - hy, cz + az + ez,
+                       cx + ax - ex, cy - hy, cz + az - ez,
+                       cx + ax - ex, cy + hy, cz + az - ez,
+                       cx + ax + ex, cy + hy, cz + az + ez, c, 0, -s);
+            // -X face: normal -A. Right is +B, so u0 is at -B*hz.
+            this._quad(cx - ax - ex, cy - hy, cz - az - ez,
+                       cx - ax + ex, cy - hy, cz - az + ez,
+                       cx - ax + ex, cy + hy, cz - az + ez,
+                       cx - ax - ex, cy + hy, cz - az - ez, -c, 0, s);
+            // +Z face: normal +B, centred one B*hz out and spanning +-A*hx.
+            // Seen from +B, right is +A, so u0 is at -A*hx.
+            this._quad(cx - ax + ex, cy - hy, cz - az + ez,
+                       cx + ax + ex, cy - hy, cz + az + ez,
+                       cx + ax + ex, cy + hy, cz + az + ez,
+                       cx - ax + ex, cy + hy, cz - az + ez, s, 0, c);
+            // -Z face: normal -B. Right is -A, so u0 is at +A*hx.
+            this._quad(cx + ax - ex, cy - hy, cz + az - ez,
+                       cx - ax - ex, cy - hy, cz - az - ez,
+                       cx - ax - ex, cy + hy, cz - az - ez,
+                       cx + ax - ex, cy + hy, cz + az - ez, -s, 0, -c);
 
             // Top / bottom (yaw-irrelevant).
             this._ensure(8);
@@ -554,6 +560,100 @@ package city
             this._push(bx, by, bz, nx, ny, nz, 1, 0);
             this._push(cx, cy, cz, nx, ny, nz, 1, 1);
             this._idx.push(b, b + 1, b + 2);
+        }
+
+        // ---- batch 20: signal heads and lamp parts ----------------------
+
+        // Upper half of an axis-aligned ellipsoid. The cobra-head luminaire is
+        // SphereGeometry(1, 14, 4, 0, 2PI, 0, PI/2).scale(0.7, 0.2, 0.3): a dome
+        // squashed in y and z. The normal is the ellipsoid gradient, not the
+        // sphere's.
+        public function addEllipsoidTop(cx:Number, cy:Number, cz:Number,
+                                        rx:Number, ry:Number, rz:Number,
+                                        sides:int, rings:int):void
+        {
+            if (sides < 3 || rings < 1) return;
+            var r:int;
+            var i:int;
+            for (r = 0; r < rings; r++)
+            {
+                var ta:Number = Math.PI * 0.5 * r / rings;
+                var tb:Number = Math.PI * 0.5 * (r + 1) / rings;
+                var sa:Number = Math.sin(ta), ca:Number = Math.cos(ta);
+                var sb:Number = Math.sin(tb), cb:Number = Math.cos(tb);
+                for (i = 0; i < sides; i++)
+                {
+                    var p0:Number = i * Math.PI * 2 / sides;
+                    var p1:Number = (i + 1) * Math.PI * 2 / sides;
+                    var c0:Number = Math.cos(p0), s0:Number = Math.sin(p0);
+                    var c1:Number = Math.cos(p1), s1:Number = Math.sin(p1);
+                    var tm:Number = (ta + tb) * 0.5;
+                    var pm:Number = (p0 + p1) * 0.5;
+                    var nx:Number = Math.sin(tm) * Math.cos(pm) / rx;
+                    var ny:Number = Math.cos(tm) / ry;
+                    var nz:Number = Math.sin(tm) * Math.sin(pm) / rz;
+                    var nl:Number = Math.sqrt(nx * nx + ny * ny + nz * nz);
+                    this._quad(cx + rx * sa * c0, cy + ry * ca, cz + rz * sa * s0,
+                               cx + rx * sa * c1, cy + ry * ca, cz + rz * sa * s1,
+                               cx + rx * sb * c1, cy + ry * cb, cz + rz * sb * s1,
+                               cx + rx * sb * c0, cy + ry * cb, cz + rz * sb * s0,
+                               nx / nl, ny / nl, nz / nl);
+                }
+            }
+        }
+
+        // Horizontal ellipse facing DOWN. The cobra luminaire's lens is
+        // CircleGeometry(1, 16).rotateX(PI/2).scale(0.6, 1, 0.24): a flat disc
+        // seen from underneath.
+        public function addEllipseDown(cx:Number, y:Number, cz:Number,
+                                       rx:Number, rz:Number, sides:int):void
+        {
+            if (sides < 3 || rx <= 0 || rz <= 0) return;
+            this._ensure(sides * 3);
+            var base:int = this._pos.length / 3;
+            var i:int;
+            for (i = 0; i < sides; i++)
+            {
+                var a0:Number = i * Math.PI * 2 / sides;
+                var a1:Number = (i + 1) * Math.PI * 2 / sides;
+                var b:int = base + i * 3;
+                this._push(cx, y, cz, 0, -1, 0, 0.5, 0.5);
+                this._push(cx + Math.cos(a0) * rx, y, cz + Math.sin(a0) * rz, 0, -1, 0,
+                           0.5 + Math.cos(a0) * 0.5, 0.5 + Math.sin(a0) * 0.5);
+                this._push(cx + Math.cos(a1) * rx, y, cz + Math.sin(a1) * rz, 0, -1, 0,
+                           0.5 + Math.cos(a1) * 0.5, 0.5 + Math.sin(a1) * 0.5);
+                // (centre, rim a0, rim a1) has cross product along -Y.
+                this._idx.push(b, b + 1, b + 2);
+            }
+        }
+
+        // Open half-tube shell along the local Z axis, rotated by `yaw` about Y
+        // around its centre: the hood over a signal lens is
+        // CylinderGeometry(r, r, len, 14, 1, true, PI/2, PI).rotateX(PI/2), whose
+        // top half stands above the lens and is open below.
+        public function addVisor(cx:Number, cy:Number, cz:Number,
+                                 radius:Number, length:Number, yaw:Number, segs:int):void
+        {
+            if (segs < 2 || radius <= 0 || length <= 0.01) return;
+            var c:Number = Math.cos(yaw);
+            var s:Number = Math.sin(yaw);
+            var hl:Number = length * 0.5;
+            var i:int;
+            for (i = 0; i < segs; i++)
+            {
+                var t0:Number = Math.PI * i / segs;
+                var t1:Number = Math.PI * (i + 1) / segs;
+                var x0:Number = Math.cos(t0) * radius, y0:Number = Math.sin(t0) * radius;
+                var x1:Number = Math.cos(t1) * radius, y1:Number = Math.sin(t1) * radius;
+                var tm:Number = (t0 + t1) * 0.5;
+                var nlx:Number = Math.cos(tm), nly:Number = Math.sin(tm);
+                // local (x, y, z) -> world (x*c + z*s, y, -x*s + z*c)
+                this._quad(cx + x0 * c - hl * s, cy + y0, cz - x0 * s - hl * c,
+                           cx + x1 * c - hl * s, cy + y1, cz - x1 * s - hl * c,
+                           cx + x1 * c + hl * s, cy + y1, cz - x1 * s + hl * c,
+                           cx + x0 * c + hl * s, cy + y0, cz - x0 * s + hl * c,
+                           nlx * c, nly, -nlx * s);
+            }
         }
 
         // ----------------------------------------------------------------- chunks

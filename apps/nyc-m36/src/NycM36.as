@@ -138,8 +138,12 @@ package
         // (--features native-shader + extra-roots). Null means the city is drawn
         // by the AGAL standard program, exactly as before.
         private var _native:CityNativeSet = null;
-        // Batch 18: seconds fed to the steam plume's vertex stage (uTime).
+        // Batch 18: seconds fed to the steam plume's vertex stage (uTime); batch
+        // 20 reuses the same FX clock for the god-ray shafts.
         private var _steamTime:Number = 0;
+        // Batch 20: seconds fed to the traffic-signal lenses and walk panels
+        // (the reference's signalClock, main.js:755).
+        private var _signalTime:Number = 0;
         // The native shadow pass (CityShadow) and the panel's shadows knob applied
         // to the scene. sun.castShadow stays FALSE so AGALRenderer's own shadow
         // prepass (broken on D3D12) never runs; this pass owns the map instead.
@@ -479,6 +483,10 @@ package
             if (_city != null)
             {
                 _city.setNight(_glow ? _sky.nightFactor : 0);
+                if (_city.godRays != null)
+                {
+                    _city.godRays.setSky(_sky.sunHex, _sky.skyHorizonHex);
+                }
                 if (_city.steam != null)
                 {
                     _city.steam.setSky(_sky.skyZenithHex, _sky.skyHorizonHex, _sky.sunHex);
@@ -563,7 +571,10 @@ package
             // The plume's whole animation lives in its vertex stage; the only
             // per-frame write is one float.
             _steamTime += dt;
+            _signalTime += dt;
             if (_city != null && _city.steam != null) _city.steam.update(_steamTime);
+            if (_city != null) _city.setSignalClock(_signalTime);
+            if (_city != null && _city.godRays != null) _city.godRays.update(_steamTime);
 
             // Chase drives the camera from THIS frame's car position, so it runs
             // after the traffic update and replaces fly() + OrbitControls.update():

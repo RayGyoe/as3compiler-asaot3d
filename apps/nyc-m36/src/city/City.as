@@ -11,6 +11,7 @@ package city
     import asaot.three.core.Object3D;
     import asaot.three.materials.MeshBasicMaterial;
     import asaot.three.materials.MeshStandardMaterial;
+    import asaot.three.materials.ShaderMaterial;
     import asaot.three.objects.Mesh;
     import asaot.three.math.Color;
 
@@ -26,10 +27,11 @@ package city
         // Ground-floor shop strips: emissive follows the street lamps (linear
         // night), not the window glow curve -- a shop does not switch on twice.
         public var storefronts:Vector.<MeshStandardMaterial> = new Vector.<MeshStandardMaterial>();
-        // Signal lenses: the only emissive that is NOT a window, so it keeps its
-        // own ramp (a lens has to stay legible at midnight without lighting the
-        // pavement the way a shop window does).
-        public var signals:Vector.<MeshStandardMaterial> = new Vector.<MeshStandardMaterial>();
+        // Batch 20: the three clock-driven street furniture materials
+        // (CitySignals.lensMaterial x2 and walkMaterial). One float -- the
+        // elapsed seconds -- drives every lens and walk panel through
+        // setSignalClock(), the reference's signalClock uniform.
+        public var signalMats:Vector.<ShaderMaterial> = new Vector.<ShaderMaterial>();
         private var _night:Number = 0;
 
         public var root:Object3D;
@@ -39,9 +41,11 @@ package city
         // emissiveIntensity so the window texture is the only emissive source.
         public var facades:Vector.<MeshStandardMaterial> = new Vector.<MeshStandardMaterial>();
         public var roofs:MeshStandardMaterial;
-        // P1: a lit sodium head (MeshStandardMaterial), driven by emissiveIntensity
-        // in setNight -- no longer an unlit MeshBasicMaterial recoloured at dusk.
-        public var lampHead:MeshStandardMaterial;
+        // Batch 20: the cobra-head LED lens and the pedestrian post-top globe.
+        // Unlit (MeshBasicMaterial, the native unlit channel) and recoloured in
+        // setNight from the reference's uInteriorGlow curve.
+        public var lampBulb:MeshBasicMaterial;
+        public var pedGlobe:MeshBasicMaterial;
         // Batch 14: additive night ground pools under the street lamps. Unlit
         // (MeshBasicMaterial + lampPool alpha mask, AdditiveBlending); opacity
         // follows the night factor, 0 by day.
@@ -66,6 +70,16 @@ package city
         // Batch 18: the ConEd steam stacks' billowing plume (instanced sprites,
         // own ShaderMaterial). NycM36 feeds it the frame clock and the sky tint.
         public var steam:Steam;
+
+        // Batch 20: the six golden-hour canyon sun shafts. Same wiring as the
+        // plume: NycM36 feeds it the FX clock and the sky tint, and setNight()
+        // below drives its sunActive fade-in/out from the interior-glow value.
+        public var godRays:CityGodRays;
+
+        // Batch 20: the six golden-hour canyon sun shafts. Same wiring as the
+        // plume: NycM36 feeds it the FX clock and the sky tint, and setNight()
+        // below drives its sunActive fade-in/out from the interior-glow value.
+        public var godRays:CityGodRays;
 
         public function setGlow(k:Number):void
         {
@@ -96,20 +110,49 @@ package city
             {
                 storefronts[i].emissiveIntensity = value * 0.62;
             }
-            // Signal lenses: a fixed 0.35 by day (a lens is a lens in daylight too)
-            // rising to ~2.2 at night, so a red light is readable from a block away
-            // without lighting the pavement the way a shop window does.
-            var sg:int;
-            for (sg = 0; sg < signals.length; sg++)
+            // Batch 20: cobra-head lens and pedestrian globe follow the reference's
+            // uInteriorGlow curve, mix(day, night, smoothstep(0.4, 1.1, glow)), with
+            // uInteriorGlow = 0.24 + night * 1.31 (midday 0.24, midnight 1.55; the
+            // sky rig's night factor is 0 at golden hour and 1 at midnight).
+            // The endpoints are DISPLAY-referred: this path has no ACES (see
+            // CityNative.UNLIT_FS), so the reference's day / lit colours are its
+            // output AFTER ACES + sRGB:
+            //   cobra 0x8f918c -> 0xfff1d6 * 2.1   (0.6216,0.6292,0.6099) -> (0.9516,0.9439,0.9267)
+            //   globe 0xd4d2c8 -> 0xffe4b0 * 1.95  (0.8256,0.8221,0.8041) -> (0.9487,0.9297,0.8799)
+            var ig:Number = 0.24 + value * 1.31;
+            var gk:Number = (ig - 0.4) / 0.7;
+            if (gk < 0) gk = 0;
+            if (gk > 1) gk = 1;
+            gk = gk * gk * (3 - 2 * gk);
+            if (lampBulb != null)
             {
-                signals[sg].emissiveIntensity = 0.35 + value * 1.85;
+                lampBulb.color.setRGB(0.6216 + (0.9516 - 0.6216) * gk,
+                                      0.6292 + (0.9439 - 0.6292) * gk,
+                                      0.6099 + (0.9267 - 0.6099) * gk);
             }
-            if (lampHead != null)
+            if (pedGlobe != null)
             {
-                // P1: emissive ramp instead of recolouring an unlit material:
-                // 0.15 by day (a fixture that still catches the sun) -> 2.65 at
-                // full night (a sodium head that reads as a light source).
-                lampHead.emissiveIntensity = 0.35 + value * 2.5;
+                pedGlobe.color.setRGB(0.8256 + (0.9487 - 0.8256) * gk,
+                                      0.8221 + (0.9297 - 0.8221) * gk,
+                                      0.8041 + (0.8799 - 0.8041) * gk);
+            }
+            // God-ray sun strength: clamp(1.45 - uInteriorGlow * 0.95, 0.08, 1.0)
+            // -- full at midday (1.0), nearly gone at midnight (0.08).
+            if (godRays != null)
+            {
+                var sa:Number = 1.45 - ig * 0.95;
+                if (sa < 0.08) sa = 0.08;
+                if (sa > 1.0) sa = 1.0;
+                godRays.setSunActive(sa);
+            }
+            // God-ray sun strength: clamp(1.45 - uInteriorGlow * 0.95, 0.08, 1.0)
+            // -- full at midday (1.0), nearly gone at midnight (0.08).
+            if (godRays != null)
+            {
+                var sa:Number = 1.45 - ig * 0.95;
+                if (sa < 0.08) sa = 0.08;
+                if (sa > 1.0) sa = 1.0;
+                godRays.setSunActive(sa);
             }
             if (lampPool != null)
             {
@@ -129,6 +172,16 @@ package city
                 var w:uint = CityTextures.mixColor(0xb9b2a4, 0xffc98a, value);
                 crown.color.setHex(w);
             }
+        }
+
+        // Batch 20: one float drives every red/amber/green lens and every walk
+        // panel (the reference's signalClock uniform, main.js:755). The key
+        // already exists on each material, so this is a value write, not a
+        // version bump.
+        public function setSignalClock(t:Number):void
+        {
+            var i:int;
+            for (i = 0; i < signalMats.length; i++) signalMats[i].setUniformValue("uClock", t);
         }
 
         public function blocked(x:Number, z:Number, pad:Number):Boolean

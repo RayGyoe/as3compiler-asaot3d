@@ -6172,3 +6172,102 @@ E 组只落了高层 kit 类（§50.6 第 7 项），E1–E6 是 vendor/编译�
   从上看本来就被盖住，我们保持同一 y；② 我们的 `buildParks()` 把草坪铺到公园环边，参考的内缩成步道 ⇒
   Bryant Park 里的 1 个入口的楼梯井渐变被草压住。都留待公园细节批次（21 / 28）。
 
+### §53.11 第二十批：街面物件（二）—— 信号杆整套 / 行人信号与时钟 / cobra 与铸铁路灯 / god ray ×6
+
+依据 `apps/nyc-m36/docs/threejs-gap.md` §3 批次 20。参考源码 `temp/refnew/slop/js/street-details.js` §1/§2/§2B/§6、
+`js/city-config.js`（`SIGNAL_TIMING`、`OLD_AVE_X`/`OLD_ST_Z`、`fromOldFrame`）、`js/tsl-materials.js`（`createGodRayMaterial`）。
+
+**D310 街面物件全实例化（含 unlit）。** 参考的 `addMatrixArrayInstanced` 把信号柱 / 悬臂 / 灯箱 / 路名牌 / WALK 盒 /
+cobra 壳 / 镜片 / 铸铁路灯的底座+柱+帽 / 灯球 / 消防栓全做成 InstancedMesh。本渲染器的静态实例化复用
+`DynMesh` 那对 `iXform`/`iSize` 流（divisor 1），但**只在建造时写一次**（`CityBuilder._addInstanced`），不进每帧的
+`DynMesh.reset/commit`。lit 网格用现成的 `CityNative.VS_INSTANCED`（阶段 497）；两个 unlit（cobra 镜片、
+铸铁灯球）新增 **`CityNative.UNLIT_INST_VS`**（与 `UNLIT_VS` 相同的尾段，顶点先 `iSize` 缩放、`iXform.w` 旋转、平移），
+`CityNativeSet.mirrorBasic(basic, instanced)` 加参数，`CityNative.addTree()` 对 `MeshBasicMaterial` 也按
+`geometry.getAttribute("iXform") != null` 选顶点阶段。阴影侧不改：`CityShadow._drawCasters` 早已按同一属性选 `SOLID_INST_VS`。
+unit 几何每个实例化网格各建一份（流挂在几何对象上，共用会把后写的流盖掉前面的）。
+
+**D311 时钟材质 ×3 与信号时序。** `SIGNAL_TIMING {cycle 60, avenueAmber 26, avenueRed 30, streetAmber 56, walk 7}`
+逐字移植到 `city/CitySignals.as`（`signalPhase()` / `walkSignal()` 给批 23 的车流控制器；GLSL 里是同样的比较）。
+* 镜片不实例化：参考的 `createTrafficSignalLensMaterial(isAvenueHead)` 在**片元**里按 `positionWorld.y` 选红/黄/绿
+  （顶 ≥5.60 / 中 5.42 / 底 ≤5.24），所以这里是**两个焊接网格**（大道头 / 横街头各一），顶点把 `aPos.y` 当 `vY` 传下去，
+  片元做同样的 `step` 判定；镜片是 `CircleGeometry(LENS_R, 18)` 式圆片（10 边）双面，z = ±(HEAD_D/2 + 0.004)，用 `addTri` 发射。
+* WALK 面板焊接双面（0.27×0.31，z ±0.125）：`isWalk = 1 − step(7, t)`；7–26 s 以 `step(0.5, fract(t))` 闪橙手 `0xff5518`；
+  26–60 s 常亮手。
+* 每个材质的 `uClock` 在首帧前用 `setUniformValue("uClock", 0.0)` 建键，之后每帧只写值（`City.setSignalClock(t)`，
+  `NycM36` 帧循环累加 `_signalTime`）。**首帧之后不要加键**：plan cache 会冻住 uniform 表（D299 同源）。
+
+**R152 显示域着色器要烤 ACES。** 参考的镜片 / WALK / 灯球是 `MeshBasicNodeMaterial`，参考渲染器对它们同样跑 ACES
+合成 + sRGB 编码；本渲染器 unlit 通道是显示域直出（`CityNative.UNLIT_FS` 的注释：不烤 ACES，否则天空泛白 30 级）。
+照抄参考的 sRGB 十六进制会读成「更硬、更饱和」的红：`0x14181e` 过曲线后是 (0.018, 0.027, 0.045)，直接写是
+(0.078, 0.094, 0.118)。所以 `CitySignals` 的常数是离线算好的 `sRGB(ACES_filmic(linear(hex) × k))`：
+off (0.0182,0.0271,0.0446)、red×1.35 (1.0000,0.2957,0.2082)、amber×1.35 (0.9492,0.8006,0.3135)、
+green×1.35 (0.6866,0.9246,0.6557)、hand (0.9641,0.4041,0.1376)、walk (0.8757,0.8809,0.8870)。
+`City.setNight` 里 cobra 镜片与铸铁灯球的端点同口径：`0x8f918c→0xfff1d6×2.1` =
+(0.6216,0.6292,0.6099)→(0.9516,0.9439,0.9267)；`0xd4d2c8→0xffe4b0×1.95` =
+(0.8256,0.8221,0.8041)→(0.9487,0.9297,0.8799)。用 `Color.setRGB` 写（raw 存储、不做线性化），
+插值因子 `smoothstep(0.4, 1.1, 0.24 + night × 1.31)`（参考 `uInteriorGlow` 端点 midday 0.24 / midnight 1.55）。
+
+**R153 `active` 是 GLSL ES 3.00 保留字。** 镜片片元里 `float active = …` 编译失败
+（`ERROR: 0:15: 'active' : Reserved word.`），`NativeShaderRenderer` 打
+`ShaderMaterial 'signal-lens-avenue' failed to compile`，之后该网格整帧**缺画**（不是画黑，是没有）。改 `litMask`。
+新建 GLSL 局部名先过保留字表（`active` / `partition` / `sample` …）。
+
+**R154 盒子侧面 uv 的 u 方向反了 + ±Z 面 extent 用反。** `CityGeo._boxFaces` 的 ±X/±Z 四侧面原本把 u=0 放宽在
+观察者右边（u 从右往左），无贴图的盒子看不出，一贴路名牌就镜像（参考 `BoxGeometry` 的 u 从外面看左→右）。
+四个侧面改成 (u0 底, u1 底, u1 顶, u0 顶)，u 左→右；v 不动（本渲染器 v=1 是位图第一行，顶角 v=1 本来就对）。
+同时把 ±Z 面的位置改对：原来那两面把 `hx`/`hz` 用反（面落在 local z = ±hx、宽度 2·hz），非方形盒子的 z 面嵌在盒内
+且横向凸出（地铁口框、餐车车体、每块牌板）——批次 19 的 `addBox` 因此有这条老 bug，本批一开始先修掉
+（`temp/patch-b20-boxfix.cjs`），回归截图里地铁口 / 餐车观感复核正常。
+
+**D312 铸铁路灯 / cobra 的放置规则（§2）。** 沿**每个 city block 的路缘多边形每一条边**布（`len < 24` 跳过；
+先求内法线并用 `blockAt(mid + n·1.6) === b` 确认，再确认外法线一侧 `blockAt(mid + out·2.5)` 是道路）：
+`|uz| > 0.65` 判为大道边 → cobra 头两处（内法线侧 `inx > 0` 取 `[0.26, 0.72]`，否则 `[0.32, 0.78]`；
+柱内移 1.08 m、灯头外移 2.6 m、臂 2.3 m、yaw `atan2(-outZ, outX)`，柱 8.4 m@y4.3、臂 8.2 m、灯头 8.08 m）
++ 铸铁路灯（`len ≥ 48` 三处 `[0.16, 0.50, 0.84]`，否则两处 `[0.24, 0.76]`，内移 1.42 m）；其余边 `len ≥ 36`：
+`len ≥ 115` 四处 `[0.20, 0.40, 0.60, 0.80]`，否则三处 `[0.24, 0.50, 0.76]`，内移 1.22 m。柱间距网格
+`POLE_CELL 8 m`（信号杆 6.0、cobra 6.5、铸铁路灯 5.2 / 5.5 最小间距）；公园街块（质心在公园多边形内，对应
+`block.park > 0.6`）不布。几何照参考：cobra = 上半个椭圆穹顶 `SphereGeometry(1,14,4,0,2π,0,π/2).scale(0.7,0.2,0.3)`
+（`CityGeo.addEllipsoidTop`）+ 下视椭圆镜片 0.6×0.24（`addEllipseDown`）；铸铁路灯 = 三段锥柱
+（0.16→0.11 h 0.85 / 0.085→0.065 / 0.07→0.14）+ 球 r 0.23。**y 口径**：信号杆/悬臂/灯箱/cobra 保持参考的绝对 y
+（3.3 / 6.1 / 5.42 / 8.08 / 6.22，镜片高度判定依赖它）；铸铁路灯按 D307 下移 0.07（参考 0.18 站在 0.22 人行道上，
+本应用 `SIDEWALK_Y = 0.15` ⇒ 实例 y 0.11，灯球 0.11 + 3.84 = 3.95）。落成 **1,358 cobra + 3,879 铸铁灯**
+（与移植前 `temp/b20-count.cjs` 逐项相等）。旧的 352 盏灯笼球路灯（`buildLamps` / `isMajorAvenue` / `addLamp`）整段删除。
+
+**D313 信号杆布局（§1 逐字）。** 对角两根（NE `sx +1, sz −1, armDir −1` / SW 反向），
+`cornerOffsetX = aWidth/2 + 1.25`、`cornerOffsetZ = sWidth/2 + 1.25`；`_isOnCurbIsland(px, pz, 0.55)` 不过就沿对角外推
+0.85 m，仍不过跳过；臂要探到大道（`_blockAt(px + armDir·3.1, pz) < 0`）且 6.0 m 内无杆。每根：6.4 m 柱 @3.3、
+路名牌 @4.65（臂向 0.68，1.38×0.34×0.08，`CityTextures.streetBlade()` 256×64：`#0d6b3f` 底 + 5 px 白框 +
+30 px 粗体 `5TH AVE · 42 ST`，全岛同一块牌子同参考）、WALK 盒 @3.15（臂向 0.24）+ 双面面板、6.5 m 悬臂 @6.1、
+角上 cobra @6.22（臂向 1.85）、**两个黄灯箱** @5.42（3.1 m 处 yaw 0、5.5 m 处 yaw π/2；壳体 0.4×1.12×0.28 + 吊耳
+0.07×0.2×0.07 + 6 个半管遮阳罩 `addVisor`，0.175 半径、长 0.24、8 段；材质 `0xe6a817` r .38 m .35 `DoubleSide`）。
+落成 **218 个路口 / 385 根杆（770 个灯箱）/ 385 个 WALK 盒与路名牌**。参考的 `inPlaza()`（时代广场 / 先驱广场
+铺装广场）本演示没有广场矩形，不判。
+
+**D314 明确不做 / 改口径的东西。**
+* 铸铁路灯**不投影**：参考在 `userData.shadowStandIn` 换了 16 三角的影子代理；`CityShadow` 没有代理通道，
+  而 `_drawCasters` 第一步是 `if (!object.visible) return;`（藏起来的网格也进不了阴影图），所以直接 `castShadow=false`。
+* 参考在路灯 / 道灯 / 地铁口 / 热狗车处放了 ~240 盏聚光 + 点光；本渲染器只保留 cobra 头下的**加色灯池贴片**
+  （批次 14；1,358 片 12 边 7.5 m 圆盘，`City.setNight` 线控 opacity）。
+* 消防栓按 §6 重布（每大道每街行两只，距路缘 0.8 m、行中点 ∓16 m，`_isOnSidewalk(…, 0.45)` 才放）：**290 只**；
+  旧的「沿海路缘每 3 个路口一只」与垃圾桶 / 锥筒 / 无字路牌（参考里没有）一并去掉。
+
+**D315 god ray ×6（§2B + `createGodRayMaterial`）。** 6 片 54×92 m 双面加色平面，旋转 `Euler(0.12, rotY, rotZ)`
+（three 的 XYZ 序 = Rx·Ry·Rz）。参考坐标在「旧压缩网格」上，经 `city-config.js` 的 `OLD_AVE_X` / `OLD_ST_Z` 表
+（`fromOldFrame`，行内 ±20 / ±14 偏移保持米制）换到本坐标系，换算结果写死在 `city/CityGodRays.as`：
+`(0, 42, 640.5, 0.32, -0.46)` 34th & 5th、`(0, 44, 0.3, 0.28, -0.44)` 42nd & 5th、`(389, 46, 0.3, 0.25, -0.45)` 42nd & Park/Lex、
+`(-310, 42, -244.6, 0.30, -0.44)` 47th & 6th、`(-582, 40, -85.4, 0.35, -0.42)` Times Sq、`(-155, 48, -1290.1, 0.28, -0.46)` 59th/CPS。
+片元：`radialMask = smoothstep(0.96, 0.18, |(uv − 0.5)·2|)`；`rays = vnoise(uv.x·7.5 + t·0.06, uv.y·1.8)·0.45 + 0.55`
+（参考的 `noise2D` 换成哈希值噪声）；`angleFade = smoothstep(0.15, 0.65, |dot(viewDir, n)|)` 用渲染器 auto uniform
+`cameraPosition`；`sunActive = clamp(1.45 − interiorGlow·0.95, 0.08, 1.0)`；总 `opacity = 掩码乘积 × 0.065`；
+颜色 `mix(uSunColor, uSkyHorizonColor, 0.35)`（显示域）。6 片烘成**一个 24 顶点世界几何**（变换进顶点、法线一并烘），
+`uTime` 与蒸汽羽流共用 FX 时钟（`NycM36._steamTime`），`sunActive` 由 `City.setNight` 写（midday 1.0、midnight 0.08），
+颜色由 `NycM36.setHour` 的 `godRays.setSky(sunHex, horizonHex)` 写。
+
+**D316 长椅 / 花池留到批次 28。** 参考的 `addBench` / `addPlanter` 只被广场与公园系统调用（`pavedPlazaRects` 的
+Times Square bowtie 三段、Herald Sq / Greeley Sq、`bryantParkLawn` 的 `lineBedEdges`、码头、彼得·米努伊特广场），
+这些矩形 / 草坪数据来自 `city-grid.js` 的广场铺装与 `landmarks.js buildLandmarks()`，本 fixture
+（`assets/nyc/city.json`）没有；单独造一套「假广场矩形」等于改数据。所以长椅 / 花池与广场几何一起归 §3 第 28 批
+（全岛数据与地标）。规格已记：长椅 `0x34503a` r .66 m .15，座面朝 +z，`addBench(x, y, z, rotY)`；花池 `0x86837c` r .8，
+`addPlanter(x, z, w, d, baseY = PLAZA_Y)`，`PLAZA_Y = 0.24`。
+
+

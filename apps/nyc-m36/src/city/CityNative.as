@@ -462,6 +462,33 @@ package city
             "  gl_Position = projectionMatrix * mv;\n" +
             "}\n";
 
+        // Unlit + instancing (batch 20): UNLIT_VS with the per-instance streams the
+        // lit instanced stage and CityShadow.SOLID_INST_VS already use. aPos is
+        // scaled by iSize, rotated by iXform.w (yaw) and placed at iXform.xyz, the
+        // same arithmetic as VS_INSTANCED. Carries the cobra-head LED lens and the
+        // pedestrian post-top globe: ~5,200 instances each of one unit mesh, which
+        // is why they are instanced instead of welded into the static buckets.
+        public static const UNLIT_INST_VS:String =
+            "#version 300 es\n" +
+            "layout(location = 0) in vec3 aPos;\n" +
+            "layout(location = 2) in vec2 aUV;\n" +
+            "layout(location = 3) in vec4 iXform;\n" +
+            "layout(location = 4) in vec4 iSize;\n" +
+            "uniform mat4 projectionMatrix;\n" +
+            "uniform mat4 modelViewMatrix;\n" +
+            "out vec2 vUV;\n" +
+            "out float vDepth;\n" +
+            "void main() {\n" +
+            "  vec3 lp = aPos * iSize.xyz;\n" +
+            "  float c = cos(iXform.w);\n" +
+            "  float s = sin(iXform.w);\n" +
+            "  vec3 wp = vec3(iXform.x + lp.x * c + lp.z * s, iXform.y + lp.y, iXform.z - lp.x * s + lp.z * c);\n" +
+            "  vec4 mv = modelViewMatrix * vec4(wp, 1.0);\n" +
+            "  vDepth = -mv.z;\n" +
+            "  vUV = aUV;\n" +
+            "  gl_Position = projectionMatrix * mv;\n" +
+            "}\n";
+
         public static const UNLIT_FS:String =
             "#version 300 es\n" +
             "precision highp float;\n" +
@@ -541,7 +568,8 @@ package city
                 // crowns) have their own mirror: same channel, no lighting terms.
                 var basic:MeshBasicMaterial = mesh.material as MeshBasicMaterial;
                 if (basic == null) return;
-                var um:ShaderMaterial = set.mirrorBasic(basic);
+                var uInst:Boolean = (mesh.geometry != null && mesh.geometry.getAttribute("iXform") != null);
+                var um:ShaderMaterial = set.mirrorBasic(basic, uInst);
                 if (um != null) mesh.material = um;
             });
         }

@@ -247,7 +247,7 @@ package city
         // Build the native mirror of one UNLIT material. Same contract as mirror():
         // hold the original, copy its fields, let the original stay the single source
         // of truth (City.setNight() recolours lamp heads and crowns through it).
-        public function mirrorBasic(basic:MeshBasicMaterial):ShaderMaterial
+        public function mirrorBasic(basic:MeshBasicMaterial, instanced:Boolean = false):ShaderMaterial
         {
             if (basic == null) return null;
             var had:ShaderMaterial = _byBasic[basic] as ShaderMaterial;
@@ -255,7 +255,9 @@ package city
 
             var m:ShaderMaterial = new ShaderMaterial();
             m.name = basic.name;
-            m.vertexShader = CityNative.UNLIT_VS;
+            // Batch 20: an unlit mesh carrying the per-instance streams (the cobra
+            // lens, the pedestrian globe) needs the instanced unlit vertex stage.
+            m.vertexShader = instanced ? CityNative.UNLIT_INST_VS : CityNative.UNLIT_VS;
             m.fragmentShader = CityNative.UNLIT_FS;
             m.side = basic.side;
             m.transparent = basic.transparent;

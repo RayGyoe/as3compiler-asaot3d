@@ -1063,6 +1063,34 @@ package city
             return tex;
         }
 
+        // Street-name blade (street-details.js:30 createStreetSignBladeTexture):
+        // a 256 x 64 canvas filled #0d6b3f, a 5 px white frame stroked on the
+        // rect (4, 4, 248, 56), and "800 30px Inter/Arial" white text centred at
+        // (128, 34). One label for every blade in the reference too.
+        public static function streetBlade():Texture
+        {
+            var bmp:BitmapData = new BitmapData(256, 64, false, 0x0d6b3f);
+            var white:uint = 0xffffff;
+            // strokeRect(4, 4, 248, 56) with lineWidth 5: the stroke is centred on
+            // the path, so the frame covers 1.5..6.5 (top/left) and the mirror of
+            // that on the far edges. Integer rows/cols 2..6 and 250..254.
+            bmp.fillRect(new Rectangle(2, 2, 253, 5), white);
+            bmp.fillRect(new Rectangle(2, 57, 253, 5), white);
+            bmp.fillRect(new Rectangle(2, 2, 5, 60), white);
+            bmp.fillRect(new Rectangle(250, 2, 5, 60), white);
+            // Canvas textBaseline "middle" at y = 34: a 30 px line is ~36 px
+            // tall here, so the TextField's top sits at 34 - 18 = 16.
+            _drawText(bmp, "5TH AVE \u00B7 42 ST", 0, 16, 256, 36, "_sans", 30, true, white, 0);
+            var tex:Texture = new Texture(bmp);
+            tex.wrapS = Texture.ClampToEdgeWrapping;
+            tex.wrapT = Texture.ClampToEdgeWrapping;
+            tex.magFilter = Texture.LinearFilter;
+            tex.minFilter = Texture.LinearMipmapLinearFilter;
+            tex.generateMipmaps = true;
+            tex.colorSpace = Texture.SRGBColorSpace;
+            return tex;
+        }
+
         // Cast-iron tree grate. The reference's createTreeGrateMaterial is a
         // world-space procedural fill (tsl-materials.js:2000-2003):
         //   slots = smoothstep(0.35, 0.52, fract(r * 11))

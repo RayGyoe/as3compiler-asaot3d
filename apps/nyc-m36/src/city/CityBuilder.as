@@ -21,12 +21,14 @@
 // costs ~10 draws instead of 3,384.
 package city
 {
+    import asaot.three.core.BufferAttribute;
     import asaot.three.core.BufferGeometry;
     import asaot.three.core.Object3D;
     import asaot.three.geometries.PlaneGeometry;
     import asaot.three.materials.Material;
     import asaot.three.materials.MeshBasicMaterial;
     import asaot.three.materials.MeshStandardMaterial;
+    import asaot.three.materials.ShaderMaterial;
     import asaot.three.math.Color;
     import asaot.three.objects.Group;
     import asaot.three.objects.Mesh;
@@ -114,7 +116,6 @@ package city
             buildManholes(root);
             buildBuildings(root);
             buildTrees(root);
-            buildLamps(root);
             buildSubway(root);
             buildFoodCarts(root);
             buildBillboards(root);
@@ -346,31 +347,74 @@ package city
 
         // ------------------------------------------------------- street furniture
         //
-        // Traffic signals, hydrants, bins. The reference frame that this demo is
-        // measured against is full of them, and they are what makes a street read
-        // as regulated rather than as a corridor: the eye expects a signal head at
-        // every corner, and its absence is far more noticeable than its cost.
+        // Batch 20: a faithful port of the reference's street furniture
+        // (street-details.js §1 signals, §2 cobra + pedestrian lamps, §6 hydrants).
         //
-        // One mast per corner, two corners per intersection (diagonal). The arm
-        // points at the intersection centre and the head hangs at its end, so the
-        // signal faces the traffic it controls without any per-street-direction
-        // analysis.
+        // §1: every avenue x street intersection carries a diagonal pair of masts
+        // (NE + SW corners); each mast is a 6.4 m pole with a 6.5 m cantilever arm
+        // over the avenue, two yellow three-section heads (the avenue's 3.1 m out,
+        // the cross street's 5.5 m out turned 90 deg), a green street-name blade
+        // at 4.65 m, a WALK box at 3.15 m and a cobra luminaire over the corner.
+        // Placement is verified against the block rings (mast on a curb island,
+        // arm over the roadway) and a pole-spacing grid (POLE_CELL 8 m; 6.0 m
+        // clear for masts, 6.5 m for cobra poles, 5.2 / 5.5 m for ped posts).
+        //
+        // §2: lamps follow every block's curb edge. Cobra heads on the avenue
+        // edges (fractions [0.26, 0.72] or [0.32, 0.78] by inward side, pole
+        // 1.08 m in, head 2.6 m out over the road) and cast-iron pedestrian
+        // post-top globes on both avenue (1.42 m in) and cross-street edges
+        // (1.22 m in). Park blocks get none.
+        //
+        // §6: hydrants, two per avenue block row, 0.8 m outside the kerb and
+        // +-16 m of the row midpoint. (Mailboxes are buildMailboxes().)
+        //
+        // Everything here is INSTANCED through iXform / iSize -- one unit mesh
+        // per shape; 3,879 pedestrian posts and 1,358 cobra heads would otherwise
+        // be ~600k welded vertices. Only three things stay welded: the lens discs
+        // (CitySignals' fragment stage reads the lens's world height), the WALK
+        // panels (clock material) and the night ground pools.
+        //
+        // The reference's inPlaza() (Times Square / Herald Square paved plazas)
+        // has no counterpart: this demo models no plaza rects.
         private function buildStreetFurniture(root:Group):void
         {
-            var steel:CityGeo = new CityGeo(30000);
-            var redLens:CityGeo = new CityGeo(4000);
-            var greenLens:CityGeo = new CityGeo(4000);
-            var hydro:CityGeo = new CityGeo(6000);
-            var bins:CityGeo = new CityGeo(6000);
-            // P1: street-name signs and roadwork cones -- the reference frame is full
-            // of them and a bare corner reads as a diorama.
-            var signs:CityGeo = new CityGeo(8000);
-            var cones:CityGeo = new CityGeo(6000);
+            _poleCells = new Object();
 
+            var poleXf:Vector.<Number> = new Vector.<Number>();
+            var poleSz:Vector.<Number> = new Vector.<Number>();
+            var armXf:Vector.<Number> = new Vector.<Number>();
+            var armSz:Vector.<Number> = new Vector.<Number>();
+            var headXf:Vector.<Number> = new Vector.<Number>();
+            var headSz:Vector.<Number> = new Vector.<Number>();
+            var lensXf:Vector.<Number> = new Vector.<Number>();
+            var lensSz:Vector.<Number> = new Vector.<Number>();
+            var sigXf:Vector.<Number> = new Vector.<Number>();
+            var sigSz:Vector.<Number> = new Vector.<Number>();
+            var walkXf:Vector.<Number> = new Vector.<Number>();
+            var walkSz:Vector.<Number> = new Vector.<Number>();
+            var bladeXf:Vector.<Number> = new Vector.<Number>();
+            var bladeSz:Vector.<Number> = new Vector.<Number>();
+            var postXf:Vector.<Number> = new Vector.<Number>();
+            var postSz:Vector.<Number> = new Vector.<Number>();
+            var globeXf:Vector.<Number> = new Vector.<Number>();
+            var globeSz:Vector.<Number> = new Vector.<Number>();
+            var hydroXf:Vector.<Number> = new Vector.<Number>();
+            var hydroSz:Vector.<Number> = new Vector.<Number>();
+
+            // Welded, clock-driven geometry.
+            var aveLensGeo:CityGeo = new CityGeo(40000);
+            var streetLensGeo:CityGeo = new CityGeo(40000);
+            var walkPanelGeo:CityGeo = new CityGeo(8000);
+            // Night ground pools under the cobra heads (batch 14's unlit additive
+            // discs; the reference gets them from ~240 clustered punctual lights).
+            var pools:CityGeo = new CityGeo(60000);
+
+            // ============================================================ §1 signals
+            var intersections:int = 0;
+            var masts:int = 0;
             var ai:int;
             var si:int;
-            var corner:int;
-            var count:int = 0;
+            var ci:int;
             for (ai = 0; ai < _data.avenues.length; ai++)
             {
                 var av:Object = _data.avenues[ai];
@@ -379,9 +423,8 @@ package city
                 for (si = 0; si < _data.streets.length; si++)
                 {
                     var st:Object = _data.streets[si];
-                    var sz:Number = Number(st["z"]);
-                    // Does the street actually cross this avenue?
-                    if (!crossesX(aSegs, sz)) continue;
+                    var stZ:Number = Number(st["z"]);
+                    if (!crossesX(aSegs, stZ)) continue;
                     var sSegs:Array = st["segs"] as Array;
                     var sWidth:Number = 0;
                     var inStreet:Boolean = false;
@@ -389,9 +432,9 @@ package city
                     for (q = 0; q < sSegs.length; q++)
                     {
                         var seg:Array = sSegs[q] as Array;
-                        var x0:Number = Math.min(Number(seg[0]), Number(seg[1]));
-                        var x1:Number = Math.max(Number(seg[0]), Number(seg[1]));
-                        if (ax > x0 && ax < x1)
+                        var segX0:Number = Math.min(Number(seg[0]), Number(seg[1]));
+                        var segX1:Number = Math.max(Number(seg[0]), Number(seg[1]));
+                        if (ax >= segX0 && ax <= segX1)
                         {
                             inStreet = true;
                             sWidth = Number(seg[3]);
@@ -399,122 +442,550 @@ package city
                         }
                     }
                     if (!inStreet) continue;
-                    var aWidth:Number = widthAt(aSegs, sz);
+                    var aWidth:Number = widthAt(aSegs, stZ);
+                    var cornerOffsetX:Number = aWidth * 0.5 + 1.25;
+                    var cornerOffsetZ:Number = sWidth * 0.5 + 1.25;
+                    var placedSignal:Boolean = false;
 
-                    for (corner = 0; corner < 2; corner++)
+                    // Diagonal pair: NE (sx +1, sz -1, arm toward -x) and SW.
+                    for (ci = 0; ci < 2; ci++)
                     {
-                        var sgn:Number = (corner == 0) ? 1 : -1;
-                        var px:Number = ax + sgn * (aWidth * 0.5 + 1.8);
-                        var pz:Number = sz - sgn * (sWidth * 0.5 + 1.8);
-                        var tx:Number = ax - px;
-                        var tz:Number = sz - pz;
-                        var len:Number = Math.sqrt(tx * tx + tz * tz);
-                        if (len < 1) continue;
-                        tx /= len; tz /= len;
-
-                        // Pole: 7.2 m, thin enough to disappear at 100 m.
-                        steel.addPrism(px, pz, City.SIDEWALK_Y, City.SIDEWALK_Y + 7.2, 0.14, 4);
-                        // Arm: from the pole toward the centre, 0.28 m thick.
-                        var armLen:Number = len + 1.2;
-                        var yaw:Number = Math.atan2(-tz, tx);
-                        steel.addBox(px + tx * armLen * 0.5, City.SIDEWALK_Y + 7.0,
-                                     pz + tz * armLen * 0.5, armLen, 0.20, 0.20, yaw);
-                        // Head: hangs below the arm end. P1: 1.3x the old
-                        // 0.40 x 1.15 x 0.34 box -- at one block's distance the small
-                        // head vanished entirely.
-                        var hx:Number = px + tx * armLen;
-                        var hz:Number = pz + tz * armLen;
-                        steel.addBox(hx, City.SIDEWALK_Y + 6.0, hz, 0.52, 1.50, 0.44, yaw);
-                        // One lit lens per head, alternating so a corridor is not
-                        // an unbroken wall of green.
-                        var lensGeo:CityGeo = ((count & 1) == 0) ? greenLens : redLens;
-                        var ly:Number = City.SIDEWALK_Y + (((count & 1) == 0) ? 5.52 : 6.48);
-                        lensGeo.addBox(hx + tx * 0.25, ly, hz + tz * 0.25, 0.26, 0.26, 0.26, yaw);
-                        count++;
-
-                        // Hydrant + bin on some corners only: one per corner would
-                        // read as scenery repetition.
-                        if ((count % 3) == 0)
+                        var cSx:Number = (ci == 0) ? 1 : -1;
+                        var cSz:Number = (ci == 0) ? -1 : 1;
+                        var armDir:Number = (ci == 0) ? -1 : 1;
+                        var px:Number = ax + cSx * cornerOffsetX;
+                        var pz:Number = stZ + cSz * cornerOffsetZ;
+                        if (!_isOnCurbIsland(px, pz, 0.55))
                         {
-                            // Batch 19: the reference hydrant is
-                            // CylinderGeometry(0.22, 0.26, 0.85, 8) centred at y 0.64,
-                            // i.e. 0.85 m tall standing on the 0.22 m sidewalk.
-                            hydro.addCyl(px - tz * 1.0, pz + tx * 1.0, City.SIDEWALK_Y,
-                                         City.SIDEWALK_Y + 0.85, 0.26, 0.22, 8);
-                        }
-                        if ((count % 4) == 0)
-                        {
-                            bins.addPrism(px + tz * 1.2, pz - tx * 1.2, City.SIDEWALK_Y,
-                                          City.SIDEWALK_Y + 1.05, 0.30, 6);
-                        }
-                        if ((count % 5) == 1)
-                        {
-                            // Street-name sign: a 2.9 m pole with a green 0.95 x 0.58
-                            // plate at the top, turned with the signal head's yaw.
-                            var sgx:Number = px + tz * 0.9;
-                            var sgz:Number = pz - tx * 0.9;
-                            steel.addPrism(sgx, sgz, City.SIDEWALK_Y, City.SIDEWALK_Y + 2.9, 0.045, 4);
-                            signs.addBox(sgx, City.SIDEWALK_Y + 2.62, sgz, 0.95, 0.58, 0.05, yaw);
-                        }
-                        if ((count % 7) == 2)
-                        {
-                            // Three orange cones beside the pole (stacked prisms: a
-                            // wide base and a narrow top read as a cone).
-                            var ci:int;
-                            for (ci = 0; ci < 3; ci++)
+                            // Nudge 0.85 m deeper into the block corner.
+                            var altX:Number = ax + cSx * (cornerOffsetX + 0.85);
+                            var altZ:Number = stZ + cSz * (cornerOffsetZ + 0.85);
+                            if (_isOnCurbIsland(altX, altZ, 0.55))
                             {
-                                var cnx:Number = px - tz * (1.9 + ci * 0.55) + tx * (ci * 0.35 - 0.3);
-                                var cnz:Number = pz + tx * (1.9 + ci * 0.55) + tz * (ci * 0.35 - 0.3);
-                                cones.addPrism(cnx, cnz, City.SIDEWALK_Y, City.SIDEWALK_Y + 0.34, 0.19, 6);
-                                cones.addPrism(cnx, cnz, City.SIDEWALK_Y + 0.34, City.SIDEWALK_Y + 0.68, 0.08, 6);
+                                px = altX;
+                                pz = altZ;
                             }
+                            else
+                            {
+                                continue;
+                            }
+                        }
+                        // The arm must overhang the avenue roadway.
+                        if (_blockAt(px + armDir * 3.1, pz) >= 0) continue;
+                        if (!_isClearOfPoles(px, pz, 6.0)) continue;
+                        _addPole(px, pz);
+                        if (!placedSignal)
+                        {
+                            intersections++;
+                            placedSignal = true;
+                        }
+
+                        // 6.4 m vertical mast.
+                        _inst(poleXf, poleSz, px, 3.3, pz, 0, 0.14, 6.4, 0.14);
+                        // Green street-name blade at 4.65 m, 0.68 m along the arm.
+                        _inst(bladeXf, bladeSz, px + armDir * 0.68, 4.65, pz, 0, 1.38, 0.34, 0.08);
+                        // WALK / don't-walk box at 3.15 m, 0.24 m along the arm.
+                        var wx:Number = px + armDir * 0.24;
+                        _inst(walkXf, walkSz, wx, 3.15, pz, 0, 0.34, 0.4, 0.24);
+                        _walkPanel(walkPanelGeo, wx, 3.15, pz);
+                        // Cantilever arm at 6.1 m.
+                        _inst(armXf, armSz, px + armDir * 3.25, 6.1, pz, 0, 6.5, 0.11, 0.11);
+                        // Corner cobra luminaire at 6.22 m, 1.85 m along the arm.
+                        var cornerLampX:Number = px + armDir * 1.85;
+                        _inst(headXf, headSz, cornerLampX, 6.22, pz, 0, 1, 1, 1);
+                        _inst(lensXf, lensSz, cornerLampX, 6.22, pz, 0, 1, 1, 1);
+                        pools.addDisc(cornerLampX, pz, 7.5, City.SIDEWALK_Y + 0.02, 12);
+                        // The avenue's head at 3.1 m (yaw 0), the cross street's at
+                        // 5.5 m (turned 90 deg).
+                        var aveHeadX:Number = px + armDir * 3.1;
+                        _inst(sigXf, sigSz, aveHeadX, 5.42, pz, 0, 1, 1, 1);
+                        _lensHead(aveLensGeo, aveHeadX, 5.42, pz, 0);
+                        var stHeadX:Number = px + armDir * 5.5;
+                        _inst(sigXf, sigSz, stHeadX, 5.42, pz, Math.PI * 0.5, 1, 1, 1);
+                        _lensHead(streetLensGeo, stHeadX, 5.42, pz, Math.PI * 0.5);
+                        masts++;
+                    }
+                }
+            }
+
+            // ============================================================= §2 lamps
+            var cobra:int = 0;
+            var pedPosts:int = 0;
+            var nb:int = _data.blocks.length;
+            var b:int;
+            var e:int;
+            for (b = 0; b < nb; b++)
+            {
+                if (_isParkBlock(b)) continue;
+                var cRing:Array = _data.blocks[b] as Array;
+                var rn:int = cRing.length / 2;
+                for (e = 0; e < rn; e++)
+                {
+                    var e1:int = (e + 1) % rn;
+                    var p0x:Number = Number(cRing[e * 2]);
+                    var p0z:Number = Number(cRing[e * 2 + 1]);
+                    var p1x:Number = Number(cRing[e1 * 2]);
+                    var p1z:Number = Number(cRing[e1 * 2 + 1]);
+                    var dx:Number = p1x - p0x;
+                    var dz:Number = p1z - p0z;
+                    var elen:Number = Math.sqrt(dx * dx + dz * dz);
+                    if (elen < 24) continue;
+                    var ux:Number = dx / elen;
+                    var uz:Number = dz / elen;
+                    var mx:Number = (p0x + p1x) * 0.5;
+                    var mz:Number = (p0z + p1z) * 0.5;
+                    // Inward normal (into the block), then confirm it, then confirm
+                    // the outward side fronts an open roadway.
+                    var inx:Number = -uz;
+                    var inz:Number = ux;
+                    if (_blockAt(mx + inx * 1.6, mz + inz * 1.6) != b)
+                    {
+                        inx = uz;
+                        inz = -ux;
+                    }
+                    if (_blockAt(mx + inx * 1.6, mz + inz * 1.6) != b) continue;
+                    var outX:Number = -inx;
+                    var outZ:Number = -inz;
+                    if (_blockAt(mx + outX * 2.5, mz + outZ * 2.5) >= 0) continue;
+
+                    var fi:int;
+                    if (Math.abs(uz) > 0.65)
+                    {
+                        // ---- avenue edge: cobra heads + pedestrian posts
+                        var armYaw:Number = Math.atan2(-outZ, outX);
+                        for (fi = 0; fi < 2; fi++)
+                        {
+                            var cf:Number;
+                            if (inx > 0) cf = (fi == 0) ? 0.26 : 0.72;
+                            else cf = (fi == 0) ? 0.32 : 0.78;
+                            var ccx:Number = p0x + dx * cf;
+                            var ccz:Number = p0z + dz * cf;
+                            var clx:Number = ccx + inx * 1.08;
+                            var clz:Number = ccz + inz * 1.08;
+                            var chx:Number = clx + outX * 2.6;
+                            var chz:Number = clz + outZ * 2.6;
+                            if (!_isOnSidewalk(clx, clz, 0.55)) continue;
+                            if (_blockAt(ccx + outX * 2.5, ccz + outZ * 2.5) >= 0) continue;
+                            if (_blockAt(chx, chz) >= 0) continue;
+                            if (!_isClearOfPoles(clx, clz, 6.5)) continue;
+                            _addPole(clx, clz);
+                            // 8.4 m pole, arm 2.3 m toward the road at 8.2 m, cobra
+                            // head at the arm's end (8.08 m).
+                            _inst(poleXf, poleSz, clx, 4.3, clz, 0, 0.12, 8.4, 0.12);
+                            _inst(armXf, armSz, clx + outX * 1.15, 8.2, clz + outZ * 1.15,
+                                  armYaw, 2.3, 0.09, 0.09);
+                            _inst(headXf, headSz, chx, 8.08, chz, armYaw, 1, 1, 1);
+                            _inst(lensXf, lensSz, chx, 8.08, chz, armYaw, 1, 1, 1);
+                            pools.addDisc(chx, chz, 7.5, City.SIDEWALK_Y + 0.02, 12);
+                            cobra++;
+                        }
+                        var naveF:int = (elen >= 48) ? 3 : 2;
+                        for (fi = 0; fi < naveF; fi++)
+                        {
+                            var af:Number;
+                            if (naveF == 3) af = (fi == 0) ? 0.16 : (fi == 1 ? 0.50 : 0.84);
+                            else af = (fi == 0) ? 0.24 : 0.76;
+                            var acx:Number = p0x + dx * af;
+                            var acz:Number = p0z + dz * af;
+                            var apx:Number = acx + inx * 1.42;
+                            var apz:Number = acz + inz * 1.42;
+                            if (!_isOnSidewalk(apx, apz, 0.55)) continue;
+                            if (_blockAt(acx + outX * 2.2, acz + outZ * 2.2) >= 0) continue;
+                            if (!_isClearOfPoles(apx, apz, 5.2)) continue;
+                            _addPole(apx, apz);
+                            _pedPost(postXf, postSz, globeXf, globeSz, apx, apz);
+                            pedPosts++;
+                        }
+                    }
+                    else if (elen >= 36)
+                    {
+                        // ---- cross-street edge: pedestrian posts only
+                        var ncrossF:int = (elen >= 115) ? 4 : 3;
+                        for (fi = 0; fi < ncrossF; fi++)
+                        {
+                            var xf:Number;
+                            if (ncrossF == 4)
+                            {
+                                xf = (fi == 0) ? 0.20 : (fi == 1 ? 0.40 : (fi == 2 ? 0.60 : 0.80));
+                            }
+                            else
+                            {
+                                xf = (fi == 0) ? 0.24 : (fi == 1 ? 0.50 : 0.76);
+                            }
+                            var xcx:Number = p0x + dx * xf;
+                            var xcz:Number = p0z + dz * xf;
+                            var xpx:Number = xcx + inx * 1.22;
+                            var xpz:Number = xcz + inz * 1.22;
+                            if (!_isOnSidewalk(xpx, xpz, 0.55)) continue;
+                            if (_blockAt(xcx + outX * 2.2, xcz + outZ * 2.2) >= 0) continue;
+                            if (!_isClearOfPoles(xpx, xpz, 5.5)) continue;
+                            _addPole(xpx, xpz);
+                            _pedPost(postXf, postSz, globeXf, globeSz, xpx, xpz);
+                            pedPosts++;
                         }
                     }
                 }
             }
 
-            var steelMat:MeshStandardMaterial = new MeshStandardMaterial();
-            steelMat.color.setHex(0x2c3238);
-            steelMat.roughness = 0.55;
-            steelMat.metalness = 0.0;
-            addChunks(root, steel, steelMat, "signal-poles", false, true);
+            // ========================================================== §6 hydrants
+            var hydrants:int = 0;
+            var aveI:int;
+            var row:int;
+            for (aveI = 0; aveI < _data.avenues.length; aveI++)
+            {
+                var hyAve:Object = _data.avenues[aveI];
+                var hyX:Number = Number(hyAve["x"]);
+                var hySegs:Array = hyAve["segs"] as Array;
+                for (row = 0; row + 1 < _data.streets.length; row++)
+                {
+                    var hzA:Number = Number((_data.streets[row] as Object)["z"]);
+                    var hzB:Number = Number((_data.streets[row + 1] as Object)["z"]);
+                    var hzMid:Number = (hzA + hzB) * 0.5;
+                    if (!crossesX(hySegs, hzMid)) continue;
+                    var hw:Number = widthAt(hySegs, hzMid);
+                    var h1x:Number = hyX - hw * 0.5 - 0.8;
+                    var h1z:Number = hzMid - 16;
+                    var h2x:Number = hyX + hw * 0.5 + 0.8;
+                    var h2z:Number = hzMid + 16;
+                    if (_isOnSidewalk(h1x, h1z, 0.45))
+                    {
+                        _inst(hydroXf, hydroSz, h1x, City.SIDEWALK_Y + 0.42, h1z, 0, 1, 1, 1);
+                        hydrants++;
+                    }
+                    if (_isOnSidewalk(h2x, h2z, 0.45))
+                    {
+                        _inst(hydroXf, hydroSz, h2x, City.SIDEWALK_Y + 0.42, h2z, 0, 1, 1, 1);
+                        hydrants++;
+                    }
+                }
+            }
 
-            var redMat:MeshStandardMaterial = new MeshStandardMaterial();
-            redMat.color.setHex(0x6b1410);
-            redMat.roughness = 0.4;
-            redMat.emissive.setHex(0xff2a12);
-            redMat.emissiveIntensity = 0.35;
-            _city.signals.push(redMat);
-            addChunks(root, redLens, redMat, "signal-red", false, false);
+            // ========================================================== materials
+            var poleMetal:MeshStandardMaterial = _stdMat(0x3b4046, 0.45, 0.78, false);
+            var signalHousing:MeshStandardMaterial = _stdMat(0xe6a817, 0.38, 0.35, true);
+            var hydrantMat:MeshStandardMaterial = _stdMat(0xb8241e, 0.5, 0.4, false);
+            var bladeMat:MeshStandardMaterial = _stdMat(0xffffff, 0.32, 0.0, false);
+            bladeMat.name = "street-blade";
+            bladeMat.map = CityTextures.streetBlade();
 
-            var greenMat:MeshStandardMaterial = new MeshStandardMaterial();
-            greenMat.color.setHex(0x0d3a1c);
-            greenMat.roughness = 0.4;
-            greenMat.emissive.setHex(0x36ff78);
-            greenMat.emissiveIntensity = 0.35;
-            _city.signals.push(greenMat);
-            addChunks(root, greenLens, greenMat, "signal-green", false, false);
+            // Cobra lens / pedestrian globe: unlit (MeshBasicMaterial), driven by
+            // the interior-glow curve in City.setNight. Display-referred day values
+            // here; setNight() lerps to the lit ones.
+            var bulbMat:MeshBasicMaterial = new MeshBasicMaterial();
+            bulbMat.name = "lamp-bulb";
+            bulbMat.color.setRGB(0.6216, 0.6292, 0.6099);
+            _city.lampBulb = bulbMat;
+            var globeMat:MeshBasicMaterial = new MeshBasicMaterial();
+            globeMat.name = "ped-globe";
+            globeMat.color.setRGB(0.8256, 0.8221, 0.8041);
+            _city.pedGlobe = globeMat;
 
-            var hydrantMat:MeshStandardMaterial = new MeshStandardMaterial();
-            hydrantMat.color.setHex(0xb8241e);
-            hydrantMat.roughness = 0.5;
-            hydrantMat.metalness = 0.4;
-            addChunks(root, hydro, hydrantMat, "hydrants", false, true);
+            var aveLensMat:ShaderMaterial = CitySignals.lensMaterial(true);
+            var streetLensMat:ShaderMaterial = CitySignals.lensMaterial(false);
+            var walkMat:ShaderMaterial = CitySignals.walkMaterial();
+            _city.signalMats.push(aveLensMat);
+            _city.signalMats.push(streetLensMat);
+            _city.signalMats.push(walkMat);
 
-            var binMat:MeshStandardMaterial = new MeshStandardMaterial();
-            binMat.color.setHex(0x2f3a34);
-            binMat.roughness = 0.9;
-            addChunks(root, bins, binMat, "bins", false, true);
+            // ========================================================= unit shapes
+            var unitCyl:CityGeo = new CityGeo(256);
+            unitCyl.addCyl(0, 0, -0.5, 0.5, 1.0, 1.0, 10);
 
-            var signMat:MeshStandardMaterial = new MeshStandardMaterial();
-            signMat.color.setHex(0x1f6b3c);
-            signMat.roughness = 0.55;
-            addChunks(root, signs, signMat, "signs", false, true);
+            // Signal housing: 0.4 x 1.12 x 0.28 box, hanger, two tunnel visors per
+            // lens on both faces (the reference's Array of 6 half-tubes; 8 segments
+            // here instead of 14).
+            var headGeo:CityGeo = new CityGeo(1024);
+            headGeo.addBox(0, 0, 0, HEAD_W, HEAD_H, HEAD_D, 0);
+            headGeo.addBox(0, HEAD_H * 0.5 + 0.1, 0, 0.07, 0.2, 0.07, 0);
+            var hk:int;
+            for (hk = 0; hk < 3; hk++)
+            {
+                var hly:Number = (hk == 0) ? 0.36 : (hk == 1 ? 0.0 : -0.36);
+                headGeo.addVisor(0, hly, HEAD_D * 0.5 + 0.12, LENS_R + 0.03, 0.24, 0, 8);
+                headGeo.addVisor(0, hly, -(HEAD_D * 0.5 + 0.12), LENS_R + 0.03, 0.24, Math.PI, 8);
+            }
 
-            var coneMat:MeshStandardMaterial = new MeshStandardMaterial();
-            coneMat.color.setHex(0xd8641e);
-            coneMat.roughness = 0.8;
-            addChunks(root, cones, coneMat, "cones", false, true);
+            // Cobra luminaire: flattened grey dome + flat lens underneath.
+            var cobraHeadGeo:CityGeo = new CityGeo(512);
+            cobraHeadGeo.addEllipsoidTop(0, 0, 0, 0.7, 0.2, 0.3, 12, 3);
+            var cobraLensGeo:CityGeo = new CityGeo(128);
+            cobraLensGeo.addEllipseDown(0, -0.005, 0, 0.6, 0.24, 14);
+
+            // Pedestrian post-top: fluted base, shaft, capital, opal globe.
+            // The reference plants the post at y 0.18 on its 0.22 m sidewalk;
+            // this demo's pavement is 0.15 m, so the instance sits at 0.11
+            // (D307: 4 cm into the slab) and the globe at 0.11 + 3.84 = 3.95.
+            var postGeo:CityGeo = new CityGeo(2048);
+            postGeo.addCyl(0, 0, 0, 0.85, 0.16, 0.11, 8);
+            postGeo.addCyl(0, 0, 0.845, 3.595, 0.085, 0.065, 8);
+            postGeo.addCyl(0, 0, 3.54, 3.70, 0.07, 0.14, 8);
+            var globeGeo:CityGeo = new CityGeo(1024);
+            globeGeo.addDome(0, 0, 0, 0.23, 8, 2, true);
+            globeGeo.addDome(0, 0, 0, 0.23, 8, 2, false);
+
+            // Hydrant: CylinderGeometry(0.22, 0.26, 0.85, 8), centred on its own
+            // origin so the instance's y is its centre.
+            var hydroGeo:CityGeo = new CityGeo(128);
+            hydroGeo.addCyl(0, 0, -0.425, 0.425, 0.26, 0.22, 8);
+
+            // ============================================================ meshes
+            // Each instanced mesh wants its OWN unit BoxGeometry (the per-instance
+            // streams are attached to the geometry object).
+            _addInstanced(root, unitCyl, poleMetal, "signal-poles", poleXf, poleSz, true, true);
+            _addInstanced(root, _unitBox(), poleMetal, "signal-arms", armXf, armSz, true, true);
+            _addInstanced(root, headGeo, signalHousing, "signal-heads", sigXf, sigSz, true, true);
+            _addInstanced(root, _unitBox(), bladeMat, "street-blades", bladeXf, bladeSz, true, true);
+            _addInstanced(root, _unitBox(), signalHousing, "walk-boxes", walkXf, walkSz, true, true);
+            _addInstanced(root, cobraHeadGeo, poleMetal, "lamp-cobras", headXf, headSz, true, true);
+            _addInstanced(root, cobraLensGeo, bulbMat, "lamp-bulbs", lensXf, lensSz, false, false);
+            // ~3,900 posts: no shadow (the reference swaps in a 16-triangle
+            // stand-in for the shadow pass; CityShadow has no stand-in path).
+            _addInstanced(root, postGeo, poleMetal, "ped-posts", postXf, postSz, false, true);
+            _addInstanced(root, globeGeo, globeMat, "ped-globes", globeXf, globeSz, false, false);
+            _addInstanced(root, hydroGeo, hydrantMat, "hydrants", hydroXf, hydroSz, false, true);
+
+            addChunks(root, aveLensGeo, aveLensMat, "signal-lens-avenue", false, false);
+            addChunks(root, streetLensGeo, streetLensMat, "signal-lens-street", false, false);
+            addChunks(root, walkPanelGeo, walkMat, "signal-walk", false, false);
+
+            if (!pools.isEmpty)
+            {
+                var pool:MeshBasicMaterial = new MeshBasicMaterial();
+                pool.name = "lamp-pool";
+                pool.color.setHex(0xffbe6e);
+                pool.map = CityTextures.lampPool();
+                pool.transparent = true;
+                pool.blending = Material.AdditiveBlending;
+                pool.depthWrite = false;
+                pool.fog = false;
+                pool.opacity = 0;
+                _city.lampPool = pool;
+                addChunks(root, pools, pool, "lamp-pool", false, false);
+            }
+
+            // ================================================= §2B canyon god rays
+            var rays:CityGodRays = new CityGodRays();
+            root.add(rays.mesh);
+            _city.godRays = rays;
+
+            trace("[CityBuilder] signals: " + intersections + " intersections, " + masts
+                  + " masts (2 heads), " + masts + " walk boxes + blades");
+            trace("[CityBuilder] lamps: " + cobra + " cobra heads, " + pedPosts
+                  + " pedestrian post-top globes; hydrants " + hydrants);
+        }
+
+        // A fresh unit box (1 x 1 x 1). Instanced meshes each own their geometry.
+        private function _unitBox():CityGeo
+        {
+            var g:CityGeo = new CityGeo(64);
+            g.addBox(0, 0, 0, 1, 1, 1, 0);
+            return g;
+        }
+
+        // Push one instance (centre, yaw, size) onto the per-instance streams.
+        private function _inst(xf:Vector.<Number>, size:Vector.<Number>,
+                               cx:Number, cy:Number, cz:Number, yaw:Number,
+                               sx:Number, sy:Number, sz:Number):void
+        {
+            xf.push(cx, cy, cz, yaw);
+            size.push(sx, sy, sz, 0.0);
+        }
+
+        // The pedestrian post + globe pair (one instance of each).
+        private function _pedPost(postXf:Vector.<Number>, postSz:Vector.<Number>,
+                                  globeXf:Vector.<Number>, globeSz:Vector.<Number>,
+                                  px:Number, pz:Number):void
+        {
+            _inst(postXf, postSz, px, 0.11, pz, 0, 1, 1, 1);
+            _inst(globeXf, globeSz, px, 3.95, pz, 0, 1, 1, 1);
+        }
+
+        // One unit geometry repeated by the per-instance streams, uploaded ONCE
+        // (the city is static) instead of DynMesh's per-frame rewrite. The stream
+        // shape is the one the lit instanced stage, CityShadow.SOLID_INST_VS and
+        // CityNative.UNLIT_INST_VS already read: iXform = (cx, cy, cz, yaw) at
+        // location 3, iSize = (sx, sy, sz, 0) at 4, both divisor 1.
+        private function _addInstanced(root:Group, unit:CityGeo, material:Material,
+                                       name:String,
+                                       xf:Vector.<Number>, size:Vector.<Number>,
+                                       castShadow:Boolean, receive:Boolean):void
+        {
+            if (size.length == 0) return;
+            var chunks:Vector.<BufferGeometry> = unit.takeGeometries();
+            var geo:BufferGeometry = chunks[0];
+            var xa:BufferAttribute = new BufferAttribute(xf, 4);
+            xa.divisor = 1;
+            var sa:BufferAttribute = new BufferAttribute(size, 4);
+            sa.divisor = 1;
+            geo.setAttribute("iXform", xa);
+            geo.setAttribute("iSize", sa);
+            var mesh:Mesh = new Mesh(geo, material);
+            mesh.name = name;
+            mesh.castShadow = castShadow;
+            mesh.receiveShadow = receive;
+            mesh.frustumCulled = false;
+            root.add(mesh);
+            _city.drawMeshes++;
+        }
+
+        // Both faces of a WALK panel: PlaneGeometry(0.27, 0.31) at local z =
+        // +-0.125 (the reference shares walkBoxMatrices for housing and panel).
+        private function _walkPanel(geo:CityGeo, cx:Number, cy:Number, cz:Number):void
+        {
+            var hw:Number = 0.135;
+            var hh:Number = 0.155;
+            var a:Vector.<Number> = new Vector.<Number>(3, false);
+            var b:Vector.<Number> = new Vector.<Number>(3, false);
+            var c:Vector.<Number> = new Vector.<Number>(3, false);
+            var d:Vector.<Number> = new Vector.<Number>(3, false);
+            var zf:Number = cz + 0.125;
+            a[0] = cx - hw; a[1] = cy - hh; a[2] = zf;
+            b[0] = cx + hw; b[1] = cy - hh; b[2] = zf;
+            c[0] = cx + hw; c[1] = cy + hh; c[2] = zf;
+            d[0] = cx - hw; d[1] = cy + hh; d[2] = zf;
+            geo.addQuad(a, b, c, d, 0, 0, 1);
+            var zb:Number = cz - 0.125;
+            a[0] = cx + hw; a[1] = cy - hh; a[2] = zb;
+            b[0] = cx - hw; b[1] = cy - hh; b[2] = zb;
+            c[0] = cx - hw; c[1] = cy + hh; c[2] = zb;
+            d[0] = cx + hw; d[1] = cy + hh; d[2] = zb;
+            geo.addQuad(a, b, c, d, 0, 0, -1);
+        }
+
+        // The three lenses of one head, on both faces (+-z): CircleGeometry(
+        // LENS_R, 18) at z = HEAD_D / 2 + 0.004, the back face wound the other
+        // way. Welded: CitySignals.LENS_FS picks the lit lens from the disc's
+        // world height (5.78 / 5.42 / 5.06).
+        private function _lensHead(geo:CityGeo, cx:Number, cy:Number, cz:Number, yaw:Number):void
+        {
+            var k:int;
+            for (k = 0; k < 3; k++)
+            {
+                var ly:Number = (k == 0) ? 0.36 : (k == 1 ? 0.0 : -0.36);
+                _lensDisc(geo, cx, cy + ly, cz, yaw, 1, LENS_R, 10);
+                _lensDisc(geo, cx, cy + ly, cz, yaw, -1, LENS_R, 10);
+            }
+        }
+
+        private function _lensDisc(geo:CityGeo, cx:Number, cy:Number, cz:Number, yaw:Number,
+                                   facing:Number, radius:Number, sides:int):void
+        {
+            var cs:Number = Math.cos(yaw);
+            var sn:Number = Math.sin(yaw);
+            var dz:Number = facing * (HEAD_D * 0.5 + 0.004);
+            var pcx:Number = cx + dz * sn;
+            var pcy:Number = cy;
+            var pcz:Number = cz + dz * cs;
+            var i:int;
+            for (i = 0; i < sides; i++)
+            {
+                var a0:Number = i * Math.PI * 2 / sides;
+                var a1:Number = (i + 1) * Math.PI * 2 / sides;
+                var x0:Number = cx + Math.cos(a0) * radius * cs + dz * sn;
+                var y0:Number = cy + Math.sin(a0) * radius;
+                var z0:Number = cz - Math.cos(a0) * radius * sn + dz * cs;
+                var x1:Number = cx + Math.cos(a1) * radius * cs + dz * sn;
+                var y1:Number = cy + Math.sin(a1) * radius;
+                var z1:Number = cz - Math.cos(a1) * radius * sn + dz * cs;
+                if (facing > 0) geo.addTri(pcx, pcy, pcz, x0, y0, z0, x1, y1, z1);
+                else geo.addTri(pcx, pcy, pcz, x1, y1, z1, x0, y0, z0);
+            }
+        }
+
+        // Batch 20 placement bookkeeping: the reference's poleCells grid (8 m
+        // cells hold the (x, z) pairs of every pole planted so far) plus the
+        // block-is-a-park flag the reference reads as block.park.
+        private static const POLE_CELL:Number = 8;
+        private static const HEAD_W:Number = 0.4;
+        private static const HEAD_H:Number = 1.12;
+        private static const HEAD_D:Number = 0.28;
+        private static const LENS_R:Number = 0.145;
+        private var _poleCells:Object = null;
+        private var _blkPark:Vector.<int> = null;
+
+        private function _addPole(x:Number, z:Number):void
+        {
+            var key:String = int(Math.floor(x / POLE_CELL)) + "," + int(Math.floor(z / POLE_CELL));
+            var cell:Array = _poleCells[key] as Array;
+            if (cell == null)
+            {
+                cell = [];
+                _poleCells[key] = cell;
+            }
+            cell.push(x, z);
+        }
+
+        private function _isClearOfPoles(x:Number, z:Number, minDist:Number):Boolean
+        {
+            var md2:Number = minDist * minDist;
+            var ix0:int = Math.floor((x - minDist) / POLE_CELL);
+            var ix1:int = Math.floor((x + minDist) / POLE_CELL);
+            var iz0:int = Math.floor((z - minDist) / POLE_CELL);
+            var iz1:int = Math.floor((z + minDist) / POLE_CELL);
+            var ix:int;
+            var iz:int;
+            var k:int;
+            for (ix = ix0; ix <= ix1; ix++)
+            {
+                for (iz = iz0; iz <= iz1; iz++)
+                {
+                    var cell:Array = _poleCells[ix + "," + iz] as Array;
+                    if (cell == null) continue;
+                    for (k = 0; k < cell.length; k += 2)
+                    {
+                        var dx:Number = Number(cell[k]) - x;
+                        var dz:Number = Number(cell[k + 1]) - z;
+                        if (dx * dx + dz * dz < md2) return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        // The reference's block.park > 0.6: a block whose centre lies in a park
+        // polygon carries no street furniture.
+        private function _isParkBlock(b:int):Boolean
+        {
+            if (_blkPark == null)
+            {
+                var nb:int = _data.blocks.length;
+                var i:int;
+                _blkPark = new Vector.<int>(nb, false);
+                for (i = 0; i < nb; i++)
+                {
+                    var ring:Array = _data.blocks[i] as Array;
+                    var n:int = ring.length / 2;
+                    var sx:Number = 0;
+                    var sz:Number = 0;
+                    var k:int;
+                    for (k = 0; k < n; k++)
+                    {
+                        sx += Number(ring[k * 2]);
+                        sz += Number(ring[k * 2 + 1]);
+                    }
+                    _blkPark[i] = _inPark2(sx / n, sz / n) ? 1 : 0;
+                }
+            }
+            return _blkPark[b] != 0;
+        }
+
+        // True when (x, z) and its +-pad footprint are inside one block (never in
+        // a roadway).
+        private function _isOnCurbIsland(x:Number, z:Number, pad:Number):Boolean
+        {
+            if (_blockAt(x, z) < 0) return false;
+            if (pad <= 0) return true;
+            return _blockAt(x - pad, z) >= 0 && _blockAt(x + pad, z) >= 0
+                && _blockAt(x, z - pad) >= 0 && _blockAt(x, z + pad) >= 0;
+        }
+
+        // On a sidewalk: inside a curb island with `pad` clearance, and the block
+        // is not a park.
+        private function _isOnSidewalk(x:Number, z:Number, pad:Number):Boolean
+        {
+            if (!_isOnCurbIsland(x, z, pad)) return false;
+            var b:int = _blockAt(x, z);
+            return b >= 0 && !_isParkBlock(b);
         }
 
         // Is z inside any segment of an avenue's list?
@@ -1614,138 +2085,6 @@ package city
             geo.addQuad(a, b, c, d, nx, ny, nz);
         }
 
-        // ------------------------------------------------------------------ lamps
-
-        // Street lights on the major avenues + 42nd/34th, every 42 m, alternating
-        // sides. 6 m posts with an emissive head; the head material is the ONE thing
-        // that changes at dusk (City.setNight).
-        private function buildLamps(root:Group):void
-        {
-            var posts:CityGeo = new CityGeo(50000);
-            var heads:CityGeo = new CityGeo(50000);
-            // Night ground pools: one 20-gon disc per lamp, welded into one mesh.
-            var pools:CityGeo = new CityGeo(60000);
-
-            var majorAvenues:Array = [0.4, -310.3, -584.8, 155.2, 311, 467.2];
-            var i:int;
-            var j:int;
-            for (i = 0; i < _data.avenues.length; i++)
-            {
-                var avenue:Object = _data.avenues[i];
-                var ax:Number = Number(avenue["x"]);
-                if (!isMajorAvenue(ax)) continue;
-                var segs:Array = avenue["segs"] as Array;
-                for (j = 0; j < segs.length; j++)
-                {
-                    var seg:Array = segs[j] as Array;
-                    var width:Number = Number(seg[2]);
-                    var zA:Number = Math.min(Number(seg[0]), Number(seg[1])) + 12;
-                    var zB:Number = Math.max(Number(seg[0]), Number(seg[1])) - 12;
-                    var side:Number = 1;
-                    var z:Number = zA;
-                    while (z < zB)
-                    {
-                        var px:Number = ax + side * (width * 0.5 + 2.1);
-                        // Batch 14: the arm now points AT the roadway (it used to
-                        // be armYaw = PI/2 for every lamp, i.e. straight down the
-                        // kerb, so the globe and its pool sat on the pavement).
-                        addLamp(posts, heads, pools, px, z, 0, side > 0 ? Math.PI : 0.0);
-                        z += 42;
-                        side = -side;
-                    }
-                }
-            }
-            if (posts.isEmpty) return;
-
-            var metal:MeshStandardMaterial = new MeshStandardMaterial();
-            metal.color.setHex(0x2b2f33);
-            metal.roughness = 0.6;
-            metal.metalness = 0.4;
-            addChunks(root, posts, metal, "lamp-posts", false, false);
-
-            // P1: a LIT head (MeshStandardMaterial + emissive) instead of the unlit
-            // MeshBasicMaterial that was just a dark yellow slab by day and a flat
-            // rectangle at night. City.setNight drives emissiveIntensity
-            // (0.35 by day -> 2.85 at full night). Batch 14: the head is a pale
-            // lantern globe (below) instead of a dark slab, so the source colour
-            // is no longer 0x3a352c.
-            var glow:MeshStandardMaterial = new MeshStandardMaterial();
-            glow.color.setHex(0xf1e6cf);
-            glow.roughness = 0.35;
-            glow.metalness = 0.0;
-            glow.emissive.setHex(0xffd9a0);
-            glow.emissiveIntensity = 0.35;
-            _city.lampHead = glow;
-            addChunks(root, heads, glow, "lamp-heads", false, false);
-
-            // Batch 14: the pool of light a sodium lamp throws on the road. No
-            // point lights exist in this build (and a 352-light punctual pass
-            // would cost more than the whole frame), so the pool is an unlit
-            // additive disc lying on the asphalt, faded by night in City.setNight.
-            // Additive + depthWrite off: it brightens whatever is under it (road,
-            // paint, manholes) and is occluded by cars through the depth test.
-            if (!pools.isEmpty)
-            {
-                var pool:MeshBasicMaterial = new MeshBasicMaterial();
-                pool.name = "lamp-pool";
-                pool.color.setHex(0xffbe6e);
-                pool.map = CityTextures.lampPool();
-                pool.transparent = true;
-                pool.blending = Material.AdditiveBlending;
-                pool.depthWrite = false;
-                pool.fog = false;
-                pool.opacity = 0;
-                _city.lampPool = pool;
-                addChunks(root, pools, pool, "lamp-pool", false, false);
-            }
-        }
-
-        private function isMajorAvenue(x:Number):Boolean
-        {
-            var list:Array = [0.4, -310.3, -584.8, 155.2, 311, 467.2];
-            var i:int;
-            for (i = 0; i < list.length; i++)
-            {
-                if (Math.abs(x - Number(list[i])) < 5) return true;
-            }
-            return false;
-        }
-
-        private function addLamp(posts:CityGeo, heads:CityGeo, pools:CityGeo, x:Number, z:Number,
-                                 yaw:Number, armYaw:Number):void
-        {
-            posts.addBox(x, City.SIDEWALK_Y + 3.0, z, 0.22, 6.0, 0.22, 0);
-            // Head is a cobra arm cantilevered over the roadway. 3.2 m: the post
-            // stands 2.1 m outside the carriageway edge, so a 1.1 m arm (the old
-            // value) never even reached the asphalt.
-            var REACH:Number = 3.2;
-            var hx:Number = x + Math.cos(armYaw) * REACH;
-            var hz:Number = z - Math.sin(armYaw) * REACH;
-            posts.addBox(x + Math.cos(armYaw) * (REACH * 0.5), City.SIDEWALK_Y + 5.9, z - Math.sin(armYaw) * (REACH * 0.5),
-                         REACH, 0.14, 0.14, armYaw);
-            // Batch 14: a lantern globe instead of a flat 0.8 x 0.16 x 0.42 box.
-            // The box read as a dark slab from below (the street camera sees the
-            // lamp head from underneath); an 8-gon prism with a cone cap is round
-            // from every side and still 56 vertices a lamp.
-            heads.addPrism(hx, hz, City.SIDEWALK_Y + 5.38, City.SIDEWALK_Y + 5.86, 0.24, 8);
-            heads.addCone(hx, hz, City.SIDEWALK_Y + 5.86, City.SIDEWALK_Y + 5.98, 0.24, 8);
-            // The pool lies 2 cm above the pavement, not on the road (y = 0): the
-            // raised sidewalk would otherwise clip half of the disc at the curb.
-            pools.addDisc(hx, hz, 7.5, City.SIDEWALK_Y + 0.02, 20);
-        }
-
-
-        // ------------------------------------------------------- street furniture
-        //
-        // Traffic signals, hydrants, bins. The reference frame that this demo is
-        // measured against is full of them, and they are what makes a street read
-        // as regulated rather than as a corridor: the eye expects a signal head at
-        // every corner, and its absence is far more noticeable than its cost.
-        //
-        // One mast per corner, two corners per intersection (diagonal). The arm
-        // points at the intersection centre and the head hangs at its end, so the
-        // signal faces the traffic it controls without any per-street-direction
-        // analysis.
         private function buildBillboards(root:Group):void
         {
             var i:int;
