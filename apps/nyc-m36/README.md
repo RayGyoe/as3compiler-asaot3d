@@ -49,13 +49,13 @@ asaotui 控制面板（就地链接的 `../asaotui`，不是复制进来的副�
 窗口 `[-900,900]×[-1500,950]` 米，原点在第五大道与 42 街路口，+x 向东、+z 向南，
 世界坐标相对正北旋转了 29.02°。最高 472 m（-711,-1251），帝国大厦 427 m 在 (201,-46)。
 
-`assets/nyc/island.bin`（3.88 MB，第二十八批 + 第二十九批，`gen-nyc.cjs --full` 写出的 NYI1 大端二进制）是
+`assets/nyc/island.bin`（3.89 MB，第二十八至三十批，`gen-nyc.cjs --full` 写出的 NYI1 大端二进制）是
 窗口之外的全岛层：37,352 栋建筑（276,215 环点）、70,680 棵行道树、530 个地铁口、39 个陆地环（Manhattan / upper /
-6 岛 / 5 区）、2,691 个街区环、170 个公园环、Central Park outline / lawns / water、69 个码头、36 条地标记录
-与 4 座桥记录（第二十九批追加了 UTF 名称：地标名 / `queensboro` / `williamsburg` / `manhattan` / `brooklyn`）；
-由 `CityIsland` 在窗口之下绘制（水面 / 陆地 / 街区 / 公园 / 码头 / 外岛楼 / 树 / 地铁口），并在窗口内叠加
-`CityLandmarks` 的 11 个手工 Midtown 地标模型与 `CityBridges` 的 4 座东河桥；窗口内其余楼体仍由 `CityBuilder`
-负责（12 个地标保留地的调查楼壳已隐藏）。
+6 岛 / 5 区）、2,691 个街区环、170 个公园环、Central Park outline / lawns / water / 217 条 loop drives & transverses /
+15 个 named sites、69 个码头、36 条地标记录与 4 座桥记录（第二十九批追加了 UTF 名称：地标名 / `queensboro` /
+`williamsburg` / `manhattan` / `brooklyn`）；由 `CityIsland` 在窗口之下绘制（水面 / 陆地 / 街区 / 公园 / 码头 /
+外岛楼 / 树 / 地铁口），并在窗口内叠加 `CityPark` 的 Central Park 细节、`CityLandmarks` 的 11 个手工 Midtown
+地标模型与 `CityBridges` 的 4 座东河桥；窗口内其余楼体仍由 `CityBuilder` 负责（12 个地标保留地的调查楼壳已隐藏）。
 
 ## 引擎约束怎么绕
 
@@ -694,6 +694,23 @@ CityBuilder 的中城层**之下**（一切都 ≤ y 0.13，路面在 0.15），
 
 验证：原生构建 EXIT 0（2 条既有警告）→ `[CityLandmarks] models 11 parts 227 meshes 26`、`[CityBridges] east river bridges 4 parts 18303 meshes 13`、`CityIsland … buildings 33967 … meshes 319 native materials 114 ms(load 2054, build 940)`；`ASC_FRAME_STATS=1` 512 帧 `p50 28 p95 29 p99 71 max 1675 rss 2183 MB`；web 17.23 MB / 77.4 s，`verify-web` PASS；`temp/regress-b17.cjs` 14/15（唯一红为 `compute-m43` 正则假红）。
 
+### 第三十批：Central Park 细节 —— 园墙 / 草坪・水体 / 水库环道 / 园路 / 拱桥 / Mall・Bethesda / 岩石 / Belvedere / 广场（2026-12-29）
+
+按 `docs/threejs-gap.md` §3/§4 的 Central Park 遗留项。参考源码 `temp/refnew/slop/js/city-grid.js`
+（§7：CP 围栏 / 草坪 / 水体 / drives / Gapstow & Bow 桥 / Mall / Bethesda / 岩石 / Belvedere / Pulitzer & Columbus
+Circle）与 `js/nyc-geodata.js` 的 `GEO.centralPark`。本批只做中央公园静态细节与地形高度，不改交通 / 行人系统。
+
+| 项 | 内容 | 实测 / 结果 |
+|---|---|---|
+| **数据（`tools/gen-nyc.cjs` / `island.bin`）** | `centralPark` 段在 water 之后追加：`driveCount i32` + 每条 `{w f32, transverse i32, pts ring}`、`siteCount i32` + 每个 `{x,z,w,d,ang f32, name u16str}`；`CityIsland.load` 同步读取 | 217 条 drives（含 4 条 transverse）/ 15 个 sites；`island.bin` 3,876,162 → **3,887,095 B**（+10,933 B） |
+| **新 `CityPark.as`**（564 行） | 10 个材质（wall 0x6e6a63 / base+meadow 复用 `CityTextures.park()` / path 0xb8afa0 / drive 0x2f333a / water 0x2a4a58 / marble 0xd2cbbd / statue 0x5c7a68 / gold 0xffc938 / rock 0x4c4e52）；地形：CP 轮廓抬高到 **1.05 m** 做 schist 台地（侧面墙 0.05..1.05），内缩 0.6 m 的 `base` 草坪顶 1.19，9 片 lawn 顶 1.21，一般水体 1.24；水库抬高（外扩 6 m 环道顶 1.56 + 侧壁，水面 1.58）；217 条 drives 铺平面四边形（普通 1.242 / transverse 1.257）；Gapstow（24 m, 5.2 m, archRise 2.25, wall）与 Bow（30 m, 4.8, 2.1, marble）用 9 段斜置石拱 + 桥面 + 栏杆 + 桥墩；Mall（18×0.16×390）+ Bethesda Terrace（48×2.2×16）/ 水池 / Angel 像；5 组 Manhattan Schist 半椭球岩 + 侧岩；Belvedere Castle（12×11×10 + 直径 6.4 塔）；Pulitzer 圆盘 + Sherman 金像；Columbus Circle 圆盘 + 柱 | `[CityPark] parts 985 meshes 10`；native materials 114 → **121**（CityIsland 旧 CP 3 材质移除 + CityPark 10 材质）；`CityIsland` 其余统计不变（buildings 33,967 / trees 67,045 / meshes 319） |
+| **修正 / 实现要点** | `_offsetRing` 用 miter 内/外扩（CCW 规范化）；水库环道发现首版把 CW 水体环与 CCW 外扩环按索引配对 ⇒ 跨水库的巨型三角面 z-fight，改为同向环 + 环带四边形（`_trackStrip`）后消失；斜桥段用 `CityGeo.addBeam` 表示任意 Z 旋转箱体；CP 高度按参考层叠：台地 1.05 / 内草坪 1.19 / meadow 1.21 / drives 1.24 / 水 1.24 / 水库 1.56–1.58 | 水库 / 河岸 / Bethesda 实拍无 z-fight；`native materials` 仍在 256 程序池内，无设备丢失 |
+| **视觉验证** | `temp/b30fin.png`（Central Park Oasis，新增 Gapstow 拱桥、园路、围栏台地、Pond）、`temp/b30m.png`（The Mall 轴线 → Bethesda Terrace）、`temp/b30be.png`（Bethesda 水池 / Angel 像 / Lake）、`temp/b30r3.png`（水库 + 6 m 环道 + loop drives）、`temp/b30bel.png`（Belvedere Castle / Vista Rock / 周边城市） | 临时验证机位（timesSquare / chryslerGCT / observatory / waterfront 四机位）已还原；CP 视点 37 fps |
+| **性能** | 985 parts 合并为 10 个静态 mesh；512 帧 `ASC_FRAME_STATS=1` | `p50 28 p95 30 p99 74 max 1706 rss 2187 MB gcmax 83 gcshare 0.5 %`（批 29 p50 28 / p99 71）；`island ms(load 2093, build 952)` |
+| **明确不做 / 登记 §4** | CP 长椅 / 路灯（`addBench/addLamp` / `lineBedEdges`）、Central Park woodland 树（street-details §7B1–B4 密集林）、岩石的十二面体雕刻 / 旋转细节、perimeter wall 纹理 / reservoir 内壁 | 记入 `docs/threejs-gap.md` §4；设计记录 `three-api-design.md` §53.21（D361–D366） |
+
+验证：原生构建 EXIT 0（2 条既有警告）→ `[CityPark] parts 985 meshes 10`、`NycM36 island: CityIsland cells 23 buildings 33967 trees 67045 meshes 319 native materials 121 ms(load 2093, build 952)`；`ASC_FRAME_STATS=1` 512 帧 `p50 28 p95 30 p99 74 max 1706 rss 2187 MB`；web 17.28 MB / 73.5 s，`verify-web --only nyc-m36 --shots` PASS（28 行 / 1258×702 / 5.5 s / 298 KB）；`temp/regress-b17.cjs` 14/15（唯一红为 `compute-m43` 正则假红）。
+
 ### 第二十五批：控制与相机 —— 4 玩家模式 + 11 相机预设按参考 `controllers.js` / `cameras.js` 重建（2026-12-29）
 
 按 `docs/threejs-gap.md` §3 的批次 25。参考源码 `temp/refnew/slop/js/controllers.js`（1456 行：4 实体 +
@@ -851,6 +868,7 @@ unlit，本来就不该走 PBR。`calls=` 只统计 AGAL 绘制，所以 50 → 
 src/NycM36.as          宿主：玩家模式 / 相机预设 / 传送 / 时刻 / HUD 接线（NycHud + NycMap）/ 键盘 / 帧循环
 src/city/CityData.as   fixture 解析（平铺 Number 数组，逐栋 min/max 包围盒）
 src/city/CityIsland.as  全岛层（NYI1 二进制 / 水陆地公园码头 / 外岛楼树地铁 / AABB 距离 + 视锥剔除 / 地标 + 桥构建）
+src/city/CityPark.as   Central Park 细节（1.05 m 台地 / 草坪 / 水体 / 水库环道 / 217 条园路 / 拱桥 / Mall / Bethesda / 岩石 / Belvedere / 广场）
 src/city/CityLandmarks.as 11 个手工 Midtown 地标模型（参考 landmarks.js 的 part-list + fitToSite 等价；12 保留地）
 src/city/CityBridges.as 4 座 East River 桥（Queensboro 悬臂 / Williamsburg + Manhattan 悬索 / Brooklyn 哥特；beam 基向量逐字）
 src/city/CityGeo.as    分块顶点累加器 + 鞋带面积定绕向

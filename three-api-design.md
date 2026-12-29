@@ -6839,3 +6839,59 @@ trees 67045 meshes 319 native materials 114 ms(load 2054, build 940)`；原生�
 `OUTER_BRIDGES`（GWB / Verrazzano）、桥上交通 / 行人 / collider、地标专属 TSL 材质（纯色近似）、
 锚碇真实拱券 / 雕饰、桥灯实光、桥体实例化 / LOD、Central Park 细节、码头棚屋、borough 道路 / 高速 /
 街具、外岛阴影、地图岛层。
+
+
+### 53.21 批次 30（2026-12-29）：Central Park 细节
+
+**D361 Central Park 的 drives / sites 写进 NYI1 的 centralPark 段。** 批 28 的 `centralPark` 只有
+`outline / lawns / water`；参考 `city-grid.js` §7 还查 `GEO.centralPark.drives`（217 条，普通 loop drives 与
+4 条 transverse）、`sites`（15 个命名点：Gapstow Bridge / Bow Bridge / Bethesda Fountain / Belvedere Castle /
+Pulitzer Fountain / Columbus Circle 等）与 `paths`（该数据为空数组）。`tools/gen-nyc.cjs` 在 water 之后写
+`driveCount i32`，每条 `{w f32, transverse i32, pts ring}`；再写 `siteCount i32`，每个
+`{x,z,w,d,ang f32, name u16str}`。`CityIsland.load` 按同序读进 `cp["drives"]` / `cp["sites"]`（sites 按名键控）。
+`island.bin` 3,876,162 → **3,887,095 B**（+10,933 B）；`city.json` 不变。
+
+**D362 公园是一块 1.05 m 的 schist 台地，其余层按参考高度叠。** 参考的 Central Park 不是与街面同高的平面：
+`cpWall` 从 0 挤到 **1.05**（`createExtrudedPolygonMesh(cpWall, 0.0, 1.05)`），内缩 0.6 m 的 `cpLawnPts` 从
+0.85 到 **1.19**，meadow 顶 **1.21**，园路 **1.20–1.24**，water **1.24**，reservoir 环道 1.18..1.56 / 水面
+**1.58**。`CityPark` 落同样的层：围墙侧 0.05..1.05 + 1.05 顶盖（`wall` 0x6e6a63）；内缩 0.6 m 的 base 顶
+**1.19**（`CityTextures.park()`）；9 片 `lawns` 顶 **1.21**（meadow 0xd7e2b2）；7 片水体一般 **1.24**；
+最大水体（reservoir）环道顶 **1.56** + 外壁 1.05..1.56、水面 **1.58**；217 条 drives 按折线铺 y = **1.242**
+（transverse **1.257**）的平面四边形，段长 `len + min(2.5, w·0.3)`；桥 / Mall / 台地 / 城堡 / 广场结构统一以
+reference 的 **1.22** 为局部基准。`CityIsland` 旧 `_buildCentralPark`（0.16/0.17/0.18 三材质）删除，改调
+`new CityPark().build(city, _geo)`。
+
+**D363 凹环、偏移与环带：`_ccwRing` / `_offsetRing` / `_wallRing` / `_trackStrip`。** `CityGeo.addWall` 的
+outward normal 是 CCW 环的 `(dz, -dx)`，而 GEO 的 outline / reservoir 环是 CW；`_ccwRing` 用鞋带面积统一
+成 CCW。`_offsetRing(ring, d)` 做 miter 偏移（d>0 内缩，d<0 外扩；miter 限 0.35 与 3|d|），reservoir 环道用
+`_offsetRing(ring, -6)`。首版把 CW 的 `ring` 与 `_offsetRing` 返回的 CCW 外扩环按索引组成四边形，结果每个
+quad 都是横跨水库的巨型三角面，2 cm 高差在 600 m 外反复 z-fight（实拍 `temp/b30r.png` 整片水库呈米蓝条纹）；
+改为 `innerRing = _ccwRing(ring)` 后再外扩，并用 `_trackStrip` 画内环 → 外环的环带（不再把实心外扩多边形
+压在 1.58 的水面下），水库恢复干净（`temp/b30r3.png`）。
+
+**D364 桥、Mall、Bethesda、岩石、Belvedere、两个广场。** 参考 `addStoneArchBridge` 的 9 段斜置箱体用
+`CityGeo.addBeam` 输出（`_tiltBox` 在桥局部 X/Y 平面按 rotZ 取两端点，Y 旋转由 `(cs,sn)` 变换）：
+Gapstow `(span 24, width 5.2, archRise 2.25, wall)`、Bow `(30, 4.8, 2.1, marble)`，每段含拱肩墙 / 桥面 /
+两侧栏杆 + 2 个端桥墩。The Mall 是 `18 × 0.16 × 390` 的 drive 材质盒（beth.x+6，beth.z+46 起）；Bethesda
+Terrace `48 × 2.2 × 16` 在 `(beth.x+4, 1.8, beth.z+20)`，basin `r10.2→9.5 / 1.1 高`，Angel 像
+`CylinderGeometry(0.8,1.6,5.2,10)`（statue 0x5c7a68 / metal 0.65）。5 组 rocks（Umpire / Rat / Vista / 两处
+Pond & Lake）用 `addEllipsoidTop(8,3)` 半椭球 + 侧岩近似参考的雕刻十二面体。Belvedere 为 `12×11×10` 方块
++ 直径 6.4 / 高 16 圆柱；Pulitzer 圆盘（r17/16，0.45 高）+ Sherman 金盒 `2.4×4.2×4.4` 在 gap.z−28；
+Columbus Circle 圆盘（r16/15，0.5 高）+ 柱（r1.5/1.1，18 m）。未做：长椅 / 路灯（`addBench/addLamp` /
+`lineBedEdges`）与 street-details §7B1–B4 的公园林（登记 §4）。
+
+**D365 材质与性能。** `CityPark` 建 10 个材质：wall / base / meadow / water / path / drive / marble / statue /
+gold / rock；其中 base / meadow / water 推入 `city.grounds` 供夜景，旧 `CityIsland` 的 3 个 CP 材质移除，
+native materials 114 → **121**（仍在 256 程序池内，无驱逐 / 设备丢失）。985 个 part 合并为 **10 个静态 mesh**，
+挂 `island` 组、不进 per-cell 剔除，`frustumCulled=false`、`castShadow=false`。实测（512 帧，
+`ASC_FRAME_STATS=1`）**p50 28 / p95 30 / p99 74 / max 1706 ms**、`rss 2187 MB gcmax 83 gcshare 0.5 %`
+（批 29 p50 28 / p99 71；CP 视点 37 fps）；`island ms(load 2093, build 952)`（批 29 2054/940）。
+
+**D366 验证与范围。** 原生日志 `[CityPark] parts 985 meshes 10`、`CityIsland … buildings 33967 trees 67045
+meshes 319 native materials 121`；原生构建 EXIT 0（2 条既有警告）。截图：`temp/b30fin.png`（Central Park
+Oasis）、`temp/b30m.png`（Mall 轴线 → Bethesda）、`temp/b30be.png`（Bethesda / Lake）、`temp/b30r3.png`
+（reservoir 环道 / 水面）、`temp/b30bel.png`（Belvedere / Vista Rock）；临时改的四机位已还原。web
+`build-web --only nyc-m36 --jobs 1` → 17.28 MB / 73.5 s，`verify-web --only nyc-m36 --shots` PASS
+（28 行 / 1258×702 / 5.5 s / 298 KB）；`regress-b17` 14/15（`compute-m43` 正则假红，exit 0）。仍欠（§4）：
+CP 长椅 / 路灯 / 公园林、岩石雕刻细节与围栏 / 水库贴图、码头棚屋、borough 道路 / 高速 / 街具、外桥 GWB /
+Verrazzano、外岛阴影 / 树 LOD、地图岛层。

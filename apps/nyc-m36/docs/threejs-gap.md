@@ -173,6 +173,7 @@
 | **27** ✅ | 音频 | `AudioSynth`（PCM 预烤：风床 2×8 s / 排气 3 机型 rpm 档位表 / 机械 / 旋翼 / 涡轮 / 棘轮 / 链条 / 警笛 wail 5 s + yelp 1 s / 脚步 8 / 人声 6×4 / 喇叭 3 / 碰撞 3×3 / 信号 tick+walk）+ `CityAudio`（10 Hz tick、池 `{8,2,8}` + 风床 2、距离淡出 + 声像、碰撞 / 脚步 / 交谈 / 信号 / AI 喇叭事件、`B` 鸣笛）+ `Traffic.onCollision/vehicles()`、`Crowd.onCollision`；无变调 / 多普勒 / 遮挡射线 → §4 | — |
 | **28** ✅（基础层） | 全岛数据与地标 | 二进制 `island.bin`（37,352 楼 / 70,680 树 / 530 地铁口 / 39 陆地环 / 2,691 街区 / 170 公园 / 69 码头 / 36 地标数据 / 4 桥数据）+ `CityIsland`（水面 / 陆地 / 街区 / 公园 / Central Park / 码头 / 外岛楼 / 树 / 地铁口）+ 距离 + 视锥剔除；11 地标模型 / 4 东河桥已在批 29 落地；园路 / 码头细节 / 外岛街具 → §4 | 21（否则放不下） |
 | **29** ✅ | Midtown 地标 + East River 桥 | `island.bin` 地标 / 桥记录追加 UTF 名称；`CityLandmarks`（11 个手工模型：ESB / Chrysler / One Vanderbilt / GCT+MetLife / Bryant Park & NYPL / One Times Square / 30 Rock / Citigroup / Flatiron / Seagram / One WTC；227 parts / 26 meshes / 18 材质）+ 12 个保留地隐藏 17 栋调查楼壳；`CityBridges`（Queensboro 悬臂 / Williamsburg + Manhattan 悬索 / Brooklyn 哥特，18,303 parts / 13 meshes）；`CityGeo.addBeam`；Bryant Park 机位改用模型草坪实界；外桥 GWB / Verrazzano、桥面交通、其余 §4 | 28 |
+| **30** ✅ | Central Park 细节 | `island.bin` Central Park 段追加 217 条 drives（含 4 条 transverse）与 15 个 named sites；新 `CityPark`（1.05 m schist 台地 + 0.6 m 内缩草坪 / 9 片 lawn / 7 片水体 / 水库 6 m 环道 / 217 条园路 / Gapstow & Bow 石拱桥 / The Mall / Bethesda Terrace + 水池 + Angel 像 / 5 组 Schist 岩石 / Belvedere Castle / Pulitzer & Columbus Circle；985 parts / 10 meshes）；长椅、路灯、公园林 → §4 | 28, 29 |
 
 **批次 19 完成记录（2026-12-28）**：地铁口 135/136（`subwaySites()` 逐字移植 + 7 网格 + `subwayAtlas`）、热狗车 9/9（`createFoodCartParts` 逐件 + `cartMenu`）、树池 + 篦子（`grate()`）、消防栓 `addCyl` 规格；静态网格 57 → 86 / 原生材质 58 → 79。顺带修掉引擎侧 D3D12 常量区域预算 512 → 1024（as3compiler 阶段五百零三，v0.4.485）。两处可见差异：参考的篦子环本来就被土箱盖住（同 y 保留）；我们的公园草坪铺到环边 ⇒ Bryant Park 内 1 个入口的楼梯井渐变被草压住（公园细节归 21/28 批）。
 
@@ -234,6 +235,28 @@ web 17.23 MB / 77.4 s，`verify-web --only nyc-m36 --shots` PASS（27 行 / 1258
 `regress-b17` 14/15（`compute-m43` 为 /Error/ 正则假红，exit 0）。未做：外桥 GWB / Verrazzano、桥上交通 /
 行人、地标专属 TSL 材质（纯色近似）、桥锚碇真实拱券与雕饰、外岛阴影 / LOD 等 → §4。
 
+**批次 30 完成记录（2026-12-29）**：Central Park 细节落地（设计 D361–D366）。
+`tools/gen-nyc.cjs` 在 Central Park 的 water 之后写 `driveCount i32 + 每条 {w f32, transverse i32, pts ring}`、
+`siteCount i32 + 每个 {x,z,w,d,ang f32, name u16str}`；`island.bin` 3,876,162 → **3,887,095 B**（217 drives /
+15 sites）。新 `CityPark.as`（564 行，10 材质）：CP 轮廓抬高为 1.05 m 台地（0.05..1.05 侧墙 + 1.05 顶盖），
+0.6 m 内缩 `base` 草坪 1.19、9 片 lawn 1.21、7 片水体 1.24（最大水体 = reservoir：`_offsetRing` 外扩 6 m 环道
+顶 1.56 + 侧壁，水面 1.58）；217 条 drives 按折线铺平面四边形（普通 1.242 / transverse 1.257，长度 +min(2.5,
+w·0.3)）；Gapstow（24/5.2/2.25/wall）与 Bow（30/4.8/2.1/marble）用 9 段斜置拱箱 + 桥面 + 栏杆 + 2 个桥墩
+（`addBeam` 实现任意 Z 旋转箱）；The Mall（18×0.16×390）→ Bethesda Terrace（48×2.2×16）+ 水池（r17/16 圆盘）
++ Angel 像；5 组 Vista Rock 等 Manhattan Schist 半椭球 + 侧岩；Belvedere Castle（12×11×10 + r3.4 塔）；
+Pulitzer 圆盘（r17/16）+ Sherman 金像；Columbus Circle 圆盘 + 柱（r1.5/1.1，18 m）。`CityIsland` 移除旧
+`_buildCentralPark`（原 3 材质），改调 `new CityPark().build(city, _geo)`。调试中修掉首版水库环道把 CW 水体环
+与 CCW 外扩环按索引配对造成的跨水库巨型三角面 z-fight（改为同向环 + 环带 `_trackStrip`）。日志
+`[CityPark] parts 985 meshes 10`、`CityIsland … buildings 33967 trees 67045 meshes 319 native materials 121
+ms(load 2053, build 927)`（114 → 121 = 旧 CP 3 材质移除 + CityPark 10 材质）；512 帧 `p50 28 p95 30 p99 74
+max 1706 rss 2187 MB gcmax 83 gcshare 0.5 %`（批 29 p50 28 / p99 71）；CP 视点 37 fps；截图 `temp/b30fin.png`
+（Central Park Oasis）、`temp/b30m.png`（Mall → Bethesda）、`temp/b30be.png`（Bethesda / Lake）、
+`temp/b30r3.png`（reservoir + 环道 + loop drives）、`temp/b30bel.png`（Belvedere / Vista Rock）；临时验证
+机位已还原。web 17.28 MB / 73.5 s，`verify-web --only nyc-m36 --shots` PASS（28 行 / 1258×702 / 5.5 s /
+298 KB）；`regress-b17` 14/15（`compute-m43` 假红，exit 0）。未做：CP 长椅 / 路灯 / 公园林（street-details
+§7B1–B4）、岩石十二面体雕刻细节、perimeter wall / reservoir 纹理、码头棚屋、borough 道路 / 高速 / 街具、
+外桥 GWB / Verrazzano、外岛阴影 / 地图岛层 → §4。
+
 **批次 24 完成记录（2026-12-29）**：行人系统全线落地（设计 D330–D334）。新文件 `PedNav.as`（2 m 栅格 `901×1226`，`_bld`/`_blk` 两张 `Vector.<int>` + 公园环，`blockAt/blockedAt/parkAt/onSidewalk/walkable/groundAt`）、`Ped.as`（状态记录）、`PedRoutes.as`（`along` 内缩 1.7/2.8 m、`across` 信号路口、`links` 32 m/0.2/20 m、`next(4 args)` 目标加权、`detour` 9 列 DP 条带）、`PedRig.as`（2775 行：15 骨、`GAIT_*`/`IDLE_*` 逐字、足部 IK、空中段、`personAppearance` 12 浮点打包、`PRONE_RISE`/`SUPINE_RISE`）、`PedRender.as`（16 近 / 6 远盒体 + 共享材质，`iColor` + `iRot` 通道）、`Ragdoll.as`（1134 行：`MASS/RADIUS/RIGID/RANGE/JOINT_*`、`SUBSTEP 1/120`、`ITERATIONS 4`、`TONE 14`、`SOFT_*`、`step(dt, nav, movers)`）、`PedMover.as` + `VehShape.as`（`BODY_SPECS` 盒体替代 8 cm 高度场）、`Crowd.as`（重写 2078 行：全程 port `pedestrian-system.js`）。基础设施：`CityNative.VS_INSTANCED_COLOR_ROT`（`iRot` @6）、`CityNativeSet.mirror(..., rot)`、`CityNative.addTree` 按 `iRot` 属性挑变体、`DynMesh` 的 `iRot` 流与 `partAt`、`TRoadNode.walkers/curb`、`Traffic` 的 `walkOn/mayCross/pedestrianOn/pedsOut/fallenGap/gatherMovers/feelFallen` + 宿主访问器（`crowd` 字段）、`NycM36` 改 `new Crowd(d, _traffic)`。验证：原生 512 帧 `p50 17 p95 17 p99 18–20 over17ms 7–22`、`gcshare 0–0.2 %`、`rss 689–708 MB`；日志 `200 cars + 12 buses, 480 pedestrians`、`72 materials native (lit + unlit)`；街景 `temp/b24d-crop.png` / `temp/b24g-crop.png`；临时 DBG（已撤回）驾驶全油门撞人 `temp/nyc-b24e.log`：f=600 `fallen=1` → 躺 ~7 s → f=1080 `fallen=0`，车辆按 `fallenGap` 刹停；web 12.74 MB / 66.7 s，`verify-web` PASS（59.5 fps）；`regress-b17` 3/3。放样人体、性别/发型 morph、长发壳、手指、袖口裁线、行人影子（`maskShadowNode`）、撞击火花（`setHitListener`）、撞击回弹只沿车向、建筑刚性碰撞体、`canDodge` 未带 `shift`、`pedGround` 每帧函数对象记入 §4。
 
 ---
@@ -289,9 +312,10 @@ web 17.23 MB / 77.4 s，`verify-web --only nyc-m36 --shots` PASS（27 行 / 1258
 | 其余 25 条地标记录（NYSE / Woolworth / Bank of America 等）与 11 个手工模型之外的细节 | 参考 `landmarks.js` 只手工建 11 栋；29 批照参考只做这 11 栋（保留矩形之外仍按调查楼壳绘制），其余 25 条记录作为数据与地图锚点，不做额外模型 |
 | 外桥与桥上交通：GWB / Verrazzano（`OUTER_BRIDGES` 2 座）、桥面车道 / 车辆 / 行人 / tram、桥体 collider | 29 批只做参考 `EAST_RIVER_BRIDGES` 4 座东河桥的静态几何（18,303 parts / 13 meshes）；`OUTER_BRIDGES` 未建；桥面不接 `Traffic` / `Crowd` / `Colliders`，无车流与行人（批 29 登记） |
 | 桥梁细节：锚碇真实拱券 / 雕饰、Queensboro 塔顶 finial / 桥面细节、桥上灯柱实灯、悬索曲线 / 吊索 LOD | 29 批锚碇用台阶盒 + 盲拱面板近似，桥塔与索几何按参考常量重建但无装饰网格；桥灯用自发光小盒，不投光；18,303 根杆 / 块静态合并成 13 个 mesh，无实例化 / LOD（批 29 登记）；p50 23 → 28 ms 的增量主要来自桥体（设计 D359） |
-| Central Park 细节：drives / paths / sites / 园路、水体细节、长椅、花池、公园树 | `island.bin` 仅 Central Park outline / lawns / water（按参考 data 子集）；drives / paths / sites 表未写入（`gen-nyc.cjs` 未导出），长椅 / 花池依赖 `landmarks.js` 矩形与 `city-grid.js` 草坪数据；公园内部树木不来自行道树数据集（树的 3 级 LOD / 树干 / 树皮 / 叶图集也缺） |
+| Central Park 长椅 / 路灯 / 公园林（`lineBedEdges` 的 `addBench/addLamp`、street-details §7B1–B4 的 5th Ave / CPW 边界林、Ramble / 林地 / 林荫道 | 30 批已完成 drives / sites / 水体 / 桥 / Mall / Bethesda / 岩石 / Belvedere / 广场；CP 公共设施与密集公园林仍缺：CP 长椅 / 路灯实例、公园 woodland 树木散布（会新增数万棵树，受 707 万顶点/材质预算约束，随树 LOD 一体做）以及 `GEO.centralPark.paths`（数据本身为空） |
+| Central Park 岩石 / 墙 / 水库细节 | 30 批用低模半椭球近似 Manhattan Schist（参考为雕刻十二面体并旋转 / 侧岩偏移），CP 围栏侧墙为纯色无砌石贴图，reservoir 环道只有外壁 + 顶环带，基座 / 水体没有参考的 `createParkWallMaterial` / 水面细节（批 30 登记） |
 | 码头细节（69 码头的棚屋 / 裙房 / 岸壁）与滨水设施 | `CityIsland` 只画码头甲板四边形（0.02）；棚屋建筑、栏杆、灯、渡轮码头与岸壁几何未建 |
 | 外岛 /  borough 道路、标线、高速（FDR / West Side Hwy）、22 大道 / 132 街、2,691 街区路面细节 | `island.bin` 只带 blocks / parks / 水陆环与建筑树木；道路折线 / 标线 / 高速车流 / 外岛街具（信号杆、路灯、消防栓、地铁口完整 7 件套、热狗车、树池）与外岛建筑店面 / party wall / 屋顶细节 / 1 km 网格均归后续批次（参考 `boroughs.js` / `highways.js`） |
 | 外岛建筑 / 树阴影与完整 LOD | `BLD_SHADOW = 0`：岛层不进 `CityShadow`（阴影 RT 仅覆盖玩家约 300 m，参考用 shadow proxy 网格切 500 m 格）；外岛建筑 2 km 单 LOD（参考 1 km 单元 + 店面桶 + 遮挡）；外侧树静态合并（无参考的 3 级细节：twig/branch/canopy LOD、树皮管、3 tile 叶图集，只有 9 个交叉叶卡）；外岛地铁口为井口 + 3 面绿框（非 7 件套细节） |
 | 全屏地图岛层数据图层（海岸线 / 码头 / 外区 / 桥 / 中央公园园路・池塘 / 地标地块） | `NycMap` 仍以批 26 的中城窗口底图绘制（`MAP.land` 整块 + 5 公园环 + 354 街区）；`island.bin` 的 landRings / piers / bridges / centralPark 数据已就位但未接入地图绘制（第 28 批登记） |
-| 引擎 D3D12 程序池 / 常量预算与桥 / 地标无按需分级 | 阶段五百零五把程序池 96 → 256、常量区域 1024 → 2048；29 批地标 / 桥再加 27 个原生材质到 **114**，程序池仍够（p50 28 / p99 71 ms），但桥 18,303 杆 / 地标 227 parts 是静态合并、无实例化 / LOD（参考每材质一个 `InstancedMesh` + `scene-culling`）；若继续加外岛街具 / 桥 / 地标，优先做实例化 + LOD 或继续扩池并实测（批 29 登记） |
+| 引擎 D3D12 程序池 / 常量预算与桥 / 地标 / 公园无按需分级 | 阶段五百零五把程序池 96 → 256、常量区域 1024 → 2048；29 批加地标 / 桥 27 材质到 **114**、30 批 CP 净增 7 材质到 **121**，程序池仍够（p50 28 / p99 74 ms），但桥 18,303 杆 / 地标 227 parts / 公园 985 parts 都是静态合并、无实例化 / LOD（参考每材质一个 `InstancedMesh` + `scene-culling`）；若继续加外岛街具 / 桥 / 地标 / CP 林，优先做实例化 + LOD 或继续扩池并实测（批 29/30 登记） |

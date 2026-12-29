@@ -297,7 +297,9 @@ function lerpAtZ(a, b, z) {
 //   landRings: count i32, each ring (manhattan, upper, islands..., boroughs...)
 //   blocks: count i32, each outer ring
 //   parks: ringCount i32, each ring
-//   centralPark: outline ring, lawnCount i32 + rings, waterCount i32 + rings
+//   centralPark: outline ring, lawnCount i32 + rings, waterCount i32 + rings,
+//     driveCount i32 + each {w f32, transverse i32, pts ring},
+//     siteCount i32 + each {x,z,w,d,ang f32, name u16str}
 //   piers: ringCount i32, each ring
 //   landmarks: count i32; each x,z,w,d,h f32 + ring + name u16str
 //   bridges: count i32; each a.x,a.z,mid.x,mid.z,dir.x,dir.z f32 + name u16str
@@ -378,6 +380,14 @@ function writeIsland(all, geo, trees, subway) {
   const waters = (cp.water || []).map((w) => w.ring);
   i32(waters.length);
   for (const r of waters) ring(r);
+  // Batch 30: loop drives & transverses, and the named park sites (bridges,
+  // fountains, castles), for CityPark.
+  const drives = cp.drives || [];
+  i32(drives.length);
+  for (const d of drives) { f32(d.w || 8.5); i32(d.transverse ? 1 : 0); ring(d.pts || []); }
+  const sites = cp.sites || [];
+  i32(sites.length);
+  for (const s of sites) { f32(s.x); f32(s.z); f32(s.w || 0); f32(s.d || 0); f32(s.ang || 0); str(s.name); }
 
   const piers = (geo.piers || []).map((p) => p.ring);
   i32(piers.length);
@@ -403,7 +413,7 @@ function writeIsland(all, geo, trees, subway) {
   console.log(`gen-nyc: ${path.relative(ROOT, OUT)}  (island, no window, NYI1)`);
   console.log(`  buildings   ${buildings.length} (${bp} ring points, dropped ${droppedSlivers} slivers)`);
   console.log(`  trees       ${trees.length / 2}   subway ${subway.length}`);
-  console.log(`  land rings  ${land.length}   blocks ${blocks.length}   parks ${parkRings.length}   piers ${piers.length}   landmarks ${lms.length}   bridges ${brs.length}`);
+  console.log(`  land rings  ${land.length}   blocks ${blocks.length}   parks ${parkRings.length}   piers ${piers.length}   landmarks ${lms.length}   bridges ${brs.length}   cp drives ${(cp.drives || []).length}   cp sites ${(cp.sites || []).length}`);
   console.log(`  bin         ${(size / 1048576).toFixed(2)} MB`);
 }
 

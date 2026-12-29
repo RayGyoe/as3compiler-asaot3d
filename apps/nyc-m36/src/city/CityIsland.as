@@ -190,6 +190,30 @@ package city
             var waters:Array = new Array(nw);
             for (i = 0; i < nw; i++) waters[i] = { ring: _rRing(ba) };
             cp["water"] = waters;
+            // Batch 30: Central Park loop drives / transverses + named sites.
+            var ndr:int = ba.readInt();
+            var drives:Array = new Array(ndr);
+            for (i = 0; i < ndr; i++)
+            {
+                var dw:Number = ba.readFloat();
+                var dtr:Boolean = (ba.readInt() != 0);
+                var dpts:Array = _rRing(ba);
+                drives[i] = { w: dw, transverse: dtr, pts: dpts };
+            }
+            cp["drives"] = drives;
+            var nsit:int = ba.readInt();
+            var sites:Object = {};
+            for (i = 0; i < nsit; i++)
+            {
+                var sx:Number = ba.readFloat();
+                var sz:Number = ba.readFloat();
+                var sw:Number = ba.readFloat();
+                var sd:Number = ba.readFloat();
+                var sa:Number = ba.readFloat();
+                var sname:String = ba.readUTF();
+                sites[sname] = { x: sx, z: sz, w: sw, d: sd, ang: sa };
+            }
+            cp["sites"] = sites;
 
             var np:int = ba.readInt();
             var piers:Array = new Array(np);
@@ -245,7 +269,8 @@ package city
             _buildLand(city);
             _buildBlocks(city);
             _buildParks(city);
-            _buildCentralPark(city);
+            var pk:Group = new CityPark().build(city, _geo);
+            out.add(pk);
             _buildPiers(city);
             _buildBuildings(city);
             _buildTrees(city);
@@ -394,69 +419,6 @@ package city
             m.emissiveIntensity = 0;
             city.grounds.push(m);
             _addStatic(geo, m, "island-parks", false, false);
-        }
-
-        private function _buildCentralPark(city:City):void
-        {
-            var g:Object = _geo;
-            var cp:Object = g["centralPark"] as Object;
-            if (cp == null) return;
-            var i:int;
-            var outline:Array = cp["outline"] as Array;
-            if (outline != null && outline.length >= 6)
-            {
-                var outGeo:CityGeo = new CityGeo(20000);
-                outGeo.addFlatPoly(outline, 0.16, 0.12);
-                var outMat:MeshStandardMaterial = new MeshStandardMaterial();
-                outMat.color.setHex(0xffffff);
-                outMat.roughness = 0.95;
-                outMat.map = CityTextures.park();
-                outMat.emissive.setHex(0x1d2618);
-                outMat.emissiveIntensity = 0;
-                city.grounds.push(outMat);
-                _addStatic(outGeo, outMat, "island-centralpark", false, false);
-            }
-            var lawns:Array = cp["lawns"] as Array;
-            if (lawns != null && lawns.length > 0)
-            {
-                var lawnGeo:CityGeo = new CityGeo(30000);
-                for (i = 0; i < lawns.length; i++)
-                {
-                    var l:Object = lawns[i] as Object;
-                    var lr:Array = l["ring"] as Array;
-                    if (lr != null && lr.length >= 6) lawnGeo.addFlatPoly(lr, 0.17, 0.12);
-                }
-                if (!lawnGeo.isEmpty)
-                {
-                    var lawnMat:MeshStandardMaterial = new MeshStandardMaterial();
-                    lawnMat.color.setHex(0xd7e2b2);
-                    lawnMat.roughness = 0.95;
-                    lawnMat.map = CityTextures.park();
-                    lawnMat.emissive.setHex(0x1f2a1a);
-                    lawnMat.emissiveIntensity = 0;
-                    city.grounds.push(lawnMat);
-                    _addStatic(lawnGeo, lawnMat, "island-cp-lawns", false, false);
-                }
-            }
-            var waters:Array = cp["water"] as Array;
-            if (waters != null && waters.length > 0)
-            {
-                var wGeo:CityGeo = new CityGeo(40000);
-                for (i = 0; i < waters.length; i++)
-                {
-                    var w:Object = waters[i] as Object;
-                    var wr:Array = w["ring"] as Array;
-                    if (wr != null && wr.length >= 6) wGeo.addFlatPoly(wr, 0.18, 0.0);
-                }
-                if (!wGeo.isEmpty)
-                {
-                    var wMat:MeshStandardMaterial = _stdMat(0x2a4a58, 0.22, 0.05, false);
-                    wMat.emissive.setHex(0x0d1a22);
-                    wMat.emissiveIntensity = 0;
-                    city.grounds.push(wMat);
-                    _addStatic(wGeo, wMat, "island-cp-water", false, true);
-                }
-            }
         }
 
         private function _buildPiers(city:City):void
