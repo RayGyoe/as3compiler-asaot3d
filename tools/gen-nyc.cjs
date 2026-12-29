@@ -299,8 +299,8 @@ function lerpAtZ(a, b, z) {
 //   parks: ringCount i32, each ring
 //   centralPark: outline ring, lawnCount i32 + rings, waterCount i32 + rings
 //   piers: ringCount i32, each ring
-//   landmarks: count i32; each x,z,w,d,h f32 + ring
-//   bridges: count i32; each a.x,a.z,mid.x,mid.z,dir.x,dir.z f32
+//   landmarks: count i32; each x,z,w,d,h f32 + ring + name u16str
+//   bridges: count i32; each a.x,a.z,mid.x,mid.z,dir.x,dir.z f32 + name u16str
 //   ring = pointCount i32, then x,z f32 pairs
 const ISLAND_ISLANDS = ['roosevelt', 'randalls', 'governors', 'liberty', 'millRock', 'ellis'];
 const ISLAND_BOROUGHS = ['brooklyn', 'queens', 'bronx', 'statenIsland', 'newJersey'];
@@ -328,6 +328,15 @@ function writeIsland(all, geo, trees, subway) {
   const f32 = (v) => { const b = Buffer.allocUnsafe(4); b.writeFloatBE(v, 0); push(b); };
   const i32 = (v) => { const b = Buffer.allocUnsafe(4); b.writeInt32BE(v | 0, 0); push(b); };
   const ring = (r) => { i32(r.length / 2); for (let k = 0; k < r.length; k++) f32(r[k]); };
+  // Batch 29: a UTF-8 name after each landmark / bridge record (u16 BE length,
+  // then the bytes -- the same shape ByteArray.readUTF expects).
+  const str = (s) => {
+    const bytes = Buffer.from(s, 'utf8');
+    const h = Buffer.allocUnsafe(2);
+    h.writeUInt16BE(bytes.length, 0);
+    push(h);
+    push(bytes);
+  };
   const ringOf = (r) => ring(r); // flat [x,z,...]
   const objRing = (o) => ring(o.ring);
 
@@ -374,15 +383,19 @@ function writeIsland(all, geo, trees, subway) {
   i32(piers.length);
   for (const r of piers) ring(r);
 
-  const lms = Object.keys(geo.landmarks || {}).map((k) => geo.landmarks[k]);
+  const lmNames = Object.keys(geo.landmarks || {});
+  const lms = lmNames.map((k) => geo.landmarks[k]);
   i32(lms.length);
-  for (const l of lms) {
-    f32(l.x); f32(l.z); f32(l.w); f32(l.d); f32(l.h); ring(l.ring || []);
+  for (let k = 0; k < lms.length; k++) {
+    const l = lms[k];
+    f32(l.x); f32(l.z); f32(l.w); f32(l.d); f32(l.h); ring(l.ring || []); str(lmNames[k]);
   }
-  const brs = Object.keys(geo.bridges || {}).map((k) => geo.bridges[k]);
+  const brNames = Object.keys(geo.bridges || {});
+  const brs = brNames.map((k) => geo.bridges[k]);
   i32(brs.length);
-  for (const b of brs) {
-    f32(b.a[0]); f32(b.a[1]); f32(b.mid[0]); f32(b.mid[1]); f32(b.dir[0]); f32(b.dir[1]);
+  for (let k = 0; k < brs.length; k++) {
+    const b = brs[k];
+    f32(b.a[0]); f32(b.a[1]); f32(b.mid[0]); f32(b.mid[1]); f32(b.dir[0]); f32(b.dir[1]); str(brNames[k]);
   }
 
   fs.mkdirSync(path.dirname(OUT), { recursive: true });

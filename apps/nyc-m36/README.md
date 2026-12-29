@@ -49,11 +49,13 @@ asaotui 控制面板（就地链接的 `../asaotui`，不是复制进来的副�
 窗口 `[-900,900]×[-1500,950]` 米，原点在第五大道与 42 街路口，+x 向东、+z 向南，
 世界坐标相对正北旋转了 29.02°。最高 472 m（-711,-1251），帝国大厦 427 m 在 (201,-46)。
 
-`assets/nyc/island.bin`（3.70 MB，第二十八批，`gen-nyc.cjs --full` 写出的 NYI1 大端二进制）是窗口之外的
-全岛层：37,352 栋建筑（276,215 环点）、70,680 棵行道树、530 个地铁口、39 个陆地环（Manhattan / upper /
-6 岛 / 5 区）、2,691 个街区环、170 个公园环、Central Park outline / lawns / water、69 个码头、36 条地标
-数据与 4 座桥数据；由 `CityIsland` 在窗口之下绘制（水面 / 陆地 / 街区 / 公园 / 码头 / 外岛楼 / 树 / 地铁口），
-窗口内仍由 `CityBuilder` 负责。
+`assets/nyc/island.bin`（3.88 MB，第二十八批 + 第二十九批，`gen-nyc.cjs --full` 写出的 NYI1 大端二进制）是
+窗口之外的全岛层：37,352 栋建筑（276,215 环点）、70,680 棵行道树、530 个地铁口、39 个陆地环（Manhattan / upper /
+6 岛 / 5 区）、2,691 个街区环、170 个公园环、Central Park outline / lawns / water、69 个码头、36 条地标记录
+与 4 座桥记录（第二十九批追加了 UTF 名称：地标名 / `queensboro` / `williamsburg` / `manhattan` / `brooklyn`）；
+由 `CityIsland` 在窗口之下绘制（水面 / 陆地 / 街区 / 公园 / 码头 / 外岛楼 / 树 / 地铁口），并在窗口内叠加
+`CityLandmarks` 的 11 个手工 Midtown 地标模型与 `CityBridges` 的 4 座东河桥；窗口内其余楼体仍由 `CityBuilder`
+负责（12 个地标保留地的调查楼壳已隐藏）。
 
 ## 引擎约束怎么绕
 
@@ -666,9 +668,31 @@ CityBuilder 的中城层**之下**（一切都 ≤ y 0.13，路面在 0.15），
 | **剔除 / LOD 预算** | 每格记录 XZ 包围盒；距离判 AABB（不是格心：2 km 格半对角 1.4 km 会让全曼哈顿永远「可见」）→ 建筑 **3200 m** / 树 **700 m**；再用 `projection × view` 的 6 个 Gribb-Hartmann 平面做 AABB（y 0..520）视锥剔除（旧 centre forward-dot 在街面仍留 35 个建筑格）；阴影投射 `BLD_SHADOW 0`（岛层不进阴影 pass）；每帧 `NycM36.updateFrame` 调 `update(ip.x, ip.z, ifx, ifz, camera)` | 街面可见 **45/319 → 46/319**（建筑 ~35 + 树 ~6 格）；512 帧 `p50 23.0 / p95 26 / p99 30 ms`（约 42 fps；对无岛层 19 ms） |
 | **引擎修正（as3compiler 阶段五百零五，v0.4.487）** | `S3D_DRAWS_PER_FRAME` 1024 → **2048**（三 pass × 每 draw 两次常量上传）；`S3D_MAX_PROGRAMS` 96 → **256**（90 个 ShaderMaterial + 内部程序越过 96 后 LRU 每帧驱逐重编译 ⇒ p50 37 ms；再 +3 叶材质直接 `0x887a0006 DEVICE_HUNG`）；`d3d_hardware_adapter` 改为选 `DedicatedVideoMemory` 最大的 D3D12 适配器并打印（本机已先枚举到 RTX 4090 D） | 程序池 256 后 p50 37 → 23–24 ms；复用 `city.facades / roofs / treeLeaves` 让岛层只新增 2 个地铁材质（93 材质时挂设备 → 87 稳定）；单测 `stage3d/program-pool` ≥256、`stage3d/d3d-glue` ≥2048 全绿 |
 | **视觉验证** | 街景 `temp/b28fin.png`（42 fps）、Auto-Director Aerial `temp/b28ag.png`（中城之外无缝延展的 3.4 万栋楼）、Central Park Oasis `temp/b28ae.png`（公园绿面 / 湖 / 草坪 / 远处的 5th Ave 楼群）、East River `temp/b28af.png`（前景水面 + 岸线 + 天际线）、web `temp/web-shots/nyc-m36.png`（39 fps） | 无 `device lost` / `constant regions exhausted`；web 17.03 MB / 79.0 s，`verify-web --only nyc-m36 --shots` PASS（25 行 / 1258×702 / 5.0 s / 297 KB；island `load 878 build 830`）；`regress-b17` 3/3 |
-| **明确不做 / 登记 §4** | 11 个手工地标模型（landmarks 数据已在 binary，模型未建）；4 桥桥面/塔/缆；Central Park 园路 / drives / paths / sites / 长椅 / 花池；码头棚屋与建筑；borough 道路 / 高速 / 标线 / 外岛街具（信号杆、路灯、消防栓、地铁完整 7 件套）；外岛建筑 2 km 单 LOD（参考 1 km + 店面 + party wall + 屋顶细节）；外岛树静态合并无 3 级 LOD / 树干；外岛格不投阴影（`BLD_SHADOW 0`）；地图尚无岛层数据图层（仍用批 26 的窗口底图） | 记入 `docs/threejs-gap.md` §4；设计记录 `three-api-design.md` §53.19（D349–D354） |
+| **明确不做 / 登记 §4** | 11 个手工地标模型与 4 桥已在第二十九批完成；其余：Central Park 园路 / drives / paths / sites / 长椅 / 花池；码头棚屋与建筑；borough 道路 / 高速 / 标线 / 外岛街具（信号杆、路灯、消防栓、地铁完整 7 件套）；外岛建筑 2 km 单 LOD（参考 1 km + 店面 + party wall + 屋顶细节）；外岛树静态合并无 3 级 LOD / 树干；外岛格不投阴影（`BLD_SHADOW 0`）；地图尚无岛层数据图层（仍用批 26 的窗口底图） | 记入 `docs/threejs-gap.md` §4；设计记录 `three-api-design.md` §53.19（D349–D354） |
 
 验证：原生构建 EXIT 0（2 条既有警告）→ `[CityIsland] buildings 33969 in 23 cells (116 meshes), trees 67045 in 195 cells, subway +394, park rings 170`、`NycM36 island: CityIsland cells 23 buildings 33969 trees 67045 meshes 319 native materials 87 ms(load 2038, build 740)`；512 帧 `ASC_FRAME_STATS=1` `p50 23 p95 26 p99 30 max 1726 rss 1953 MB gcmax 69 gcshare 0.5 %`；web 17.03 MB / 79.0 s，`verify-web` PASS；`temp/regress-b17.cjs` 3/3。引擎改动在 as3compiler 阶段五百零五（`f237e7d`）。
+
+### 第二十九批：Midtown 地标 + East River 桥 —— 11 个手工模型与 4 座桥按参考 `landmarks.js` / `boroughs.js` 重建（2026-12-29）
+
+按 `docs/threejs-gap.md` §3 的批次 29。参考源码 `temp/refnew/slop/js/landmarks.js`（1071 行：
+`buildLandmarks` / `fitToSite` / `bryantParkLawn` / 11 个 part-list 模型）与 `js/boroughs.js`
+（`EAST_RIVER_BRIDGES` / `createBeamSet` / `buildDeck` / `buildCables` / `buildAnchorage` /
+`buildSuspensionBridge` / `buildBrooklynBridge` / `buildQueensboroBridge`）+ `js/city-config.js` 的桥常量、
+`js/nyc-geodata.js` 的 `GEO.landmarks` / `GEO.bridges`。本批只做静态几何与材质，不改交通 / 行人系统。
+
+| 项 | 内容 | 实测 / 结果 |
+|---|---|---|
+| **`tools/gen-nyc.cjs`**（LF） | 新增 `str(s)`（u16 BE 长度 + UTF-8），36 条地标记录与 4 条桥记录尾部追加名称；布局注释同步 | `assets/nyc/island.bin` **3,876,162 B**（+798 B 名称）；buildings 37,352 / trees 70,680 / subway 530 / land 39 / blocks 2,691 / parks 170 / piers 69 / landmarks 36 / bridges 4 |
+| **`CityLandmarks.as`**（1159 行，新） | 12 个保留矩形 `RESERVES` + `isReserved(x0,z0,x1,z1)`；`build(city, geo)` 按 `landmarks` 名称建 11 个模型：Empire State（443 m）/ Chrysler（319 m，7 层王冠 + 针）/ One Vanderbilt（427 m，5 退台 + Summit 鳍）/ Grand Central + Park Ave Viaduct + MetLife（并集场地 246 m）/ Bryant Park & NYPL（stretch 到街区柜 283.8×141.8，草坪 / 喷泉 / 旋转木马 / 柱廊 / 狮子）/ One Times Square（LED 广告牌复用 `city.billboards` 5 种）/ 30 Rock / Citigroup / Flatiron / Seagram（偏移 −14,0）/ One WTC（水平 1.27 / 高 541）；part 原语 box / cyl / sph / discz / wedge / prism / torus / billboard quad；`_addParts` 等价 `fitToSite`（height / horizontal / stretch / offset） | `[CityLandmarks] models 11 parts 227 meshes 26`；18 个 `MeshStandardMaterial` + 1 个信标 `MeshBasicMaterial`；模型 casts/receives shadow；广告牌 5 个材质与 city 共享 |
+| **`CityBridges.as`**（877 行，新） | 4 座东河桥：Queensboro（悬臂，4 塔，1720 m / deckY 41 / 塔 107 / 宽 27）/ Williamsburg（悬索，2040 m / sideSpan 182 / 102 / 36）/ Manhattan（悬索，1700 m / 220 / 98 / 37）/ Brooklyn（哥特，1480 m / 284 / 84 / 26）；`shoreCrossing` 沿曼哈顿岸环求塔位；`createBeamSet.beam` 基向量（X 沿杆、Y a、Z b）逐字复现 `_beamX`（6 quad/杆）；`block` 走 `addBox`；桥面 `makeDeckProfile` 坡比 0.95/0.86/0.84 + 桁架 + 吊索 5 m + 项链灯 9 m + 四塔型 + 锚碇 + Brooklyn 斜拉索 / 中央步道 | `[CityBridges] east river bridges 4 parts 18303 meshes 13`；9 个材质（deck / pier / granite / lamp / necklace + 4 桥钢色）；`castShadow=false` |
+| **`CityGeo.as`** | 新增 `addBeam(ax,ay,az,bx,by,bz,w,h)`：两点间定向盒（right = cross(+Y, dir)，h 沿 cross(dir, right)），退化长度跳过 | 858 行（+38） |
+| **保留地隐藏与接线** | `CityBuilder` 五路（立面 / 屋顶细节 / 接触阴影 / 广告牌 / 冠顶）跳过 `isReserved` 的 17 栋调查楼壳；`CityIsland` `_buildBuildings` 跳过保留地（外区 2 栋）；`CityIsland.build` 在 `_buildSubway` 之后加 `CityLandmarks` + `CityBridges` 组 | 建筑三角形 55,860 → **55,477**；`CityIsland` buildings 33,969 → **33,967**；native materials 87 → **114**（+ 地标 18 + 桥 9）；碰撞仍走调查楼壳数据 |
+| **`Cameras.as`** | Bryant Park 机位常量改用 NYPL 模型草坪实界（minX −277.5 / maxX −134.2 / minZ 26.8 / maxZ 140.2 / top 1.47），去掉批 25 的城市公园环 fallback；原 `0,V,V` 机位在公园小亭子里被近墙挡住，现在视线正常 | 570 行；参考公式 `(minX+18, top+1.7, lz+sway)` / `(maxX+260, 70, lz−60)` 不变 |
+| **性能** | 静态合并（非实例化）：地标 26 meshes + 桥 13 meshes + 114 材质；`ASC_FRAME_STATS=1` 512 帧 | `p50 28 p95 29 p99 71 max 1675 rss 2183 MB gcmax 78 gcshare 0.5 %`（批 28 为 p50 23 / p99 30）；街景 36 fps、俯瞰 34 fps、河岸 42 fps；增量主要来自 18,303 根桥杆（无 LOD / 实例化） |
+| **视觉验证** | 街景 `temp/b29fin.png`、5th Ave `temp/b29fa2.png`（NYPL 柱廊）、42nd St `temp/b29cg.png`、Bryant Park `temp/b29bp3.png`、Auto-Director Aerial `temp/b29dr2.png`（ESB / Chrysler / One Vanderbilt）、临时验证机位 `temp/b29qb2.png`（Queensboro）、`temp/b29lb2.png`（Manhattan / Brooklyn / Williamsburg + OWTC）、`temp/b29mid2.png`（Chrysler 王冠 / One Vanderbilt） | 临时机位改动已还原；web 17.23 MB / 77.4 s，`verify-web --only nyc-m36 --shots` PASS（27 行 / 1258×702 / 5.5 s / 297 KB）；`regress-b17` 14/15（`compute-m43` /Error/ 正则假红，exit 0） |
+| **明确不做 / 登记 §4** | 外桥 GWB / Verrazzano、桥上交通 / 行人 / collider、地标专属 TSL 材质（纯色近似）、桥锚碇真实拱券 / 雕饰 / 灯柱实灯、桥与地标 LOD / 实例化；Central Park 园路、码头棚屋、borough 道路 / 高速 / 街具、外岛阴影 / 地图岛层仍留后续 | 记入 `docs/threejs-gap.md` §4；设计记录 `three-api-design.md` §53.20（D355–D360） |
+
+验证：原生构建 EXIT 0（2 条既有警告）→ `[CityLandmarks] models 11 parts 227 meshes 26`、`[CityBridges] east river bridges 4 parts 18303 meshes 13`、`CityIsland … buildings 33967 … meshes 319 native materials 114 ms(load 2054, build 940)`；`ASC_FRAME_STATS=1` 512 帧 `p50 28 p95 29 p99 71 max 1675 rss 2183 MB`；web 17.23 MB / 77.4 s，`verify-web` PASS；`temp/regress-b17.cjs` 14/15（唯一红为 `compute-m43` 正则假红）。
 
 ### 第二十五批：控制与相机 —— 4 玩家模式 + 11 相机预设按参考 `controllers.js` / `cameras.js` 重建（2026-12-29）
 
@@ -826,7 +850,9 @@ unlit，本来就不该走 PBR。`calls=` 只统计 AGAL 绘制，所以 50 → 
 ```
 src/NycM36.as          宿主：玩家模式 / 相机预设 / 传送 / 时刻 / HUD 接线（NycHud + NycMap）/ 键盘 / 帧循环
 src/city/CityData.as   fixture 解析（平铺 Number 数组，逐栋 min/max 包围盒）
-src/city/CityIsland.as  全岛层（NYI1 二进制 / 水陆地公园码头 / 外岛楼树地铁 / AABB 距离 + 视锥剔除）
+src/city/CityIsland.as  全岛层（NYI1 二进制 / 水陆地公园码头 / 外岛楼树地铁 / AABB 距离 + 视锥剔除 / 地标 + 桥构建）
+src/city/CityLandmarks.as 11 个手工 Midtown 地标模型（参考 landmarks.js 的 part-list + fitToSite 等价；12 保留地）
+src/city/CityBridges.as 4 座 East River 桥（Queensboro 悬臂 / Williamsburg + Manhattan 悬索 / Brooklyn 哥特；beam 基向量逐字）
 src/city/CityGeo.as    分块顶点累加器 + 鞋带面积定绕向
 src/city/CityTextures.as  立面（4 种 x 昼夜，256×512）/ 底商（昼夜）/ 沥青 / 人行道 / 草地 / 广告牌 / 天穹 / 树叶 / 接触阴影
 src/city/CityBuilder.as   地面 / 街区 / 路缘石 / 接触阴影 / 公园 / 标线 / 建筑挤出 / 底商条带 / 屋顶水塔 / 消防梯 / 树 / 路灯 / 信号灯+消防栓+垃圾桶 / 地铁口 / 广告牌 / 冠顶 / 蒸汽筒+路障 / 邮箱

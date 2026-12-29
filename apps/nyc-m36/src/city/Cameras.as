@@ -27,18 +27,12 @@
 // the reference's table does (no extra sway is invented or dropped).
 //
 // DEVIATIONS
-//   1  bryantPark lawn box. The reference reads `bryantParkLawn` from
-//      landmarks.js (built from the reference's own landmark data, which has no
-//      counterpart here: CityData's parks carry only a name + outline ring, and
-//      this class is constructed with a camera and a Controllers, not CityData).
-//      We use the bounds of OUR fixture's "Bryant Park" ring
-//      (assets/nyc/city.json: x -292.9..-10.6, z 15.3..153.7) as the lawn box and
-//      the park ground height 0.19 m as its top. The reference's fallback box
-//      (minX -260, maxX -150, minZ 40, maxZ 120, top 1.3) is not used: our ring
-//      is the whole park, not the Great Lawn, so the eye sits ~15 m further west
-//      and 1.11 m lower, and the pan target ~140 m further east. The reference's
-//      own offsets (minX + 18.0, top + 1.7, lz + sway / maxX + 260.0, 70.0,
-//      lz - 60.0) are applied unchanged to our box.
+//   1  bryantPark lawn box. Batch 29 builds the NYPL landmark model, so these
+//      constants are the model's actual fitted lawn bounds (the same formula as
+//      landmarks.js: the lawn box after fitToSite(stretch)), replacing the old
+//      city-ring approximation. The reference's own offsets (minX + 18.0,
+//      top + 1.7, lz + sway / maxX + 260.0, 70.0, lz - 60.0) are applied
+//      unchanged to this box.
 //   2  No DOM. The reference's bindPointerControls (cameras.js:56-116) -- the
 //      pointer Map, pointerdown/move/up/cancel/lostpointercapture listeners,
 //      setPointerCapture, the `wheel` listener, the window `blur` and document
@@ -95,14 +89,16 @@ package city
         private static const SPEED_FOV:Number = 0.35;
         private static const SPEED_FOV_MAX:Number = 14;
 
-        // Deviation 1: our fixture's "Bryant Park" ring bounds (assets/nyc/
-        // city.json) and our park ground height, standing in for the reference's
-        // bryantParkLawn (landmarks.js, x -150..-260, z 40..120, top 1.3).
-        private static const BRYANT_MIN_X:Number = -292.9;
-        private static const BRYANT_MAX_X:Number = -10.6;
-        private static const BRYANT_MIN_Z:Number = 15.3;
-        private static const BRYANT_MAX_Z:Number = 153.7;
-        private static const BRYANT_TOP:Number = 0.19;
+        // Batch 29: the reference's bryantParkLawn is the lawn box of the NYPL
+        // landmark model after fitToSite(stretch). CityLandmarks now builds that
+        // model, so these are its world bounds (the old city-ring fallback let
+        // the eye sit inside the block and the look ray hit a park kiosk).
+        // Reference formula: pos = (minX + 18, top + 1.7, (minZ + maxZ)/2).
+        private static const BRYANT_MIN_X:Number = -277.5;
+        private static const BRYANT_MAX_X:Number = -134.2;
+        private static const BRYANT_MIN_Z:Number = 26.8;
+        private static const BRYANT_MAX_Z:Number = 140.2;
+        private static const BRYANT_TOP:Number = 1.47;
 
         // ---- public state ----
         public var activePreset:String = 'chase';
@@ -478,8 +474,8 @@ package city
                 case 'bryantPark':
                 {
                     // Inside Bryant Park looking East toward the NYPL portico, One
-                    // Vanderbilt & the Chrysler Building. Deviation 1: the box is
-                    // our fixture's Bryant Park ring, not the reference lawn.
+                    // Vanderbilt & the Chrysler Building. Like the reference, the
+                    // box is the NYPL landmark model's fitted lawn bounds.
                     var swayBP:Number = Math.sin(elapsed * 0.25) * 1.5;
                     var lz:Number = (BRYANT_MIN_Z + BRYANT_MAX_Z) * 0.5;
                     desiredPos.set(BRYANT_MIN_X + 18.0, BRYANT_TOP + 1.7, lz + swayBP);

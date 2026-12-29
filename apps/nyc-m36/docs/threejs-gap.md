@@ -171,7 +171,8 @@
 | **25** ✅ | 控制与相机 | 4 模式（走/车/自行车/直升机）+ 3 跟随 + 8 场景 = 11 机位 + 传送 9 处 + orbit 参数 + 参考键位（1–0, V, M, H, N, B）+ `Traffic.setPlayerEntity` 离散玩家；放样玩家模型 / 手柄触屏 → §4 | 23, 24 |
 | **26** ✅ | UI/地图/加载 | `NycPlaces` + `NycMap`（288×184 卡：缓存位图 / 路线 / 航点 / 地标点 / FOV 锥 / 箭头；全屏模态：缩放 / 平移 / 点击传送 / 搜索 / 比例尺 / 罗盘）+ `NycHud`（品牌 + fps / 工具条 + 传送 popover / 街牌 / 按键提示 / 模式黄标 / 速度表 + 相机 popover）；引擎阶段五百零四修 `MouseEvent.buttonDown`；无数据图层 / 沿路街名 / 地标标签 → §4 | 25 |
 | **27** ✅ | 音频 | `AudioSynth`（PCM 预烤：风床 2×8 s / 排气 3 机型 rpm 档位表 / 机械 / 旋翼 / 涡轮 / 棘轮 / 链条 / 警笛 wail 5 s + yelp 1 s / 脚步 8 / 人声 6×4 / 喇叭 3 / 碰撞 3×3 / 信号 tick+walk）+ `CityAudio`（10 Hz tick、池 `{8,2,8}` + 风床 2、距离淡出 + 声像、碰撞 / 脚步 / 交谈 / 信号 / AI 喇叭事件、`B` 鸣笛）+ `Traffic.onCollision/vehicles()`、`Crowd.onCollision`；无变调 / 多普勒 / 遮挡射线 → §4 | — |
-| **28** ✅（基础层） | 全岛数据与地标 | 二进制 `island.bin`（37,352 楼 / 70,680 树 / 530 地铁口 / 39 陆地环 / 2,691 街区 / 170 公园 / 69 码头 / 36 地标数据 / 4 桥数据）+ `CityIsland`（水面 / 陆地 / 街区 / 公园 / Central Park / 码头 / 外岛楼 / 树 / 地铁口）+ 距离 + 视锥剔除；11 地标模型 / 桥 / 园路 / 码头细节 / 外岛街具 → §4 | 21（否则放不下） |
+| **28** ✅（基础层） | 全岛数据与地标 | 二进制 `island.bin`（37,352 楼 / 70,680 树 / 530 地铁口 / 39 陆地环 / 2,691 街区 / 170 公园 / 69 码头 / 36 地标数据 / 4 桥数据）+ `CityIsland`（水面 / 陆地 / 街区 / 公园 / Central Park / 码头 / 外岛楼 / 树 / 地铁口）+ 距离 + 视锥剔除；11 地标模型 / 4 东河桥已在批 29 落地；园路 / 码头细节 / 外岛街具 → §4 | 21（否则放不下） |
+| **29** ✅ | Midtown 地标 + East River 桥 | `island.bin` 地标 / 桥记录追加 UTF 名称；`CityLandmarks`（11 个手工模型：ESB / Chrysler / One Vanderbilt / GCT+MetLife / Bryant Park & NYPL / One Times Square / 30 Rock / Citigroup / Flatiron / Seagram / One WTC；227 parts / 26 meshes / 18 材质）+ 12 个保留地隐藏 17 栋调查楼壳；`CityBridges`（Queensboro 悬臂 / Williamsburg + Manhattan 悬索 / Brooklyn 哥特，18,303 parts / 13 meshes）；`CityGeo.addBeam`；Bryant Park 机位改用模型草坪实界；外桥 GWB / Verrazzano、桥面交通、其余 §4 | 28 |
 
 **批次 19 完成记录（2026-12-28）**：地铁口 135/136（`subwaySites()` 逐字移植 + 7 网格 + `subwayAtlas`）、热狗车 9/9（`createFoodCartParts` 逐件 + `cartMenu`）、树池 + 篦子（`grate()`）、消防栓 `addCyl` 规格；静态网格 57 → 86 / 原生材质 58 → 79。顺带修掉引擎侧 D3D12 常量区域预算 512 → 1024（as3compiler 阶段五百零三，v0.4.485）。两处可见差异：参考的篦子环本来就被土箱盖住（同 y 保留）；我们的公园草坪铺到环边 ⇒ Bryant Park 内 1 个入口的楼梯井渐变被草压住（公园细节归 21/28 批）。
 
@@ -205,6 +206,34 @@ web 17.03 MB / 79.0 s PASS（25 行 / 5.0 s），`regress-b17` 3/3。剩余：11
 sites / 长椅花池、码头棚屋、borough 道路/高速/街具、外岛 1 km + 店面 + party wall、树 3 级 LOD/树干、外岛阴影、地图岛层
 数据图层 → §4。
 
+**批次 29 完成记录（2026-12-29）**：Midtown 地标与 East River 桥落地（设计 D355–D360）。
+`tools/gen-nyc.cjs` 在 36 条地标与 4 条桥记录后追加 UTF 名称（u16 BE 长度 + UTF-8），`island.bin` 3,876,162 B；
+`CityIsland` 用 `ba.readUTF()` 读名，`landmarks` / `bridges` 直接按名键控。新 `CityLandmarks.as`（1159 行）：
+12 个保留矩形 `RESERVES` + `isReserved`；11 个模型逐 part 移植参考 `landmarks.js`（part 记录 box / cyl /
+sph / discz / wedge / prism / torus / billboard quad；原语 `_emitCyl/_emitDiscZ/_emitWedgeZ/_emitPrismY/_emitTorus`，
+`fitToSite` 等价 `_addParts`：height / stretch / horizontal / offset，GCT + MetLife 并集、Bryant 取最像的街区柜
+283.8×141.8、Seagram [-14,0]、OWTC 水平 1.27 / 高 541）；按材质合并 18 个 `MeshStandardMaterial` + 1 个
+`MeshBasicMaterial` 信标；One Times Square 广告牌复用 `city.billboards` 5 种；227 parts / 26 meshes。
+`CityBuilder` 在立面 / 屋顶细节 / 接触阴影 / 广告牌 / 冠顶五路跳过 `isReserved` 的 17 栋调查楼壳（建筑三角形
+55,860 → 55,477），`CityIsland` 跳 2 栋外区保留地（33,969 → 33,967）。新 `CityBridges.as`（877 行）：
+四座东河桥按 `city-config.js` 常量（长 1720/2040/1700/1480、deckY 41/41/41/38、塔高 107/102/98/84、
+宽 27/36/37/26、边跨 182/220/284、锚碇 34/34/40 × 10/10/14）与 `GEO.bridges` 的 `a/dir`；`shoreCrossing`
+沿曼哈顿岸环求桥塔基准；`createBeamSet.beam` 的基向量（X 沿杆、Y 厚度 a、Z 宽 b、ref 回退 +Y / ±X）用
+`_beamX` 原样复现（6 quad/杆），`block` 走 `CityGeo.addBox` + yaw；桥面 `makeDeckProfile`（坡比 0.95/0.86/0.84）、
+桁架、车道、吊索（5 m 间距）、项链灯（9 m）、桥塔（Queensboro 钢腿 + X 撑 / Williamsburg 铆接格构 /
+Manhattan 钢门拱 / Brooklyn 花岗岩双哥特拱）、锚碇、Brooklyn 斜拉索 + 中央高架步道；18,303 parts / 13 meshes /
+9 材质（桥不投影）。`CityGeo.as` 新增 `addBeam`（任意两点定向盒）。`Cameras.as` 的 Bryant Park 机位常量改为
+NYPL 模型草坪的实界（−277.5..−134.2 × 26.8..140.2，顶 1.47），去掉批 25 的城市公园环 fallback（旧机位在
+公园小亭子里，视线被近墙挡住）。验证：原生日志 `[CityLandmarks] models 11 parts 227 meshes 26`、
+`[CityBridges] east river bridges 4 parts 18303 meshes 13`、`CityIsland … buildings 33967 … native materials 114`
+（87 + 地标 18 + 桥 9 − 共享?）；512 帧 `p50 28 p95 29 p99 71 max 1675 rss 2183 MB gcmax 78 gcshare 0.5 %`
+（街 36 / 俯瞰 34 / 河岸 42 fps）；截图 `temp/b29fin.png`、`b29fa2.png`（5th Ave 白柱 NYPL / ESB 方向）、
+`b29dr2.png`（俯瞰 ESB / Chrysler / One Vanderbilt）、`b29bp3.png`（Bryant Park）、`temp/b29qb2.png`（Queensboro）、
+`b29lb2.png`（曼哈顿下城 + Manhattan / Brooklyn / Williamsburg 桥 + OWTC）；临时改机位仅用于验证，已还原。
+web 17.23 MB / 77.4 s，`verify-web --only nyc-m36 --shots` PASS（27 行 / 1258×702 / 5.5 s / 297 KB）；
+`regress-b17` 14/15（`compute-m43` 为 /Error/ 正则假红，exit 0）。未做：外桥 GWB / Verrazzano、桥上交通 /
+行人、地标专属 TSL 材质（纯色近似）、桥锚碇真实拱券与雕饰、外岛阴影 / LOD 等 → §4。
+
 **批次 24 完成记录（2026-12-29）**：行人系统全线落地（设计 D330–D334）。新文件 `PedNav.as`（2 m 栅格 `901×1226`，`_bld`/`_blk` 两张 `Vector.<int>` + 公园环，`blockAt/blockedAt/parkAt/onSidewalk/walkable/groundAt`）、`Ped.as`（状态记录）、`PedRoutes.as`（`along` 内缩 1.7/2.8 m、`across` 信号路口、`links` 32 m/0.2/20 m、`next(4 args)` 目标加权、`detour` 9 列 DP 条带）、`PedRig.as`（2775 行：15 骨、`GAIT_*`/`IDLE_*` 逐字、足部 IK、空中段、`personAppearance` 12 浮点打包、`PRONE_RISE`/`SUPINE_RISE`）、`PedRender.as`（16 近 / 6 远盒体 + 共享材质，`iColor` + `iRot` 通道）、`Ragdoll.as`（1134 行：`MASS/RADIUS/RIGID/RANGE/JOINT_*`、`SUBSTEP 1/120`、`ITERATIONS 4`、`TONE 14`、`SOFT_*`、`step(dt, nav, movers)`）、`PedMover.as` + `VehShape.as`（`BODY_SPECS` 盒体替代 8 cm 高度场）、`Crowd.as`（重写 2078 行：全程 port `pedestrian-system.js`）。基础设施：`CityNative.VS_INSTANCED_COLOR_ROT`（`iRot` @6）、`CityNativeSet.mirror(..., rot)`、`CityNative.addTree` 按 `iRot` 属性挑变体、`DynMesh` 的 `iRot` 流与 `partAt`、`TRoadNode.walkers/curb`、`Traffic` 的 `walkOn/mayCross/pedestrianOn/pedsOut/fallenGap/gatherMovers/feelFallen` + 宿主访问器（`crowd` 字段）、`NycM36` 改 `new Crowd(d, _traffic)`。验证：原生 512 帧 `p50 17 p95 17 p99 18–20 over17ms 7–22`、`gcshare 0–0.2 %`、`rss 689–708 MB`；日志 `200 cars + 12 buses, 480 pedestrians`、`72 materials native (lit + unlit)`；街景 `temp/b24d-crop.png` / `temp/b24g-crop.png`；临时 DBG（已撤回）驾驶全油门撞人 `temp/nyc-b24e.log`：f=600 `fallen=1` → 躺 ~7 s → f=1080 `fallen=0`，车辆按 `fallenGap` 刹停；web 12.74 MB / 66.7 s，`verify-web` PASS（59.5 fps）；`regress-b17` 3/3。放样人体、性别/发型 morph、长发壳、手指、袖口裁线、行人影子（`maskShadowNode`）、撞击火花（`setHitListener`）、撞击回弹只沿车向、建筑刚性碰撞体、`canDodge` 未带 `shift`、`pedGround` 每帧函数对象记入 §4。
 
 ---
@@ -234,7 +263,7 @@ sites / 长椅花池、码头棚屋、borough 道路/高速/街具、外岛 1 km
 | 音频 `load` / 换挡瞬态、小设备池 `{6,1,5}`、`localStorage['nyc-sound']` | 引擎状态用速度 6 档齿比；硬件并发 / 指针粗粒度查询缺失（固定 `{8,2,8}`）；运行期无 localStorage（默认关，面板 `Ambience` 开关） |
 | 真实屏幕空间反射（SSR） | 我们有平面反射 + 4 面探针；SSR 作为可选增强可另排 |
 | 精确两级联阴影（2×2048） | 当前单张 2048 R32F；级联需第二张 RT 与 FS 选择逻辑，另排 |
-| 广场长椅 / 花池（`addBench`/`addPlanter`） | 只被广场与公园系统调用；矩形 / 草坪数据来自 `city-grid.js` 的 `pavedPlazaRects` 与 `landmarks.js` 的 `bryantParkLawn`，本 fixture 没有，随广场几何与地标归批次 28 |
+| 广场长椅 / 花池（`addBench`/`addPlanter`） | 29 批已落 `landmarks.js` 的 Bryant Park 草坪盒与 11 地标，但 `city-grid.js` 的 `pavedPlazaRects` 仍未写进 fixture；长椅 / 花池尚无可调用矩形表，留待广场数据批次 |
 | 铸铁路灯的影子代理（`shadowStandIn`） | `CityShadow._drawCasters` 先判 `visible`，没有代理网格通道；铸铁路灯改为不投影 |
 | canyon 天空 AO（`aoNode = canyonSkyAONode()`） | 立面是位图贴图 `MeshStandardMaterial`，没有 `aoNode` 通道；按世界高度 0–68 m 与中央公园掩码的 `smoothstep` 需逐像素世界坐标（批 21 登记） |
 | 立面逐像素细节（室内视差 `evaluateApartmentInterior`、远景聚簇亮窗 `distantWindowLight`、转角石垛 1.2 m / 女儿墙 0.32 m 压顶 / 按米对齐开间） | TSL 片元计算；本渲染器立面只读两张 256×512 位图，按 2 开间 × 6/4 层平铺（批 21 登记） |
@@ -249,18 +278,20 @@ sites / 长椅花池、码头棚屋、borough 道路/高速/街具、外岛 1 km
 | 90 m proxy LOD、车底接触阴影平面、碰撞火花 | 无代理网格通道 / 无粒子系统；23 批车辆始终画全细节，阴影走 `CityShadow` 实例化遮挡（批 23 登记） |
 | 高速车流（滨河高速 4 车道 × 2 条，每 24–74 m 一辆，IDM） | 本 fixture 只有中城网格，没有高速数据；随第 28 批全岛数据（`boroughs.js` 高速）一起做 |
 | 放样玩家车身（出租放样壳 + 车门贴花 + 车牌、单车车架与圆环轮对 / 轮辐、直升机放样机身与旋翼扫掠模糊 / 运动 uniform、头盔曲面） | 本 kit 无放样几何（出租 / 直升机的目标就是 `createLoftedCarMaterial` 与 `helicopter.js` 轮廓放样）与圆环几何；25 批用 `PlayerRender` 盒批（`SHAPE_TAPER` 座舱、`SHAPE_CYL_X` 轮、4 片旋翼 2 交叉盒）+ `PedRig.ride` 骑手重建，外观与 AI 车队同口径（批 25 登记） |
-| 场景机位的草坪 / 地标数据（`bryantParkLawn`、观景点机位走 `landmarks.js`） | 本 app 没有 `landmarks.js` 数据；25 批 `Cameras` 的 Bryant Park 机位用 fixture 公园环（x −292.9..−10.6、z 15.3..153.7、顶 0.19）推导草坪盒，其它场景机位按参考常量（批 25 登记） |
+| 场景机位的草坪 / 地标数据（`bryantParkLawn`、观景点机位走 `landmarks.js`） | 29 批已完成：`Cameras` 的 Bryant Park 机位改用 NYPL 模型草坪实界（−277.5..−134.2 × 26.8..140.2，顶 1.47），其余机位仍按参考常量（批 25 登记，批 29 更新） |
 | `feelFallen()` 对离散玩家实体的冲量写回 | 离散玩家实体在 `Controllers`（不是 `Traffic._driveV`），`Traffic` 只读其位置 / 速度；被倒地行人撞到的冲量不写回（批 25 登记） |
 | 双指捏合与手柄输入（`Cameras.pinch` / `applyGamepadInput`） | 平台无多点触控事件与 Gamepad 后端；`pinch(previous, distance)` 方法已就位但无人调用，手柄整段不移植（批 25 登记） |
 | 地图无数据图层：曼哈顿海岸线 / 码头 / 外区（boroughs、NJ / Brooklyn / Queens 陆地、滨河高速、桥）、地标琥珀色地块、区域 / 区名水印、中央公园草坪・园路・池塘 | 本 fixture 只有中城窗口（`meta.window [-900,-1500,900,950]`）；`NycMap` 以 `MAP.land` 整块铺底 + 5 个公园环 + 354 街区 + 15 大道 / 32 横街 + 3,384 栋楼轮廓绘制，随第 28 批全岛数据（批 26 登记） |
 | 沿路街名标注（`drawRoadLabels`，参考 2846 项锚点表）与全屏地图地标短名标签 | 该表即图层本身，fixture 没有；名称改在街牌 / 悬停行 / 搜索结果中呈现，全屏地图地标只画圆点（批 26 登记） |
 | HUD 视觉细节：`backdrop-filter` 模糊 / `feTurbulence` 噪点 / 内阴影 / 文本阴影 / 两条舞台暗角、弹层缩放入场与 `rise-in`、悬停与按压过渡、tooltip、`:focus-visible`；`Inter` 字体（用 Segoe UI，600–800 权重塌到 bold）；文字 alpha 预混成实色（TextField 无字形 alpha）；`text-overflow: ellipsis`（超长名称撑宽而非截断）；未激活时间按钮保留 13 px 标签；无响应式断点（1240/1080/820/620）与触屏布局；品牌行无 GitHub 链接；高度无千分位（批 26 登记） | 展示层缺对应能力 / 刻意简化；小地图圆角用四个角盖近似 `clip`（本运行期无 mask 对象），FOV 锥用预烤 128 px 楔形位图代替径向渐变，`+ - C F` 控制键为文字键帽代替 SVG 图标（批 26 登记） |
 | 地图搜索的高亮形状（参考按每条街的实际折线段高亮，我们画中心直线）与全地图拖动不夹边（我们夹在窗口半幅，传送点夹在窗口内缩 12 m） | fixture 道路是直线记录（`a` = x 或 z + extents），没有参考的折线段表（批 26 登记） |
-| 全岛 11 个手工地标签名模型（ESB / Chrysler / One Vanderbilt / GCT / MetLife / NYPL / One Times Square / 30 Rock / Citigroup / Seagram / Flatiron / One WTC / NYSE 等） | `island.bin` 已带 `landmarks` 36 条（x/z/w/d/h + 环）但 `CityIsland` 只把其足迹当普通楼体量（几何未按参考 `landmarks.js` 逐栋塑形；地标保留地 / 屋顶冠 / 尖顶 / 钟面 / 立面专属材质未做）。第 28 批登记（§3 批 28 基础层） |
-| 全岛 4 座桥（Queensboro / Williamsburg / Manhattan / Brooklyn）与 6 桥完全体 | `island.bin` 有每桥 `a/mid/dir` 数据；桥面、桁架、悬索、桥塔、引桥与桥上交通未建；参考的 6 桥（另含 Brooklyn/Manhattan 等）与 tram 未做 |
+| 地标专属 TSL 材质与细节（`createPreWarBuildingMaterial` / `createCurtainWallMaterial` / `createChryslerCrownMaterial` / `createBillboardMaterial` 的地标变体、钟面 / 雕饰 / 玻璃幕墙区分） | 29 批的 11 个模型按参考 part 几何逐件重建，但材质用纯色 `MeshStandardMaterial`（18 种）+ 1 个信标 `MeshBasicMaterial`，没有 TSL 立面窗格 / 金属渐变着色器；Chrysler 王冠 / 建筑玻璃只是颜色 + 金属度近似（批 29 登记） |
+| 其余 25 条地标记录（NYSE / Woolworth / Bank of America 等）与 11 个手工模型之外的细节 | 参考 `landmarks.js` 只手工建 11 栋；29 批照参考只做这 11 栋（保留矩形之外仍按调查楼壳绘制），其余 25 条记录作为数据与地图锚点，不做额外模型 |
+| 外桥与桥上交通：GWB / Verrazzano（`OUTER_BRIDGES` 2 座）、桥面车道 / 车辆 / 行人 / tram、桥体 collider | 29 批只做参考 `EAST_RIVER_BRIDGES` 4 座东河桥的静态几何（18,303 parts / 13 meshes）；`OUTER_BRIDGES` 未建；桥面不接 `Traffic` / `Crowd` / `Colliders`，无车流与行人（批 29 登记） |
+| 桥梁细节：锚碇真实拱券 / 雕饰、Queensboro 塔顶 finial / 桥面细节、桥上灯柱实灯、悬索曲线 / 吊索 LOD | 29 批锚碇用台阶盒 + 盲拱面板近似，桥塔与索几何按参考常量重建但无装饰网格；桥灯用自发光小盒，不投光；18,303 根杆 / 块静态合并成 13 个 mesh，无实例化 / LOD（批 29 登记）；p50 23 → 28 ms 的增量主要来自桥体（设计 D359） |
 | Central Park 细节：drives / paths / sites / 园路、水体细节、长椅、花池、公园树 | `island.bin` 仅 Central Park outline / lawns / water（按参考 data 子集）；drives / paths / sites 表未写入（`gen-nyc.cjs` 未导出），长椅 / 花池依赖 `landmarks.js` 矩形与 `city-grid.js` 草坪数据；公园内部树木不来自行道树数据集（树的 3 级 LOD / 树干 / 树皮 / 叶图集也缺） |
 | 码头细节（69 码头的棚屋 / 裙房 / 岸壁）与滨水设施 | `CityIsland` 只画码头甲板四边形（0.02）；棚屋建筑、栏杆、灯、渡轮码头与岸壁几何未建 |
 | 外岛 /  borough 道路、标线、高速（FDR / West Side Hwy）、22 大道 / 132 街、2,691 街区路面细节 | `island.bin` 只带 blocks / parks / 水陆环与建筑树木；道路折线 / 标线 / 高速车流 / 外岛街具（信号杆、路灯、消防栓、地铁口完整 7 件套、热狗车、树池）与外岛建筑店面 / party wall / 屋顶细节 / 1 km 网格均归后续批次（参考 `boroughs.js` / `highways.js`） |
 | 外岛建筑 / 树阴影与完整 LOD | `BLD_SHADOW = 0`：岛层不进 `CityShadow`（阴影 RT 仅覆盖玩家约 300 m，参考用 shadow proxy 网格切 500 m 格）；外岛建筑 2 km 单 LOD（参考 1 km 单元 + 店面桶 + 遮挡）；外侧树静态合并（无参考的 3 级细节：twig/branch/canopy LOD、树皮管、3 tile 叶图集，只有 9 个交叉叶卡）；外岛地铁口为井口 + 3 面绿框（非 7 件套细节） |
 | 全屏地图岛层数据图层（海岸线 / 码头 / 外区 / 桥 / 中央公园园路・池塘 / 地标地块） | `NycMap` 仍以批 26 的中城窗口底图绘制（`MAP.land` 整块 + 5 公园环 + 354 街区）；`island.bin` 的 landRings / piers / bridges / centralPark 数据已就位但未接入地图绘制（第 28 批登记） |
-| 引擎 D3D12 程序池 / 常量预算仍有余量但无按需分级 | 阶段五百零五把程序池 96 → 256、常量区域 1024 → 2048；若再加外岛街具 / 桥 / 地标（更多材质与网格），需按参考的 `scene-culling` 思路做实例化 + LOD，或继续扩池并实测 |
+| 引擎 D3D12 程序池 / 常量预算与桥 / 地标无按需分级 | 阶段五百零五把程序池 96 → 256、常量区域 1024 → 2048；29 批地标 / 桥再加 27 个原生材质到 **114**，程序池仍够（p50 28 / p99 71 ms），但桥 18,303 杆 / 地标 227 parts 是静态合并、无实例化 / LOD（参考每材质一个 `InstancedMesh` + `scene-culling`）；若继续加外岛街具 / 桥 / 地标，优先做实例化 + LOD 或继续扩池并实测（批 29 登记） |

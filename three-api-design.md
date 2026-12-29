@@ -6756,3 +6756,86 @@ Central Park 湖上会出重叠和翻出多边形的三角形；新增 `addFlatP
 2.3×3.4 + 3 面绿框（远处近似；完整 7 件套仅窗口内）。不做（§4）：11 个手工地标模型（36 地标数据已写进 binary）、
 4 桥实体、Central Park drives/paths/sites/长椅花池、码头棚屋、borough 道路/高速/街具、外岛 1 km + 店面/party wall、
 树 3 级 LOD/树干/图集、外岛阴影、地图岛层图层。
+
+
+### 53.20 批次 29（2026-12-29）：Midtown 地标与 East River 桥
+
+**D355 地标 / 桥名称写进 NYI1 二进制。** 参考 `GEO.landmarks` 是 `{name:{x,z,w,d,h,ring}}`、`GEO.bridges` 是
+`{name:{a,mid,dir}}`，模型按名查表；批 28 的 `island.bin` 只有匿名数组，AS 侧只能按索引对。本批在
+`tools/gen-nyc.cjs` 加 `str(s)`（u16 **BE** 长度 + UTF-8，与现有大端读法一致）：在 36 条地标记录的
+`x,z,w,d,h,ring` 之后写名，在 4 条桥记录的 `ax,az,mx,mz,dx,dz` 之后写名；`CityIsland.load` 对应位置
+用 `ba.readUTF()`（运行时的 `readUTF` 读 u16 大端长度 + UTF-8，与写端同口径），`landmarks` /
+`bridges` 改为按名键控。`island.bin` 3,875,364 → **3,876,162 B**；`city.json` 不变。旧 `city.json` 中的
+调查楼壳（含 12 个地标保留地）**不删**：几何隐藏、碰撞与地图保留。
+
+**D356 地标 = 11 个 part-list 模型 + `fitToSite` 等价，保留地名单隐藏调查楼壳。** `CityLandmarks.as` 的形状：
+`public static const RESERVES:Array` 12 条 `[x0,z0,x1,z1]`（ESB / Chrysler / One Vanderbilt / GCT / MetLife /
+NYPL+Bryant / One Times Square / 30 Rock / Citigroup / Flatiron / Seagram / One WTC），`isReserved(x0,z0,x1,z1)`
+做 XZ AABB 相交测试；`build(city, geo)` 用与参考 `fitToSite([group], site, c0, {height, stretch, horizontal, offset})`
+等价的 `_addParts(parts, site, baseY, opts)`：先按 bbox 中心平移到原点、按 `horizontal` / `height` /
+`stretch` 缩放（stretch 分别量 X 与 Z，height 强制整组目标高），再挪到场地中心与 `SIDEWALK_Y`。11 个模型的
+part 记录（box / cyl / sph / discz / wedge / prism / torus / billboard quad）逐项来自 `landmarks.js`，原语在
+`CityLandmarks` 内用 `CityGeo.addBox/addCyl/addTri/addQuadUV/addDome/addBeam` 等实现（`_emitCyl` 支持上下半径、
+`_emitDiscZ` / `_emitWedgeZ` / `_emitPrismY` / `_emitTorus` 为本地 helper）。场地：
+`site(name)` 从 `GEO.landmarks` 取 `[x,z,w,d]`；GCT = GCT + MetLife 并集；Bryant Park = `blockSite("Bryant Park")`
+等价（保留 `blocks` 里 name 含 Bryant Park 且非 median 的最大面积环，内缩 9.2 m ⇒ 283.8×141.8，中心约
+(−154.5, 83.5)）；Seagram 用 `[-14, 0]` 偏移；OWTC `horizontal 1.27 / height 541`。材质按语义合并成
+18 个 `MeshStandardMaterial`（stone / marble / silver / bronze / trim / steel / crown / dark / copper / flood /
+beacon / lawn / water / pond / red / gold / fin / ball；`marble` 0xe6e0d4 与 `trim` 0xdad0bc 与参考
+`landmarkMarbleStoneMat` / `limestoneTrimMat` 常量相同）+ 信标 `MeshBasicMaterial`；One Times Square 的
+广告牌四边形走 `_quadBbL` 复用 `city.billboards` 的 5 种材质。合并结果 **11 模型 / 227 parts / 26 meshes**。
+`CityBuilder` 在 `buildContactShadow` / `buildBuildings` 主循环 / 屋顶循环 / `buildBillboards` / `buildCrown`
+五处按 `isReserved` 跳过 17 栋调查楼壳（建筑三角形 55,860 → 55,477）；`CityIsland._buildBuildings` 同样
+跳过 2 栋外区保留地（33,969 → 33,967）。`Colliders` / `PedNav` / 地图仍用 fixture 的原始楼矩形，不改数据、
+不重生成 `city.json`。地标组直接挂到 `CityIsland` 根组，不进 per-cell 剔除（固定 26 个材质块；岛层 cell
+预算不变），模型 `castShadow=true`（主阴影 pass 只覆盖中城 300 m）。
+
+**D357 桥 = 4 座东河桥按 `EAST_RIVER_BRIDGES` 常量逐件重建，`createBeamSet` 基向量逐位复现。**
+`CityBridges.build(city, geo)` 建 `queensboro` / `williamsburg` / `manhattan` / `brooklyn`：长度
+1720/2040/1700/1480、deckY 41/41/41/38、塔高 107/102/98/84、宽 27/36/37/26、边跨 182/220/284、锚碇
+34/34/40 × 10/10/14（参考 `city-config.js`）；桥中点与方向从 `GEO.bridges` 的 `a` / `dir` 读（`mid` 留在
+数据里未单独使用）。桥塔基准不是 `mid`，而是 `_shoreCrossing`：沿 Manhattan 陆地环找桥轴与岸线交会后
+沿桥向进入水面的第一点，再按 `shore + offset` 布塔（Queensboro 4 墩 `shore−60, +300, +480, +780`；
+Williamsburg `shore+30, +488`；Manhattan `shore+25, +448`；Brooklyn `shore+20, +486`）。
+`createBeamSet.beam(ax,ay,az,bx,by,bz,a,b,ref?) → 6 quad` 的基向量照抄：X = normalize(B−A)、
+`right = normalize(cross(+Y, X))`、`up = cross(X, right)`，`ref` 给定时 right 取 `cross(X, ref)` 归一；
+顶点 = `A/B ± up·a/2 ± right·b/2`；AS 侧 `_beamX(mat, A, B, a, b, ux, uz)` 在 XZ 平面构造同一基，
+每根杆 6 个 quad 一次并入材质 `CityGeo`。`block` = `addBox(cx,cy,cz,sx,sy,sz,yaw)`（yaw 由桥向算）。
+`makeDeckProfile` 给每段桥面 y（坡比 0.95/0.86/0.84，跨中缓，岸边接引桥），`_buildDeck` 画桥面 + 两侧
+桁架 + 斜撑 + 桥面车道分界 + 桥墩 + 每 3 段灯柱；`_cables` 画 3 段悬索（14/36/14）、5 m 吊索、外侧索
+每 9 m 项链灯（emissive 1.4）；`_anchorage` 用台阶盒 + 盲拱面板；`_brooklyn` 另加 11 根/侧斜拉索与
+高架步道；`_queensboro` 为悬臂双塔 X 撑 + 中央塔框；`_manhattan` 为门式拱塔 + 拱肋；`_brooklyn` 为
+花岗岩双哥特拱塔（台阶肩 / 壁柱 / 线脚 / 檐口）。材质 9 种：deck 0x5c5c5e、pier 0x8c8780、granite 0xa3967d、
+lamp 0xf0e6cc、necklace 0xfff2d8、queensboro 0x9a9890、williamsburg 0x9a473d、manhattan 0x8099ad、
+brooklyn 0xa89980。合并结果 **4 桥 / 18,303 parts / 13 meshes**；`castShadow=false`；无 traffic / 行人 /
+collider，桥面是静态几何。`_setFrame` 初版误从 `spec["len"]` 取长（无此键 ⇒ `_L=1`，全桥塌成 ~2 m），
+改为在 `_suspension/_brooklyn/_queensboro` 显式传长后恢复 18,303 parts。
+
+**D358 Bryant Park 机位改用模型草坪实界。** 参考 `cameras.js` 的 `bryantPark` 直接量 `bryantParkLawn`——
+那是 `landmarks.js` 建完并 `fitToSite(stretch)` 后 `Box3().setFromObject(lawn)` 的结果（草坪盒
+`BoxGeometry(38, 0.28, 48)` 在 `(-13, 0.92, 0)`，模型本地坐标），所以它不是 fixture 的公园环。29 批
+把 `Cameras` 的 `BRYANT_MIN_X/MAX_X/MIN_Z/MAX_Z/TOP` 改成实界 **−277.5 / −134.2 / 26.8 / 140.2 / 1.47**，
+其余公式 `pos=(minX+18, top+1.7, lz+sway)`、`look=(maxX+260, 70, lz−60)` 不动；旧的城市公园环近似
+（−292.9..−10.6 × 15.3..153.7、顶 0.19）让相机落在模型小亭子里。`CityLandmarks` 的 `stretch` 拟合与
+参考同公式，因此该盒与参考数值一致（误差来自保留街区柜取整）。
+
+**D359 预算与性能代价：静态合并、无 LOD 的桥体是主成本。** 新增 27 个原生材质（地标 18 + 桥 9）
+使 native materials 87 → **114**；程序池 256（D353）仍够，无 LRU 驱逐 / 设备丢失。512 帧
+`ASC_FRAME_STATS=1`：**p50 28 / p95 29 / p99 71 / max 1675 ms**、`rss 2183 MB gcmax 78 gcshare 0.5 %`
+（批 28 基线 p50 23–24 / p99 30；增量 ≈ 5 ms，桥 18,303 parts 合并成 13 个 mesh 仍是全量提交，
+街景 36 fps / 俯瞰 34 fps / 河岸 42 fps）。没有为这 18k 杆做实例化或 LOD：参考用每材质一个
+`InstancedMesh`（`createBeamSet`），本 app 走静态合并；桥面长度 1.5–2 km，全部落在视锥里时 13 个
+合并 mesh 全量提交——这是下一步若需要回 24 ms 的优先项（登记 §4）。
+
+**D360 验证与范围边界。** 原生日志 `[CityLandmarks] models 11 parts 227 meshes 26`、
+`[CityBridges] east river bridges 4 parts 18303 meshes 13`、`CityIsland … cells 23 buildings 33967
+trees 67045 meshes 319 native materials 114 ms(load 2054, build 940)`；原生构建 EXIT 0（2 条既有警告）。
+截图：`temp/b29fin.png`（街景）、`temp/b29fa2.png`（第五大道 NYPL 柱廊 / 远处 ESB）、`temp/b29cg.png`、
+`temp/b29bp3.png`（Bryant Park）、`temp/b29dr2.png`（俯瞰 ESB / Chrysler / One Vanderbilt）、
+`temp/b29qb2.png`（Queensboro）、`temp/b29lb2.png`（下城 + Manhattan / Brooklyn / Williamsburg + OWTC）；
+验证用临时机位已还原（`Cameras.PRESETS` 11 项不变）。web `build-web --only nyc-m36 --jobs 1` →
+17.23 MB / 77.4 s，`verify-web --only nyc-m36 --shots` PASS（27 行 / 1258×702 / 5.5 s / 297 KB）；
+`temp/regress-b17.cjs` 14/15（`compute-m43` 为 `/Error/` 正则对 PASS 行假红，exit 0）。未做（§4）：
+`OUTER_BRIDGES`（GWB / Verrazzano）、桥上交通 / 行人 / collider、地标专属 TSL 材质（纯色近似）、
+锚碇真实拱券 / 雕饰、桥灯实光、桥体实例化 / LOD、Central Park 细节、码头棚屋、borough 道路 / 高速 /
+街具、外岛阴影、地图岛层。

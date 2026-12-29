@@ -205,7 +205,8 @@ package city
                 var ld:Number = ba.readFloat();
                 var lh:Number = ba.readFloat();
                 var lr:Array = _rRing(ba);
-                landmarks["l" + i] = { x: lx, z: lz, w: lw, d: ld, h: lh, ring: lr };
+                var lname:String = ba.readUTF();
+                landmarks[lname] = { x: lx, z: lz, w: lw, d: ld, h: lh, ring: lr };
             }
             var nbr:int = ba.readInt();
             var bridges:Object = {};
@@ -217,11 +218,12 @@ package city
                 var mz:Number = ba.readFloat();
                 var dx:Number = ba.readFloat();
                 var dz:Number = ba.readFloat();
-                bridges["b" + i] = { a: [ax, az], mid: [mx, mz], dir: [dx, dz] };
+                var bname:String = ba.readUTF();
+                bridges[bname] = { a: [ax, az], mid: [mx, mz], dir: [dx, dz] };
             }
 
             _geo = { blocks: blocks, parks: parks, centralPark: cp, piers: piers,
-                     landmarks: landmarks, bridges: bridges };
+                     landmarks: landmarks, bridges: bridges, land: _land };
             _data = { buildings: buildings, trees: trees, subway: subway };
         }
 
@@ -248,6 +250,14 @@ package city
             _buildBuildings(city);
             _buildTrees(city);
             _buildSubway(city);
+
+            // Batch 29: the eleven Midtown landmark models and the four East River
+            // bridges. Both are outside the per-cell cull records on purpose:
+            // they are a fixed, small set of merged material chunks.
+            var lm:Group = new CityLandmarks().build(city, _geo);
+            out.add(lm);
+            var br:Group = new CityBridges().build(city, _geo);
+            out.add(br);
 
             trace("[CityIsland] buildings " + _bldBuilt + " in " + _bldCells + " cells ("
                   + _bldMeshes + " meshes), trees " + _treeBuilt + " in " + _treeMeshes
@@ -499,6 +509,8 @@ package city
                 }
                 // city.json already owns every building whose box touches the window.
                 if (minX < _winX1 && maxX > _winX0 && minZ < _winZ1 && maxZ > _winZ0) continue;
+                // Batch 29: the hand-built landmarks replace this surveyed shell.
+                if (CityLandmarks.isReserved(minX, minZ, maxX, maxZ)) continue;
 
                 var cx:Number = (minX + maxX) * 0.5;
                 var cz:Number = (minZ + maxZ) * 0.5;

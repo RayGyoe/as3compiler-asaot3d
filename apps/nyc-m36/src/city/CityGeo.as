@@ -470,6 +470,52 @@ package city
         // Open-ended n-gon prism: a tree trunk, a lamp base, anything round enough
         // at street distance. Caps are omitted on purpose (nothing looks up a trunk
         // or down a post).
+        // Batch 29: an oriented box between two world points -- bridge beams,
+        // cables and suspenders, and the landmarks' torus. `w` runs along
+        // right = cross(+Y, dir) (horizontal), `h` along cross(dir, right).
+        public function addBeam(ax:Number, ay:Number, az:Number,
+                                bx:Number, by:Number, bz:Number,
+                                w:Number, h:Number):void
+        {
+            var dx:Number = bx - ax;
+            var dy:Number = by - ay;
+            var dz:Number = bz - az;
+            var len:Number = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (len < 1e-6) return;
+            var ux:Number = dx / len, uy:Number = dy / len, uz:Number = dz / len;
+            var rx:Number = uz, ry:Number = 0, rz:Number = -ux;
+            var rl:Number = Math.sqrt(rx * rx + rz * rz);
+            if (rl < 1e-4) { rx = 1; ry = 0; rz = 0; }
+            else { rx /= rl; rz /= rl; }
+            // up2 = cross(u, right)
+            var vx:Number = uy * rz - uz * ry;
+            var vy:Number = uz * rx - ux * rz;
+            var vz:Number = ux * ry - uy * rx;
+            var hw:Number = w * 0.5, hh:Number = h * 0.5;
+            var x0:Number = ax - rx * hw - vx * hh;
+            var y0:Number = ay - ry * hw - vy * hh;
+            var z0:Number = az - rz * hw - vz * hh;
+            var x1:Number = ax + rx * hw - vx * hh;
+            var y1:Number = ay + ry * hw - vy * hh;
+            var z1:Number = az + rz * hw - vz * hh;
+            var x2:Number = ax + rx * hw + vx * hh;
+            var y2:Number = ay + ry * hw + vy * hh;
+            var z2:Number = az + rz * hw + vz * hh;
+            var x3:Number = ax - rx * hw + vx * hh;
+            var y3:Number = ay - ry * hw + vy * hh;
+            var z3:Number = az - rz * hw + vz * hh;
+            var x4:Number = x0 + dx, y4:Number = y0 + dy, z4:Number = z0 + dz;
+            var x5:Number = x1 + dx, y5:Number = y1 + dy, z5:Number = z1 + dz;
+            var x6:Number = x2 + dx, y6:Number = y2 + dy, z6:Number = z2 + dz;
+            var x7:Number = x3 + dx, y7:Number = y3 + dy, z7:Number = z3 + dz;
+            _quad(x3, y3, z3, x2, y2, z2, x6, y6, z6, x7, y7, z7, vx, vy, vz);
+            _quad(x0, y0, z0, x1, y1, z1, x5, y5, z5, x4, y4, z4, -vx, -vy, -vz);
+            _quad(x0, y0, z0, x3, y3, z3, x7, y7, z7, x4, y4, z4, -rx, -ry, -rz);
+            _quad(x1, y1, z1, x5, y5, z5, x6, y6, z6, x2, y2, z2, rx, ry, rz);
+            _quad(x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, -ux, -uy, -uz);
+            _quad(x4, y4, z4, x7, y7, z7, x6, y6, z6, x5, y5, z5, ux, uy, uz);
+        }
+
         public function addPrism(x:Number, z:Number, y0:Number, y1:Number,
                                  radius:Number, sides:int):void
         {

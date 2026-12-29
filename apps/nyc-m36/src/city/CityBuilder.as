@@ -267,6 +267,8 @@ package city
             var n:int = _data.buildingCount;
             for (i = 0; i < n; i++)
             {
+                if (CityLandmarks.isReserved(_data.minX[i], _data.minZ[i],
+                                             _data.maxX[i], _data.maxZ[i])) continue;
                 var shells:Array = (_data.buildings[i] as Object)["s"] as Array;
                 var s:int;
                 for (s = 0; s < shells.length; s++)
@@ -1455,6 +1457,8 @@ package city
             var n:int = _data.buildingCount;
             for (i = 0; i < n; i++)
             {
+                if (CityLandmarks.isReserved(_data.minX[i], _data.minZ[i],
+                                             _data.maxX[i], _data.maxZ[i])) continue;
                 var b:Object = _data.buildings[i];
                 var height:Number = Number(b["h"]);
                 var year:int = int(b["y"]);
@@ -1520,6 +1524,8 @@ package city
             var rd:int;
             for (rd = 0; rd < n; rd++)
             {
+                if (CityLandmarks.isReserved(_data.minX[rd], _data.minZ[rd],
+                                             _data.maxX[rd], _data.maxZ[rd])) continue;
                 var rb:Object = _data.buildings[rd];
                 var rh:Number = Number(rb["h"]);
                 if (rh < 6) continue;
@@ -2353,6 +2359,8 @@ package city
                 var bn:int = _data.buildingCount;
                 for (bi = 0; bi < bn; bi++)
                 {
+                    if (CityLandmarks.isReserved(_data.minX[bi], _data.minZ[bi],
+                                                 _data.maxX[bi], _data.maxZ[bi])) continue;
                     if (_data.minZ[bi] > z + 1 || _data.maxZ[bi] < z - 1) continue;
                     var face:Number = (side > 0) ? _data.minX[bi] : _data.maxX[bi];
                     var dist:Number = Math.abs(face - TS_AVE_X);
@@ -2414,6 +2422,8 @@ package city
             var count:int = _data.buildingCount;
             for (i = 0; i < count; i++)
             {
+                if (CityLandmarks.isReserved(_data.minX[i], _data.minZ[i],
+                                             _data.maxX[i], _data.maxZ[i])) continue;
                 var h:Number = Number((_data.buildings[i] as Object)["h"]);
                 var cbx:Number = (_data.minX[i] + _data.maxX[i]) * 0.5;
                 var cbz:Number = (_data.minZ[i] + _data.maxZ[i]) * 0.5;
