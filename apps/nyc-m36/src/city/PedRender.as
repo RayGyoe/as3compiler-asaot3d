@@ -114,6 +114,7 @@ package city
             mat.color.setHex(0xffffff);
             mat.roughness = 0.84;
             mat.metalness = 0.0;
+            mat.map = CityTextures.pedCloth();
 
             var i:int;
             for (i = 0; i < NEAR_PARTS; i++)

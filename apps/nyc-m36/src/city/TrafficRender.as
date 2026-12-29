@@ -59,6 +59,7 @@ package city
         private var _wheels:DynMesh;
         private var _hubs:DynMesh;
         private var _lamps:DynMesh;
+        private var _busSign:DynMesh;
 
         // BODY_SPECS (cars.js) survey numbers used by the box model.
         private static const MODELS:Object = {
@@ -134,12 +135,14 @@ package city
             paintMat.color.setHex(0xffffff);
             paintMat.roughness = 0.30;
             paintMat.metalness = 0.0;
+            paintMat.map = CityTextures.carPaint();
 
             var glassMat:MeshStandardMaterial = new MeshStandardMaterial();
             glassMat.name = "car-glass-mat";
             glassMat.color.setHex(0xffffff);
             glassMat.roughness = 0.20;
             glassMat.metalness = 0.0;
+            glassMat.map = CityTextures.carGlass();
 
             var underMat:MeshStandardMaterial = new MeshStandardMaterial();
             underMat.name = "car-under-mat";
@@ -152,6 +155,7 @@ package city
             wheelMat.color.setHex(0x0e1014);
             wheelMat.roughness = 0.88;
             wheelMat.metalness = 0.0;
+            wheelMat.map = CityTextures.tireTread();
 
             var hubMat:MeshStandardMaterial = new MeshStandardMaterial();
             hubMat.name = "car-hub-mat";
@@ -184,6 +188,15 @@ package city
             _lamps = new DynMesh(VEH * 8 + VEH + Traffic.BUS_COUNT + 16, lampsMat, "car-lamps");
             _lamps.mesh.castShadow = false;
             group.add(_lamps.mesh);
+
+            // Batch 31: MTA bus destination sign, an unlit CanvasTexture rollsign
+            var busSignMat:MeshBasicMaterial = new MeshBasicMaterial();
+            busSignMat.name = "bus-sign-mat";
+            busSignMat.color.setHex(0xffffff);
+            busSignMat.map = CityTextures.busDest();
+            _busSign = new DynMesh(Traffic.BUS_COUNT, busSignMat, "bus-sign", DynMesh.SHAPE_BOX);
+            _busSign.mesh.castShadow = false;
+            group.add(_busSign.mesh);
 
             refreshLampColours();
         }
@@ -287,6 +300,7 @@ package city
             _wheels.reset();
             _hubs.reset();
             _lamps.reset();
+            _busSign.reset();
 
             var count:int = vehs.length;
             if (count > _nDrawn) count = _nDrawn;
@@ -306,6 +320,7 @@ package city
             _wheels.commit();
             _hubs.commit();
             _lamps.commit();
+            _busSign.commit();
         }
 
         private function writeCar(v:TVeh, i:int, clock:Number):void
@@ -523,9 +538,12 @@ package city
             lampBox(lslot + 6, x, z, sy, cy, 1.05, 1.30, zr - 0.02, 0.10, 0.10, 0.05, rotY, leftOn ? _cTurn : _cOff);
             lampBox(lslot + 7, x, z, sy, cy, -1.05, 1.30, zr - 0.02, 0.10, 0.10, 0.05, rotY, rightOn ? _cTurn : _cOff);
 
-            // destination sign: front panel 1.94 x 0.27 at y 2.56 (bus.js:150-180)
-            lampBox(VEH * 8 + VEH + bidx, x, z, sy, cy, 0, 2.56, zf + 0.02, 1.94, 0.27, 0.05, rotY,
-                    signCyan ? _cSignCyan : _cSignAmber);
+            // destination sign: front panel 1.94 x 0.27 at y 2.56 (bus.js:150-180).
+            // Batch 31: the text is a CanvasTexture rollsign, so it lives in its own
+            // unlit mapped batch instead of the flat-coloured _lamps batch.
+            var swx:Number = x + (zf + 0.05) * sy;
+            var swz:Number = z + (zf + 0.05) * cy;
+            _busSign.boxAt(bidx, swx, 2.56, swz, 1.94, 0.27, 0.05, rotY);
         }
     }
 }

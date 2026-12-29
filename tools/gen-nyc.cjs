@@ -303,6 +303,8 @@ function lerpAtZ(a, b, z) {
 //   piers: ringCount i32, each ring
 //   landmarks: count i32; each x,z,w,d,h f32 + ring + name u16str
 //   bridges: count i32; each a.x,a.z,mid.x,mid.z,dir.x,dir.z f32 + name u16str
+//   avenues: count i32; each x f32, segCount i32, each {z0,z1,w f32, lanes,dir i32}
+//   streets: count i32; each n i32, z f32, runCount i32, each {x0,x1,dir,w f32}
 //   ring = pointCount i32, then x,z f32 pairs
 const ISLAND_ISLANDS = ['roosevelt', 'randalls', 'governors', 'liberty', 'millRock', 'ellis'];
 const ISLAND_BOROUGHS = ['brooklyn', 'queens', 'bronx', 'statenIsland', 'newJersey'];
@@ -408,12 +410,37 @@ function writeIsland(all, geo, trees, subway) {
     f32(b.a[0]); f32(b.a[1]); f32(b.mid[0]); f32(b.mid[1]); f32(b.dir[0]); f32(b.dir[1]); str(brNames[k]);
   }
 
+  // Batch 31: the full Manhattan avenue / street runs (all 22 avenues and 132
+  // numbered streets, clipped by the park in the source) so CityOuter can paint
+  // lane lines and crosswalks and place signals / lamps / hydrants outside the
+  // playable window without a second JSON fixture.
+  const avenues = geo.avenues || [];
+  i32(avenues.length);
+  for (let k = 0; k < avenues.length; k++) {
+    const a = avenues[k];
+    f32(a.x);
+    const segs = a.segs || [];
+    i32(segs.length);
+    for (const s of segs) {
+      f32(s.z0); f32(s.z1); f32(s.w || 12); i32(s.lanes || 1); i32(s.dir || 0);
+    }
+  }
+  const streets = geo.streets || [];
+  i32(streets.length);
+  for (let k = 0; k < streets.length; k++) {
+    const s = streets[k];
+    i32(s.n || 0); f32(s.z);
+    const runs = s.segs || [];
+    i32(runs.length);
+    for (const r of runs) { f32(r[0]); f32(r[1]); i32(r[2] || 0); f32(r[3] || 10); }
+  }
+
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.writeFileSync(OUT, Buffer.concat(chunks));
   console.log(`gen-nyc: ${path.relative(ROOT, OUT)}  (island, no window, NYI1)`);
   console.log(`  buildings   ${buildings.length} (${bp} ring points, dropped ${droppedSlivers} slivers)`);
   console.log(`  trees       ${trees.length / 2}   subway ${subway.length}`);
-  console.log(`  land rings  ${land.length}   blocks ${blocks.length}   parks ${parkRings.length}   piers ${piers.length}   landmarks ${lms.length}   bridges ${brs.length}   cp drives ${(cp.drives || []).length}   cp sites ${(cp.sites || []).length}`);
+  console.log(`  land rings  ${land.length}   blocks ${blocks.length}   parks ${parkRings.length}   piers ${piers.length}   landmarks ${lms.length}   bridges ${brs.length}   avenues ${avenues.length}   streets ${streets.length}   cp drives ${(cp.drives || []).length}   cp sites ${(cp.sites || []).length}`);
   console.log(`  bin         ${(size / 1048576).toFixed(2)} MB`);
 }
 

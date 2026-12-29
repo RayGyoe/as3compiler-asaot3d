@@ -711,6 +711,30 @@ Circle）与 `js/nyc-geodata.js` 的 `GEO.centralPark`。本批只做中央公�
 
 验证：原生构建 EXIT 0（2 条既有警告）→ `[CityPark] parts 985 meshes 10`、`NycM36 island: CityIsland cells 23 buildings 33967 trees 67045 meshes 319 native materials 121 ms(load 2093, build 952)`；`ASC_FRAME_STATS=1` 512 帧 `p50 28 p95 30 p99 74 max 1706 rss 2187 MB`；web 17.28 MB / 73.5 s，`verify-web --only nyc-m36 --shots` PASS（28 行 / 1258×702 / 5.5 s / 298 KB）；`temp/regress-b17.cjs` 14/15（唯一红为 `compute-m43` 正则假红）。
 
+### 第三十一批：外岛道路与街具 + 内容贴图（2026-12-29）
+
+按 `docs/threejs-gap.md` §3/§4 的「外岛道路 / 街具」与「内容贴图」遗留项。参考源码
+`temp/refnew/slop/js/boroughs.js`（`ZONE_LIST` 12 区程序化街网）、`city-grid.js`、`street-details.js`、
+`traffic.js`、`controllers.js`（出租门贴 / NY 车牌）、`helicopter.js`、`bicycle.js`。先用
+`temp/measure-outer.cjs` 实测 `boroughs.js` 的程序化街网：24 m 步进采样 **7,337 条 run / 5,248,820 点**（70 s），
+按 250 m 建筑桶过滤后仍 16 run / 203 点且与真实楼群错位 ⇒ 外区程序化网格不搬，登记 §4。本批只移植
+**真实曼哈顿大道 / 横街网格**（22 avenues / 132 streets，来自 `GEO.avenues / GEO.streets`），并为行人 / 车 /
+自行车 / 直升机补上程序化内容贴图。
+
+| 项 | 内容 | 实测 / 结果 |
+|---|---|---|
+| **数据（`tools/gen-nyc.cjs` / `island.bin`）** | `writeIsland()` 在 bridges 段之后追加 `avenues`（`count i32`，每条 `x f32` + `segCount i32` + `{z0,z1,w f32, lanes,dir i32}`）与 `streets`（`count i32`，每条 `n i32` + `z f32` + `runCount i32` + `{x0,x1 f32, dir i32, w f32}`）；头部布局注释同步 | 22 条大道 / 132 条街；`assets/nyc/island.bin` 3,887,095 → **3,894,275 B**（+7,180 B）；已复制进 `apps/nyc-m36/assets/nyc/` |
+| **`CityOuter.as`（525 行，新）** | **标线**：`addOuterStatic` 的 2 个静态 mesh（`outer-paint` 0xc8c2ad / `outer-paint-yellow` 0xc9a42e）——大道每 `b=1..lanes-1` 一条 0.14×3 m 白虚线每 9 m（偏移 `(b/lanes−0.5)·w·0.78`，距交叉 11 m / 窗口内跳过），双黄线 x±0.13..0.27 每 3.3 m，每街×大道路口 2 组人行横道（`ax±(1.4..5.5)`、`sz±2.2`）；y `PAINT_Y −0.018` / `YELLOW_Y −0.015`。**街具**：8 条 `DynMesh` 实例化批次装在一个 `Group` `outer-street`（`addOuterGroup`）——信号杆（对角 NE+SW 每路口 2 根，6.4 m 杆 / 路名牌 1.38×0.34 / WALK 盒 / 6.5 m 悬臂 / 6.22 m 转角 cobra / 大道灯箱 0.40×1.12×0.28 + 横街灯箱旋转 90° × 3 灯，`CAP_MASTS 3200`）、cobra 路灯（沿大道 38 m 交替，8.4 m 杆 + 2.3 m 臂 + 灯头 + 0.55×0.035×0.26 灯泡，`CAP_COBRAS 4000`）、铸铁球灯柱（沿横街 54 m 交替，3.7 m 柱 + 柱头 + 0.40³ 盒球，`CAP_POSTS 6000`）、消防栓（0.44×0.85×0.44 + 帽，`CAP_HYDRANTS 4000`）、USPS 邮箱（0.65×1.25×0.65，`CAP_MAILBOXES 2000`） | 日志 `[CityOuter] signals 1068 (2136 masts), cobras 2713, posts 4827, hydrants 2567, mailboxes 1287, paint quads 29362`；5 个街具材质 + 2 个标线材质；`CityIsland meshes 319`；`castShadow=receiveShadow=false` |
+| **材质共享与夜景** | 灯泡 / 球灯共享 `City.lampBulb` / `City.pedGlobe` ⇒ `City.setNight` 一并点亮外层；信号镜片共享 `bulb` 材质 + 每实例 `colorAt`（大道绿 `(0.10,0.85,0.25)`、横街红 `(0.95,0.13,0.08)`、灭 `(0.03,0.04,0.05)`）；灯头黄 `0xe6a817`、杆 `0x3b4046`、消防栓 `0xb8241e`、邮箱 `0x183c7a`、路名牌 `CityTextures.streetBlade()` | 首版把街具合并进静态 `CityGeo`（`CELL 1500 / LIMIT 3400`）：**1,847,872 顶点 / 913,668 三角**、`CityIsland meshes 542`、p50 36 ms、rss 3102 MB；改实例化 + `LIMIT 1800` 后 319 mesh / p50 30–31 / rss 2304 MB |
+| **`DynMesh.as`（429 行）** | 修根因：`emitGeometry` 的 `uv` 缓冲此前一直全 0，任何带 `map` 的 `DynMesh` 都只采一个纹素（门贴 / 车牌 / 涂装 / 公交牌 / 路名牌全平色）。现按每 quad 填 0..1 UV：u 沿 q0→q1、v 沿 q0→q3（投影，兼容 tapered / cylinder）；±X 面交换为 `u=1−v_old, v=u_old`，让外侧读者看到正向文字 | 路名牌 / 门贴 / 车牌 / 公交牌 / 机身字全部显示；未改任何 `DynMesh` 调用形态 |
+| **`CityTextures.as`（1510 行）** | 8 个新程序化贴图：`pedCloth()`（64² 细布纹，近白 + 2 px 织格）、`carPaint()`（64² 金属微粒 + 清漆亮带，±1.5 %）、`carGlass()`（64² 斜向天空反光条）、`tireTread()`（64² 胎纹条）、`taxiDoor()`（256×128 黄底 + T&LC 圆徽 + NYC TAXI / 7Y48 MEDALLION / $3.00 INITIAL FARE）、`nyPlate()`（256×128 NY 黄底蓝头 + 7Y48）、`busDest()`（256×64 黑底琥珀 LED M15 CITY HALL）、`heliDecal()`（256×64 深蓝 + 金条 + 白 N360NY） | 首版 `carPaint` ±10 % 棋盘在 4.5 m 车侧出现横向罗纹、`pedCloth` ±12 % 4 px 织纹出现灯芯绒横条；降到 ±1.5 % / 2 px 后消失（`b31texheli2.png`） |
+| **渲染接线** | `PedRender`：`ped-cloth` 材质加 `pedCloth()`；`TrafficRender`：`car-paint` / `car-glass-mat` / `car-wheel-mat` 加 `carPaint()` / `carGlass()` / `tireTread()`，新增 `_busSign`（12 槽 `MeshBasicMaterial` + `busDest()`，从 `_lamps` 拆出）；`PlayerRender`：`player-body-mat` / `player-glass-mat` / `player-wheel-mat` 加三张贴图，新增 `_door`（2 槽 `taxiDoor()`，门中心 `(T_HW+0.003, 0.30+slabH·0.5, 0.22)`、0.006×0.28×0.72，±X 各一）、`_plate`（2 槽 `nyPlate()`，前 y 0.485 / 后 y 0.772，0.34×0.15×0.012）、`_heliDecal`（2 槽 `heliDecal()`，客舱两侧 x±1.166、0.012×0.34×1.45） | native materials 121 → **132**（+ CityOuter 7 + 内容贴图 4）；`PedRender` / `TrafficRender` / `PlayerRender` 均在同一批次内提交，空批仍隐藏 |
+| **性能** | 512 帧 `ASC_FRAME_STATS=1`；new textures 每张 64²–256×128，CPU 生成一次 | `p50 30–31 p95 32 p99 34–76 max 120–1747 rss 2285–2304 MB gcmax 1–80 gcshare 0–0.4 %`（批 30 p50 28 / rss 2187；增量 ≈ +2–3 ms / +100 MB）；`island ms(load 2145, build 996)`；街景 33 fps |
+| **视觉验证** | `temp/b31final.png`（默认追尾：后牌 7Y48 在 HUD 下可见）、`temp/b31texact2.png`（Low-Angle Action：车门 T&LC 贴花正向完整）、`temp/b31texheli2.png`（Fly + Action：客舱两侧 N360NY 涂装带）、`temp/b31texwalk2.png`（Walk + Action：行人外观，已按最终布纹降噪版复核）、`temp/b31a.png` / `temp/b31h2–h4.png`（外岛标线 / 信号 / 路灯俯瞰） | 临时改 `Cameras.as` 机位的调试改动已 `git checkout` 还原；web 17.35 MB / 81.6 s，`verify-web --only nyc-m36 --shots` PASS（28 行 / 1258×702 / 7.7 s / 318 KB）；`regress-b17` 14/15（`compute-m43` 正则假红，exit 0） |
+| **明确不做 / 登记 §4** | 外区程序化街网（`boroughs.js ZONE_LIST` 12 区 5.25 M 采样点）、FDR / West Side Hwy 高速、桥上交通 / 行人；外岛信号镜片静态（大道恒绿 / 横街恒红，时钟 `ShaderMaterial` 无实例化顶点阶段）、铸铁球灯用盒代替 `addDome`、`outer-street` 组无距离 / 视锥剔除、标线 `addOuterStatic` 不剔除、外岛路灯无灯池；公交目的地牌统一 `M15 CITY HALL`（非分线路 / 分 livery 图集）、贴花仍是平面薄盒（无放样曲面贴合）、nozzle / AI 车未加车牌 | 记入 `docs/threejs-gap.md` §4；设计记录 `three-api-design.md` §53.22（D367–D371） |
+
+验证：原生构建 EXIT 0（2 条既有警告）→ `[CityOuter] signals 1068 (2136 masts), cobras 2713, posts 4827, hydrants 2567, mailboxes 1287, paint quads 29362`、`NycM36 island: CityIsland cells 23 buildings 33967 trees 67045 meshes 319 native materials 132 ms(load 2145, build 996)`；`ASC_FRAME_STATS=1` 512 帧 `p50 30–31 p95 32 p99 34–76 rss 2285–2304 MB`；web 17.35 MB / 81.6 s，`verify-web` PASS；`temp/regress-b17.cjs` 14/15（唯一红为 `compute-m43` 正则假红）。
+
 ### 第二十五批：控制与相机 —— 4 玩家模式 + 11 相机预设按参考 `controllers.js` / `cameras.js` 重建（2026-12-29）
 
 按 `docs/threejs-gap.md` §3 的批次 25。参考源码 `temp/refnew/slop/js/controllers.js`（1456 行：4 实体 +

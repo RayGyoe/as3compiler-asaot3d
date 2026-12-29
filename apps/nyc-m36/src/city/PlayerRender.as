@@ -267,6 +267,9 @@ package city
         private var _glass:DynMesh;
         private var _cyl:DynMesh;
         private var _lamps:DynMesh;
+        private var _door:DynMesh;
+        private var _plate:DynMesh;
+        private var _heliDecal:DynMesh;
         private var _ped:PedRender;
 
         // Locally accumulated phases: the reference keeps these on the entity
@@ -306,6 +309,7 @@ package city
         private var _cNavRed:Vector.<Number> = new Vector.<Number>(3, true);
         private var _cNavGreen:Vector.<Number> = new Vector.<Number>(3, true);
         private var _cBeacon:Vector.<Number> = new Vector.<Number>(3, true);
+        private var _cWhite:Vector.<Number> = new Vector.<Number>(3, true);
 
         // ---- quaternion / position scratch (the reference uses THREE.Quaternion;
         // the math is spelled out here, allocation-free, as PedRig does).
@@ -335,12 +339,14 @@ package city
             bodyMat.color.setHex(0xffffff);
             bodyMat.roughness = 0.55;
             bodyMat.metalness = 0.10;
+            bodyMat.map = CityTextures.carPaint();
 
             var glassMat:MeshStandardMaterial = new MeshStandardMaterial();
             glassMat.name = "player-glass-mat";
             glassMat.color.setHex(0xffffff);
             glassMat.roughness = 0.20;
             glassMat.metalness = 0.0;
+            glassMat.map = CityTextures.carGlass();
 
             // tyres, hubs, rims: one batch, the finish difference is the tint
             var cylMat:MeshStandardMaterial = new MeshStandardMaterial();
@@ -348,6 +354,7 @@ package city
             cylMat.color.setHex(0xffffff);
             cylMat.roughness = 0.72;
             cylMat.metalness = 0.0;
+            cylMat.map = CityTextures.tireTread();
 
             // --- unlit material: the lamp boxes (uColor white, iColor = display)
             var lampMat:MeshBasicMaterial = new MeshBasicMaterial();
@@ -369,6 +376,40 @@ package city
             _lamps.mesh.castShadow = false;
             group.add(_lamps.mesh);
 
+            // Batch 31: taxi door decals and NY plates, plus the helicopter livery
+            // band. Each is a thin box carrying a CanvasTexture; DynMesh maps the
+            // full 0..1 UV on every face, so the visible +/-X or +/-Z face shows
+            // the decal. Casts no shadow like the rest of the player batches.
+            var doorMat:MeshStandardMaterial = new MeshStandardMaterial();
+            doorMat.name = "player-door-mat";
+            doorMat.color.setHex(0xffffff);
+            doorMat.roughness = 0.30;
+            doorMat.metalness = 0.05;
+            doorMat.map = CityTextures.taxiDoor();
+            _door = new DynMesh(2, doorMat, "player-taxi-doors");
+            _door.mesh.castShadow = false;
+            group.add(_door.mesh);
+
+            var plateMat:MeshStandardMaterial = new MeshStandardMaterial();
+            plateMat.name = "player-plate-mat";
+            plateMat.color.setHex(0xffffff);
+            plateMat.roughness = 0.36;
+            plateMat.metalness = 0.25;
+            plateMat.map = CityTextures.nyPlate();
+            _plate = new DynMesh(2, plateMat, "player-taxi-plates");
+            _plate.mesh.castShadow = false;
+            group.add(_plate.mesh);
+
+            var heliDecalMat:MeshStandardMaterial = new MeshStandardMaterial();
+            heliDecalMat.name = "player-heli-decal-mat";
+            heliDecalMat.color.setHex(0xffffff);
+            heliDecalMat.roughness = 0.42;
+            heliDecalMat.metalness = 0.10;
+            heliDecalMat.map = CityTextures.heliDecal();
+            _heliDecal = new DynMesh(2, heliDecalMat, "player-heli-decal");
+            _heliDecal.mesh.castShadow = false;
+            group.add(_heliDecal.mesh);
+
             // The two human bodies (the player's walker and the cyclist's rider)
             // go through PedRender, which owns its own near/far batches.
             // Batch 25: one walker + one rider at most, so a 4-slot grid instead of
@@ -376,6 +417,7 @@ package city
             _ped = new PedRender(group, 4);
 
             // ---- colour table
+            _cWhite[0] = 1; _cWhite[1] = 1; _cWhite[2] = 1;
             lin(0xffbe14, _cTaxiPaint);        // createLoftedCarMaterial(spec, 0xffbe14)
             lin(0xd9a211, _cTaxiRoof);         // the roof cap, a shade under the body paint
             lin(0x14171c, _cUnder);
@@ -442,6 +484,9 @@ package city
             _glass.reset();
             _cyl.reset();
             _lamps.reset();
+            _door.reset();
+            _plate.reset();
+            _heliDecal.reset();
 
             // Only the active entity is drawn: Controllers poses the active one and
             // leaves the other three at the spawn point (controllers.js hides their
@@ -456,6 +501,9 @@ package city
             show(_glass);
             show(_cyl);
             show(_lamps);
+            show(_door);
+            show(_plate);
+            show(_heliDecal);
 
             // The two bodies go in ONE begin()/end() pair: begin() resets the
             // slot counters, so a second pair would overwrite the first with the
@@ -489,6 +537,16 @@ package city
             // lower body slab + underbody sill
             put(_body, S_TAXI_SLAB, 0, 0.30 + slabH * 0.5, 0, w, slabH, len, _qId, _cTaxiPaint);
             put(_body, S_TAXI_SILL, 0, 0.22, 0, w - 0.22, 0.28, len * 0.86, _qId, _cUnder);
+
+            // Batch 31: door decal (0.72 x 0.28 centred between the shut lines,
+            // doors 0.82..-0.38) and NY plates at the reference heights 0.485 /
+            // 0.772. Thin shells sit just outside the slab so they never z-fight.
+            var doorZ:Number = 0.22;
+            var doorY:Number = 0.30 + slabH * 0.5;
+            put(_door, 0, T_HW + 0.003, doorY, doorZ, 0.006, 0.28, 0.72, _qId, _cWhite);
+            put(_door, 1, -(T_HW + 0.003), doorY, doorZ, 0.006, 0.28, 0.72, _qId, _cWhite);
+            put(_plate, 0, 0, 0.485, T_ZF + 0.008, 0.34, 0.15, 0.012, _qId, _cWhite);
+            put(_plate, 1, 0, 0.772, T_ZR - 0.008, 0.34, 0.15, 0.012, _qId, _cWhite);
 
             // glasshouse: the ONE tapered shape (raked screens, tumblehome),
             // shifted T_SHIFT back like TrafficRender's car cabin
@@ -679,6 +737,9 @@ package city
             put(_body, S_HELI_CABIN_UP, 0, 1.52, 0.275, 2.32, 1.00, 3.85, _qId, _cHeliWhite);
             // light-twin engine cowling (z 0.55..-2.28)
             put(_body, S_HELI_COWL, 0, 2.19, -0.865, 1.24, 0.50, 2.83, _qId, _cHeliWhite);
+            // Batch 31: N-number livery band on both cabin flanks.
+            put(_heliDecal, 0, -(1.166), 1.16, 0.25, 0.012, 0.34, 1.45, _qId, _cWhite);
+            put(_heliDecal, 1, 1.166, 1.16, 0.25, 0.012, 0.34, 1.45, _qId, _cWhite);
             // panoramic windscreen band, a shade proud of the cabin flanks
             put(_body, S_HELI_GLASS, 0, 1.50, 1.84, 2.34, 0.95, 0.72, _qId, _cHeliGlass);
             // tail boom (z -1.65..-5.85)

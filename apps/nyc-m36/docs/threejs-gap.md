@@ -174,6 +174,7 @@
 | **28** ✅（基础层） | 全岛数据与地标 | 二进制 `island.bin`（37,352 楼 / 70,680 树 / 530 地铁口 / 39 陆地环 / 2,691 街区 / 170 公园 / 69 码头 / 36 地标数据 / 4 桥数据）+ `CityIsland`（水面 / 陆地 / 街区 / 公园 / Central Park / 码头 / 外岛楼 / 树 / 地铁口）+ 距离 + 视锥剔除；11 地标模型 / 4 东河桥已在批 29 落地；园路 / 码头细节 / 外岛街具 → §4 | 21（否则放不下） |
 | **29** ✅ | Midtown 地标 + East River 桥 | `island.bin` 地标 / 桥记录追加 UTF 名称；`CityLandmarks`（11 个手工模型：ESB / Chrysler / One Vanderbilt / GCT+MetLife / Bryant Park & NYPL / One Times Square / 30 Rock / Citigroup / Flatiron / Seagram / One WTC；227 parts / 26 meshes / 18 材质）+ 12 个保留地隐藏 17 栋调查楼壳；`CityBridges`（Queensboro 悬臂 / Williamsburg + Manhattan 悬索 / Brooklyn 哥特，18,303 parts / 13 meshes）；`CityGeo.addBeam`；Bryant Park 机位改用模型草坪实界；外桥 GWB / Verrazzano、桥面交通、其余 §4 | 28 |
 | **30** ✅ | Central Park 细节 | `island.bin` Central Park 段追加 217 条 drives（含 4 条 transverse）与 15 个 named sites；新 `CityPark`（1.05 m schist 台地 + 0.6 m 内缩草坪 / 9 片 lawn / 7 片水体 / 水库 6 m 环道 / 217 条园路 / Gapstow & Bow 石拱桥 / The Mall / Bethesda Terrace + 水池 + Angel 像 / 5 组 Schist 岩石 / Belvedere Castle / Pulitzer & Columbus Circle；985 parts / 10 meshes）；长椅、路灯、公园林 → §4 | 28, 29 |
+| **31** ✅ | 外岛道路与街具 + 内容贴图 | `island.bin` 尾部追加 22 条大道 / 132 条横街（`GEO.avenues / streets`）；`CityOuter`（525 行）铺 29,362 块标线四边形 + 8 条 `DynMesh` 街具批次（信号 1,068 路口 / 2,136 杆、cobra 2,713、球灯 4,827、消防栓 2,567、邮箱 1,287），与窗口共享 `lampBulb / pedGlobe / bulb` 材质；`DynMesh` 补每面 0..1 UV（±X 面正向）；`CityTextures` 加 pedCloth / carPaint / carGlass / tireTread / taxiDoor / nyPlate / busDest / heliDecal，接入 PedRender / TrafficRender / PlayerRender；外区程序化街网 / 静态灯态 / 剔除 → §4 | 28, 30 |
 
 **批次 19 完成记录（2026-12-28）**：地铁口 135/136（`subwaySites()` 逐字移植 + 7 网格 + `subwayAtlas`）、热狗车 9/9（`createFoodCartParts` 逐件 + `cartMenu`）、树池 + 篦子（`grate()`）、消防栓 `addCyl` 规格；静态网格 57 → 86 / 原生材质 58 → 79。顺带修掉引擎侧 D3D12 常量区域预算 512 → 1024（as3compiler 阶段五百零三，v0.4.485）。两处可见差异：参考的篦子环本来就被土箱盖住（同 y 保留）；我们的公园草坪铺到环边 ⇒ Bryant Park 内 1 个入口的楼梯井渐变被草压住（公园细节归 21/28 批）。
 
@@ -257,6 +258,36 @@ max 1706 rss 2187 MB gcmax 83 gcshare 0.5 %`（批 29 p50 28 / p99 71）；CP �
 §7B1–B4）、岩石十二面体雕刻细节、perimeter wall / reservoir 纹理、码头棚屋、borough 道路 / 高速 / 街具、
 外桥 GWB / Verrazzano、外岛阴影 / 地图岛层 → §4。
 
+**批次 31 完成记录（2026-12-29）**：外岛道路 / 街具与内容贴图落地（设计 D367–D371）。
+`tools/gen-nyc.cjs` 在 island.bin bridges 段后追加 `avenues`（22 条：x + 每段 z0/z1/w/lanes/dir）与
+`streets`（132 条：n/z + 每条 run x0/x1/dir/w）；`island.bin` 3,887,095 → **3,894,275 B**（+7,180 B）。
+`CityIsland` 读进 `_geo["avenues"] / _geo["streets"]` 并在 `_buildSubway` 之后调 `CityOuter.build`；
+新增 `addOuterGeo / addOuterStatic / addOuterGroup`。新 `CityOuter.as`（525 行）：
+**标线** 2 个静态 mesh（`outer-paint` / `outer-paint-yellow`，29,362 个平面四边形：大道白虚线按
+`b=1..lanes-1` 对齐车道网格、双黄线、每路口 2 组人行横道；y −0.018 / −0.015）；
+**街具** 8 条 `DynMesh` 批次（`_dPole / _dHousing / _dBlade / _dLens / _dBulb / _dGlobe / _dHydrant /
+_dMailbox`）装成一个 `outer-street` 组：每大道×横街路口 NE/SW 对角 2 根 6.4 m 信号杆（路名牌 / WALK 盒 /
+6.5 m 悬臂 / 转角 cobra / 大道灯箱 + 横街 90° 灯箱各 3 灯）、大道 38 m 交替 8.4 m cobra、横街 54 m 交替
+3.7 m 铸铁球灯、每路口区间 2 个消防栓 + 1 个邮箱。日志 `signals 1068 (2136 masts) / cobras 2713 /
+posts 4827 / hydrants 2567 / mailboxes 1287 / paint quads 29362`。首版把街具合并进静态 `CityGeo`
+（1,847,872 顶点 / 913,668 三角 / `meshes 542` / p50 36 / rss 3102 MB），改实例化 + `LIMIT 1800` 后
+`CityIsland meshes 319`（与批 30 同）/ p50 30–31 / rss 2285–2304 MB。**引擎侧修复根因**：`DynMesh.emitGeometry`
+的 uv 一直全 0，任何带 map 的实例化批次只采一个纹素；本批补每 quad 0..1 投影 UV，±X 面交换成
+`u=1−v_old, v=u_old`，门贴 / 车牌 / 机身字 / 公交牌 / 路名牌全部正向显示。`CityTextures.as`（1510 行）
+新增 8 张贴图：`pedCloth / carPaint / carGlass / tireTread / taxiDoor / nyPlate / busDest / heliDecal`；
+`PedRender` 加布纹；`TrafficRender` 车漆 / 玻璃 / 轮胎加图并拆出 12 槽 `_busSign`（`MeshBasicMaterial` +
+`busDest`）；`PlayerRender` 车漆 / 玻璃 / 轮胎加图并新增 `_door`（2 槽 `taxiDoor`，±X 0.006×0.28×0.72）、
+`_plate`（2 槽 `nyPlate`，前 y 0.485 / 后 y 0.772）、`_heliDecal`（2 槽 `heliDecal`，x±1.166 ×
+0.34×1.45）。首版 `carPaint` ±10 %、`pedCloth` ±12 % 在实拍上读出横向罗纹 / 灯芯绒横条，降到 ±1.5 % /
+2 px 后消失。native materials 121 → **132**（+ CityOuter 7 / 内容贴图 4）；512 帧 `p50 30–31 p95 32
+p99 34–76 max 120–1747 rss 2285–2304 MB gcmax 1–80`（批 30 p50 28 / rss 2187）；`island ms(load 2145,
+build 996)`；截图 `temp/b31final.png`（默认追尾 / 后牌 7Y48）、`temp/b31texact2.png`（门贴正向）、
+`temp/b31texheli2.png`（机身 N360NY 涂装带）、`temp/b31texwalk2.png`（行人外观）、`temp/b31a.png` /
+`temp/b31h2–h4.png`（外岛标线 / 灯杆俯瞰）；临时改 `Cameras.as` 已还原；web 17.35 MB / 81.6 s，
+`verify-web --only nyc-m36 --shots` PASS（28 行 / 1258×702 / 7.7 s / 318 KB）；`regress-b17` 14/15
+（`compute-m43` 正则假红，exit 0）。未做：外区程序化街网、高速、桥上交通 / 行人、外岛信号动态 / 剔除 /
+球灯 dome、公交分线路签图集等 → §4。
+
 **批次 24 完成记录（2026-12-29）**：行人系统全线落地（设计 D330–D334）。新文件 `PedNav.as`（2 m 栅格 `901×1226`，`_bld`/`_blk` 两张 `Vector.<int>` + 公园环，`blockAt/blockedAt/parkAt/onSidewalk/walkable/groundAt`）、`Ped.as`（状态记录）、`PedRoutes.as`（`along` 内缩 1.7/2.8 m、`across` 信号路口、`links` 32 m/0.2/20 m、`next(4 args)` 目标加权、`detour` 9 列 DP 条带）、`PedRig.as`（2775 行：15 骨、`GAIT_*`/`IDLE_*` 逐字、足部 IK、空中段、`personAppearance` 12 浮点打包、`PRONE_RISE`/`SUPINE_RISE`）、`PedRender.as`（16 近 / 6 远盒体 + 共享材质，`iColor` + `iRot` 通道）、`Ragdoll.as`（1134 行：`MASS/RADIUS/RIGID/RANGE/JOINT_*`、`SUBSTEP 1/120`、`ITERATIONS 4`、`TONE 14`、`SOFT_*`、`step(dt, nav, movers)`）、`PedMover.as` + `VehShape.as`（`BODY_SPECS` 盒体替代 8 cm 高度场）、`Crowd.as`（重写 2078 行：全程 port `pedestrian-system.js`）。基础设施：`CityNative.VS_INSTANCED_COLOR_ROT`（`iRot` @6）、`CityNativeSet.mirror(..., rot)`、`CityNative.addTree` 按 `iRot` 属性挑变体、`DynMesh` 的 `iRot` 流与 `partAt`、`TRoadNode.walkers/curb`、`Traffic` 的 `walkOn/mayCross/pedestrianOn/pedsOut/fallenGap/gatherMovers/feelFallen` + 宿主访问器（`crowd` 字段）、`NycM36` 改 `new Crowd(d, _traffic)`。验证：原生 512 帧 `p50 17 p95 17 p99 18–20 over17ms 7–22`、`gcshare 0–0.2 %`、`rss 689–708 MB`；日志 `200 cars + 12 buses, 480 pedestrians`、`72 materials native (lit + unlit)`；街景 `temp/b24d-crop.png` / `temp/b24g-crop.png`；临时 DBG（已撤回）驾驶全油门撞人 `temp/nyc-b24e.log`：f=600 `fallen=1` → 躺 ~7 s → f=1080 `fallen=0`，车辆按 `fallenGap` 刹停；web 12.74 MB / 66.7 s，`verify-web` PASS（59.5 fps）；`regress-b17` 3/3。放样人体、性别/发型 morph、长发壳、手指、袖口裁线、行人影子（`maskShadowNode`）、撞击火花（`setHitListener`）、撞击回弹只沿车向、建筑刚性碰撞体、`canDodge` 未带 `shift`、`pedGround` 每帧函数对象记入 §4。
 
 ---
@@ -300,7 +331,7 @@ max 1706 rss 2187 MB gcmax 83 gcshare 0.5 %`（批 29 p50 28 / p99 71）；CP �
 | 放样车身（~45 截面）、livery 贴花、轮辐、座舱内饰、车牌 `7Y48` | 本 kit 无放样几何与 TSL 车漆着色器；23 批用 `BODY_SPECS` 尺寸的盒 + 梯形座舱 + 车顶盖重建，车牌 / 贴花只做纯色（批 23 登记） |
 | 90 m proxy LOD、车底接触阴影平面、碰撞火花 | 无代理网格通道 / 无粒子系统；23 批车辆始终画全细节，阴影走 `CityShadow` 实例化遮挡（批 23 登记） |
 | 高速车流（滨河高速 4 车道 × 2 条，每 24–74 m 一辆，IDM） | 本 fixture 只有中城网格，没有高速数据；随第 28 批全岛数据（`boroughs.js` 高速）一起做 |
-| 放样玩家车身（出租放样壳 + 车门贴花 + 车牌、单车车架与圆环轮对 / 轮辐、直升机放样机身与旋翼扫掠模糊 / 运动 uniform、头盔曲面） | 本 kit 无放样几何（出租 / 直升机的目标就是 `createLoftedCarMaterial` 与 `helicopter.js` 轮廓放样）与圆环几何；25 批用 `PlayerRender` 盒批（`SHAPE_TAPER` 座舱、`SHAPE_CYL_X` 轮、4 片旋翼 2 交叉盒）+ `PedRig.ride` 骑手重建，外观与 AI 车队同口径（批 25 登记） |
+| 放样玩家车身（出租放样壳、单车车架与圆环轮对 / 轮辐、直升机放样机身与旋翼扫掠模糊 / 运动 uniform、头盔曲面） | 本 kit 无放样几何（出租 / 直升机的目标就是 `createLoftedCarMaterial` 与 `helicopter.js` 轮廓放样）与圆环几何；25 批用 `PlayerRender` 盒批（`SHAPE_TAPER` 座舱、`SHAPE_CYL_X` 轮、4 片旋翼 2 交叉盒）+ `PedRig.ride` 骑手重建；31 批补了出租门贴 / NY 车牌 / 直升机 N360NY 涂装与车漆 / 玻璃 / 轮胎贴图，但仍是平面薄盒贴片，不是放样曲面（批 25/31 登记） |
 | 场景机位的草坪 / 地标数据（`bryantParkLawn`、观景点机位走 `landmarks.js`） | 29 批已完成：`Cameras` 的 Bryant Park 机位改用 NYPL 模型草坪实界（−277.5..−134.2 × 26.8..140.2，顶 1.47），其余机位仍按参考常量（批 25 登记，批 29 更新） |
 | `feelFallen()` 对离散玩家实体的冲量写回 | 离散玩家实体在 `Controllers`（不是 `Traffic._driveV`），`Traffic` 只读其位置 / 速度；被倒地行人撞到的冲量不写回（批 25 登记） |
 | 双指捏合与手柄输入（`Cameras.pinch` / `applyGamepadInput`） | 平台无多点触控事件与 Gamepad 后端；`pinch(previous, distance)` 方法已就位但无人调用，手柄整段不移植（批 25 登记） |
@@ -315,7 +346,9 @@ max 1706 rss 2187 MB gcmax 83 gcshare 0.5 %`（批 29 p50 28 / p99 71）；CP �
 | Central Park 长椅 / 路灯 / 公园林（`lineBedEdges` 的 `addBench/addLamp`、street-details §7B1–B4 的 5th Ave / CPW 边界林、Ramble / 林地 / 林荫道 | 30 批已完成 drives / sites / 水体 / 桥 / Mall / Bethesda / 岩石 / Belvedere / 广场；CP 公共设施与密集公园林仍缺：CP 长椅 / 路灯实例、公园 woodland 树木散布（会新增数万棵树，受 707 万顶点/材质预算约束，随树 LOD 一体做）以及 `GEO.centralPark.paths`（数据本身为空） |
 | Central Park 岩石 / 墙 / 水库细节 | 30 批用低模半椭球近似 Manhattan Schist（参考为雕刻十二面体并旋转 / 侧岩偏移），CP 围栏侧墙为纯色无砌石贴图，reservoir 环道只有外壁 + 顶环带，基座 / 水体没有参考的 `createParkWallMaterial` / 水面细节（批 30 登记） |
 | 码头细节（69 码头的棚屋 / 裙房 / 岸壁）与滨水设施 | `CityIsland` 只画码头甲板四边形（0.02）；棚屋建筑、栏杆、灯、渡轮码头与岸壁几何未建 |
-| 外岛 /  borough 道路、标线、高速（FDR / West Side Hwy）、22 大道 / 132 街、2,691 街区路面细节 | `island.bin` 只带 blocks / parks / 水陆环与建筑树木；道路折线 / 标线 / 高速车流 / 外岛街具（信号杆、路灯、消防栓、地铁口完整 7 件套、热狗车、树池）与外岛建筑店面 / party wall / 屋顶细节 / 1 km 网格均归后续批次（参考 `boroughs.js` / `highways.js`） |
+| 外区（boroughs）程序化街网、高速与街区路面细节 | 31 批已移植真实曼哈顿 `GEO.avenues` 22 条 + `GEO.streets` 132 条（`island.bin` 尾段）与 `CityOuter` 标线 / 街具；参考 `boroughs.js ZONE_LIST` 的 12 区程序化网格经 `temp/measure-outer.cjs` 实测 **7,337 run / 5,248,820 点**（24 m 步进），按 250 m 建筑桶过滤后仅 16 run / 203 点且与真实楼群错位 ⇒ 不搬，外区（Queens / Brooklyn / Bronx / NJ / SI）没有大道 / 横街 / 标线 / 信号 / 路灯 / 消防栓 / 邮箱；FDR / West Side Hwy 高速、外岛建筑店面 / party wall / 屋顶细节 / 1 km 网格仍缺（批 31 登记） |
+| 外岛街具的精细行为：动态信号灯态 / dome 球灯 / 剔除 / 灯池 | `CityOuter` 的信号镜片是每实例 `colorAt` 的静态色（大道恒绿 / 横街恒红；窗口内由时钟 `CitySignals.lensMaterial` 的 `ShaderMaterial` 驱动，但该材质没有实例化顶点阶段）；铸铁球灯是 0.40³ 盒而不是窗口的 `addDome`；`outer-street` 组和 `addOuterStatic` 标线都不进 per-cell 距离 / 视锥剔除（`frustumCulled=false`）；外岛 cobra / 球灯没有窗口的加色灯池圆盘；路名牌沿用单一 `streetBlade()` 文案（参考同样单一文案） | 均为批 31 刻意近似 / 性能取舍；后续可给 `CitySignals` 补实例化材质、给外岛街具分块剔除（批 31 登记） |
+| 车辆内容贴图的剩余项 | 31 批已加 `carPaint / carGlass / tireTread / busDest / taxiDoor / nyPlate / heliDecal / pedCloth`：车流与玩家车漆 / 玻璃 / 轮胎有程序化贴图，玩家出租有门贴与前后 NY 车牌，玩家直升机有 N360NY 侧涂装带，公交有琥珀 LED 目的地牌（全车队统一 `M15 CITY HALL`，不是参考的 7 行路线图集 / 分 livery 变体）；AI 车流无门贴 / 车牌，门贴 / 涂装仍是平面薄盒贴在盒体上（无放样曲面 UV 贴合），无单车专属贴花 | 参考的放样车身 / 曲面门贴 / 轮辐着色器、公交路线图集与 AI 车牌仍登记 §4；批 31 只补「内容贴图」通道与可复用的 `DynMesh` UV（批 31 登记） |
 | 外岛建筑 / 树阴影与完整 LOD | `BLD_SHADOW = 0`：岛层不进 `CityShadow`（阴影 RT 仅覆盖玩家约 300 m，参考用 shadow proxy 网格切 500 m 格）；外岛建筑 2 km 单 LOD（参考 1 km 单元 + 店面桶 + 遮挡）；外侧树静态合并（无参考的 3 级细节：twig/branch/canopy LOD、树皮管、3 tile 叶图集，只有 9 个交叉叶卡）；外岛地铁口为井口 + 3 面绿框（非 7 件套细节） |
 | 全屏地图岛层数据图层（海岸线 / 码头 / 外区 / 桥 / 中央公园园路・池塘 / 地标地块） | `NycMap` 仍以批 26 的中城窗口底图绘制（`MAP.land` 整块 + 5 公园环 + 354 街区）；`island.bin` 的 landRings / piers / bridges / centralPark 数据已就位但未接入地图绘制（第 28 批登记） |
 | 引擎 D3D12 程序池 / 常量预算与桥 / 地标 / 公园无按需分级 | 阶段五百零五把程序池 96 → 256、常量区域 1024 → 2048；29 批加地标 / 桥 27 材质到 **114**、30 批 CP 净增 7 材质到 **121**，程序池仍够（p50 28 / p99 74 ms），但桥 18,303 杆 / 地标 227 parts / 公园 985 parts 都是静态合并、无实例化 / LOD（参考每材质一个 `InstancedMesh` + `scene-culling`）；若继续加外岛街具 / 桥 / 地标 / CP 林，优先做实例化 + LOD 或继续扩池并实测（批 29/30 登记） |

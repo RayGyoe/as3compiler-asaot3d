@@ -1250,6 +1250,195 @@ package city
             return tex;
         }
 
+        // ------------------------------------------------------------ content (batch 31)
+
+        // Cloth weave for PedRender: a near-white 64 px thread grid that
+        // multiplies the per-instance outfit colour (DynMesh iColor). Kept
+        // subtle so skin, hair and shoes share the same batch without reading
+        // as fabric.
+        public static function pedCloth():Texture
+        {
+            var S:int = 64;
+            var bmp:BitmapData = new BitmapData(S, S, false, 0xf2f2f2);
+            var j:int;
+            var i:int;
+            for (j = 0; j < S; j++)
+            {
+                for (i = 0; i < S; i++)
+                {
+                    var warp:Number = (i % 2 == 0) ? 0.990 : 1.0;
+                    var weft:Number = (j % 2 == 0) ? 0.992 : 1.0;
+                    var n:Number = 0.985 + 0.015 * (((i * 7 + j * 13) & 15) / 15.0);
+                    var c:int = int(warp * weft * n * 255);
+                    if (c > 255) c = 255;
+                    if (c < 0) c = 0;
+                    bmp.fillRect(new Rectangle(i, j, 1, 1), 0xff000000 | (c << 16) | (c << 8) | c);
+                }
+            }
+            return tiled(bmp, Texture.RepeatWrapping);
+        }
+
+        // Car paint: fine metallic flake + a clearcoat sheen band, applied to
+        // every box face and multiplied by the per-instance body colour.
+        public static function carPaint():Texture
+        {
+            var S:int = 64;
+            var bmp:BitmapData = new BitmapData(S, S, false, 0xf8f8f8);
+            var j:int;
+            var i:int;
+            for (j = 0; j < S; j++)
+            {
+                for (i = 0; i < S; i++)
+                {
+                    var n:Number = (((i * 73 + j * 51) & 255) / 255.0 - 0.5) * 0.030;
+                    var band:Number = 0.012 * Math.sin((j / (S - 1)) * Math.PI);
+                    var c:int = int((0.972 + n + band) * 255);
+                    if (c > 255) c = 255;
+                    if (c < 0) c = 0;
+                    bmp.fillRect(new Rectangle(i, j, 1, 1), 0xff000000 | (c << 16) | (c << 8) | c);
+                }
+            }
+            return tiled(bmp, Texture.RepeatWrapping);
+        }
+
+        // Car glass: diagonal sky streaks that read as reflected light on the
+        // dark glasshouse; the instance colour still sets the window tint.
+        public static function carGlass():Texture
+        {
+            var W:int = 64;
+            var H:int = 64;
+            var bmp:BitmapData = new BitmapData(W, H, false, 0xb8c4d0);
+            var j:int;
+            var i:int;
+            for (j = 0; j < H; j++)
+            {
+                for (i = 0; i < W; i++)
+                {
+                    var t:Number = (i + j * 0.55) / (W + H * 0.55);
+                    var s:Number = 0.74 + 0.22 * Math.sin(t * 6.2831853) * Math.sin(t * 6.2831853);
+                    var streak:Number = 0.10 * _sstep(0.72, 0.98, Math.sin(t * 19.0));
+                    var v:Number = s + streak;
+                    if (v > 1) v = 1;
+                    var r:int = int(v * 225);
+                    var g:int = int(v * 235);
+                    var b:int = int(v * 248);
+                    bmp.fillRect(new Rectangle(i, j, 1, 1), 0xff000000 | (r << 16) | (g << 8) | b);
+                }
+            }
+            return tiled(bmp, Texture.RepeatWrapping);
+        }
+
+        // Tyre tread: the wheel batch's colour is near black, so the map is a
+        // mid-grey banded strip that becomes a faint tread pattern after multiply.
+        public static function tireTread():Texture
+        {
+            var S:int = 64;
+            var bmp:BitmapData = new BitmapData(S, S, false, 0xc4c4c4);
+            var j:int;
+            var i:int;
+            for (j = 0; j < S; j++)
+            {
+                for (i = 0; i < S; i++)
+                {
+                    var band:Number = (j % 8 < 3) ? 0.68 : ((j % 8 == 3) ? 0.84 : 1.0);
+                    var chev:Number = ((i + ((j / 8 | 0) % 2) * 4) % 8 < 3) ? 0.88 : 1.0;
+                    var c:int = int(band * chev * 210);
+                    bmp.fillRect(new Rectangle(i, j, 1, 1), 0xff000000 | (c << 16) | (c << 8) | c);
+                }
+            }
+            return tiled(bmp, Texture.RepeatWrapping);
+        }
+
+        // Taxi door decal (controllers.js:137-170 createTaxiDoorDecalTexture):
+        // 256x128 yellow plate, black T&LC circle, NYC TAXI / medallion / fare.
+        public static function taxiDoor():Texture
+        {
+            var W:int = 256;
+            var H:int = 128;
+            var bmp:BitmapData = new BitmapData(W, H, false, 0xffbe14);
+            // T&LC circle: 42 px radius centred at (58, 64).
+            var row:int;
+            for (row = 0; row < 85; row++)
+            {
+                var yy:Number = row + 0.5 - 42.5;
+                var half:Number = Math.sqrt(42 * 42 - yy * yy);
+                if (half > 0)
+                    bmp.fillRect(new Rectangle(58 - half, 22 + row, half * 2, 1), 0x111317);
+            }
+            _drawText(bmp, "T", 22, 22, 72, 84, "_sans", 44, true, 0xffbe14, 0);
+            _drawText(bmp, "NYC TAXI", 102, 24, 150, 36, "_sans", 26, true, 0x111317, 0);
+            _drawText(bmp, "7Y48 \u00B7 MEDALLION", 102, 56, 150, 24, "_sans", 13, true, 0x111317, 0);
+            _drawText(bmp, "$3.00 INITIAL FARE", 102, 82, 150, 22, "_sans", 12, false, 0x111317, 0);
+            var tex:Texture = new Texture(bmp);
+            tex.wrapS = Texture.ClampToEdgeWrapping;
+            tex.wrapT = Texture.ClampToEdgeWrapping;
+            tex.magFilter = Texture.LinearFilter;
+            tex.minFilter = Texture.LinearMipmapLinearFilter;
+            tex.generateMipmaps = true;
+            tex.colorSpace = Texture.SRGBColorSpace;
+            return tex;
+        }
+
+        // NY Empire Gold plate (controllers.js:174-202): yellow field, dark blue
+        // header, "7Y48" medallion number.
+        public static function nyPlate():Texture
+        {
+            var W:int = 256;
+            var H:int = 128;
+            var bmp:BitmapData = new BitmapData(W, H, false, 0xffb81c);
+            bmp.fillRect(new Rectangle(6, 6, 244, 24), 0x0d2244);
+            _drawText(bmp, "NEW YORK", 0, 4, W, 28, "_sans", 15, true, 0xffb81c, 0);
+            _drawText(bmp, "7Y48", 0, 28, W, 58, "_sans", 48, true, 0x0d2244, 0);
+            _drawText(bmp, "NYC T&LC", 0, 94, W, 24, "_sans", 13, true, 0x0d2244, 0);
+            var tex:Texture = new Texture(bmp);
+            tex.wrapS = Texture.ClampToEdgeWrapping;
+            tex.wrapT = Texture.ClampToEdgeWrapping;
+            tex.magFilter = Texture.LinearFilter;
+            tex.minFilter = Texture.LinearMipmapLinearFilter;
+            tex.generateMipmaps = true;
+            tex.colorSpace = Texture.SRGBColorSpace;
+            return tex;
+        }
+
+        // MTA bus destination sign (traffic.js CanvasTexture): amber LED text on
+        // a black rollsign.
+        public static function busDest():Texture
+        {
+            var W:int = 256;
+            var H:int = 64;
+            var bmp:BitmapData = new BitmapData(W, H, false, 0x080b0f);
+            bmp.fillRect(new Rectangle(3, 3, W - 6, 2), 0xff9d1c);
+            bmp.fillRect(new Rectangle(3, H - 5, W - 6, 2), 0xff9d1c);
+            _drawText(bmp, "M15  CITY HALL", 0, 14, W, 36, "_sans", 24, true, 0xffb23c, 0);
+            var tex:Texture = new Texture(bmp);
+            tex.wrapS = Texture.ClampToEdgeWrapping;
+            tex.wrapT = Texture.ClampToEdgeWrapping;
+            tex.magFilter = Texture.LinearFilter;
+            tex.minFilter = Texture.LinearMipmapLinearFilter;
+            tex.generateMipmaps = true;
+            tex.colorSpace = Texture.SRGBColorSpace;
+            return tex;
+        }
+
+        // Player helicopter livery band: navy field, gold ribbon, white N-number.
+        public static function heliDecal():Texture
+        {
+            var W:int = 256;
+            var H:int = 64;
+            var bmp:BitmapData = new BitmapData(W, H, false, 0x132c58);
+            bmp.fillRect(new Rectangle(0, 44, W, 12), 0xc79a3a);
+            bmp.fillRect(new Rectangle(0, 58, W, 6), 0x8f1f1f);
+            _drawText(bmp, "N360NY", 0, 8, W, 38, "_sans", 30, true, 0xf4f7fb, 0);
+            var tex:Texture = new Texture(bmp);
+            tex.wrapS = Texture.ClampToEdgeWrapping;
+            tex.wrapT = Texture.ClampToEdgeWrapping;
+            tex.magFilter = Texture.LinearFilter;
+            tex.minFilter = Texture.LinearMipmapLinearFilter;
+            tex.generateMipmaps = true;
+            tex.colorSpace = Texture.SRGBColorSpace;
+            return tex;
+        }
+
         // One centred line of text rasterised into a bitmap (the route Starling's
         // TrueTypeCompositor uses: BitmapData.draw(TextField)). `dy` shifts the
         // block down so the baseline lands where the canvas fillText put it.

@@ -16,6 +16,7 @@
 //   outer buildings, 2 km cells           -- five facade styles + roof caps
 //   outer trees, 1 km cells, merged static -- three leaf kinds
 //   outer subway entrances                -- stair hole + green rail frame
+//   outer road paint + street furniture   -- CityOuter (batch 31)
 //
 // The midtown window keeps CityBuilder's geometry and the asphalt ground plane
 // is shrunk to that window (CityBuilder.buildGround), so land / water only ever
@@ -246,8 +247,52 @@ package city
                 bridges[bname] = { a: [ax, az], mid: [mx, mz], dir: [dx, dz] };
             }
 
+            // Batch 31: every avenue and numbered street run, for CityOuter's
+            // paint and street furniture outside the playable window.
+            var nav:int = ba.readInt();
+            var avenues:Array = new Array(nav);
+            var avi:int;
+            for (avi = 0; avi < nav; avi++)
+            {
+                var avx:Number = ba.readFloat();
+                var navs:int = ba.readInt();
+                var avSegs:Array = new Array(navs);
+                var avj:int;
+                for (avj = 0; avj < navs; avj++)
+                {
+                    var az0:Number = ba.readFloat();
+                    var az1:Number = ba.readFloat();
+                    var aw:Number = ba.readFloat();
+                    var alanes:int = ba.readInt();
+                    var adir:int = ba.readInt();
+                    avSegs[avj] = [az0, az1, aw, alanes, adir];
+                }
+                avenues[avi] = { x: avx, segs: avSegs };
+            }
+            var nst:int = ba.readInt();
+            var streets:Array = new Array(nst);
+            var sti:int;
+            for (sti = 0; sti < nst; sti++)
+            {
+                var stn:int = ba.readInt();
+                var stz:Number = ba.readFloat();
+                var nrun:int = ba.readInt();
+                var runs:Array = new Array(nrun);
+                var rj:int;
+                for (rj = 0; rj < nrun; rj++)
+                {
+                    var rx0:Number = ba.readFloat();
+                    var rx1:Number = ba.readFloat();
+                    var rdir:int = ba.readInt();
+                    var rw:Number = ba.readFloat();
+                    runs[rj] = [rx0, rx1, rdir, rw];
+                }
+                streets[sti] = { n: stn, z: stz, segs: runs };
+            }
+
             _geo = { blocks: blocks, parks: parks, centralPark: cp, piers: piers,
-                     landmarks: landmarks, bridges: bridges, land: _land };
+                     landmarks: landmarks, bridges: bridges, land: _land,
+                     avenues: avenues, streets: streets };
             _data = { buildings: buildings, trees: trees, subway: subway };
         }
 
@@ -275,6 +320,7 @@ package city
             _buildBuildings(city);
             _buildTrees(city);
             _buildSubway(city);
+            _buildOuter(city);
 
             // Batch 29: the eleven Midtown landmark models and the four East River
             // bridges. Both are outside the per-cell cull records on purpose:
@@ -695,6 +741,15 @@ package city
         }
 
 
+        private function _buildOuter(city:City):void
+        {
+            if (_geo["avenues"] == null) return;
+            var o:CityOuter = new CityOuter();
+            var stats:String = o.build(city, _geo, this,
+                                       _winX0, _winZ0, _winX1, _winZ1);
+            trace("[CityOuter] " + stats);
+        }
+
         // ------------------------------------------------------------------ subway
 
         private function _buildSubway(city:City):void
@@ -724,6 +779,30 @@ package city
         }
 
         // -------------------------------------------------------------- mesh helpers
+
+        // Batch 31: CityOuter hands its per-cell geometry here so it shares the
+        // island's distance + frustum cull records. Shadow casting stays off
+        // (BLD_SHADOW 0), exactly like the outdoor island cells.
+        public function addOuterGeo(geo:CityGeo, material:Material, name:String,
+                                    x0:Number, x1:Number, z0:Number, z1:Number,
+                                    limit:Number):void
+        {
+            if (geo == null || geo.isEmpty) return;
+            _addCell(geo, material, name, x0, x1, z0, z1, limit, BLD_SHADOW, false);
+        }
+
+        // Paint is a thin flat layer over the whole street grid; it is always
+        // drawn and never distance-culled.
+        public function addOuterStatic(geo:CityGeo, material:Material, name:String):void
+        {
+            _addStatic(geo, material, name, false, false);
+        }
+
+        // Batch 31: the instanced outer street-furniture group.
+        public function addOuterGroup(group:Group):void
+        {
+            if (group != null) root.add(group);
+        }
 
         private function _addStatic(geo:CityGeo, material:Material, name:String,
                                     castShadow:Boolean, receiveShadow:Boolean):void

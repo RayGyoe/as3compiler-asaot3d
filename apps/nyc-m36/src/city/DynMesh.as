@@ -362,6 +362,33 @@ package city
                 setVert(pos, nrm, v + 1, x1, y1, z1, nx, ny, nz);
                 setVert(pos, nrm, v + 2, x2, y2, z2, nx, ny, nz);
                 setVert(pos, nrm, v + 3, x3, y3, z3, nx, ny, nz);
+                // Per-face 0..1 UVs: u along q0->q1, v along q0->q3. Projection
+                // (not a simple 0/1 assignment) keeps non-rectangular quads in
+                // the tapered / cylinder shapes inside the 0..1 face square.
+                var ue1x:Number = x1 - x0, ue1y:Number = y1 - y0, ue1z:Number = z1 - z0;
+                var ue3x:Number = x3 - x0, ue3y:Number = y3 - y0, ue3z:Number = z3 - z0;
+                var ul1:Number = ue1x * ue1x + ue1y * ue1y + ue1z * ue1z;
+                var ul3:Number = ue3x * ue3x + ue3y * ue3y + ue3z * ue3z;
+                if (ul1 < 1e-12) ul1 = 1;
+                if (ul3 < 1e-12) ul3 = 1;
+                var uvb:int = v * 2;
+                if (Math.abs(nx) > 0.9)
+                {
+                    // +/-X faces: swap so u runs along z and v runs up y.
+                    uv[uvb] = 1; uv[uvb + 1] = 0;
+                    uv[uvb + 2] = 1; uv[uvb + 3] = 1;
+                    uv[uvb + 4] = 0; uv[uvb + 5] = 1;
+                    uv[uvb + 6] = 0; uv[uvb + 7] = 0;
+                }
+                else
+                {
+                    uv[uvb] = 0; uv[uvb + 1] = 0;
+                    uv[uvb + 2] = 1; uv[uvb + 3] = 0;
+                    uv[uvb + 4] = ((x2 - x0) * ue1x + (y2 - y0) * ue1y + (z2 - z0) * ue1z) / ul1;
+                    uv[uvb + 5] = ((x2 - x0) * ue3x + (y2 - y0) * ue3y + (z2 - z0) * ue3z) / ul3;
+                    uv[uvb + 6] = 0;
+                    uv[uvb + 7] = ((x3 - x0) * ue3x + (y3 - y0) * ue3y + (z3 - z0) * ue3z) / ul3;
+                }
                 idx[w] = v; idx[w + 1] = v + 1; idx[w + 2] = v + 2;
                 idx[w + 3] = v; idx[w + 4] = v + 2; idx[w + 5] = v + 3;
                 v += 4;

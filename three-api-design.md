@@ -6895,3 +6895,65 @@ Oasis）、`temp/b30m.png`（Mall 轴线 → Bethesda）、`temp/b30be.png`（Be
 （28 行 / 1258×702 / 5.5 s / 298 KB）；`regress-b17` 14/15（`compute-m43` 正则假红，exit 0）。仍欠（§4）：
 CP 长椅 / 路灯 / 公园林、岩石雕刻细节与围栏 / 水库贴图、码头棚屋、borough 道路 / 高速 / 街具、外桥 GWB /
 Verrazzano、外岛阴影 / 树 LOD、地图岛层。
+
+### 53.22 批次 31（2026-12-29）：外岛道路与街具 + 内容贴图
+
+**D367 只搬真实曼哈顿大道 / 横街网格，不搬外区程序化街网。** `GEO.avenues` 22 条 / `GEO.streets` 132 条
+（与 `city-grid.js` 的 `avenues / streets` 同源）写进 `island.bin` 尾段：`avenues` = `count i32`，
+每条 `x f32` + `segCount i32`，每段 `{z0,z1,w f32, lanes,dir i32}`；`streets` = `count i32`，每条
+`n i32` + `z f32` + `runCount i32`，每条 run `{x0,x1 f32, dir i32, w f32}`。`CityIsland.load` 读成
+`_geo["avenues"]` / `_geo["streets"]`（avenue seg 用 `seg[2]=w / seg[3]=lanes / seg[4]=dir`，与
+`CityBuilder` 的现有 seg 约定一致），`build` 在 `_buildSubway` 之后调 `new CityOuter().build`。
+`boroughs.js` 的 12 区 `ZONE_LIST` 先用 `temp/measure-outer.cjs` 实测：24 m 步进输出 **7,337 条 run /
+5,248,820 点**（70 s），再按 250 m 建筑桶过滤剩 16 run / 203 点且与真实楼群错位（坐标/角度假设对不上），
+不是可用的几何数据 ⇒ 外区道路与街具整体登记 §4。`island.bin` 3,887,095 → **3,894,275 B**（+7,180 B）。
+
+**D368 外岛标线走静态 `CityGeo`，但必须永远可见。** `CityOuter` 用 `addOuterStatic`（`CityIsland._addStatic`）
+加 2 个静态 mesh：白色 `outer-paint`（0xc8c2ad / roughness 0.92）与黄色 `outer-paint-yellow`（0xc9a42e /
+0.90）。白线：每条大道 `b=1..lanes-1` 一条 0.14×3 m 虚线，x 偏移 `(b/lanes−0.5)·w·0.78`，每 9 m 一格，
+距同街交叉 11 m 内 / 窗口内跳过；双黄线：`dir==0` 的大道在 x±0.13..0.27 每 3.3 m 一根；人行横道：每对
+大道×横街交叉（avenue 段覆盖该街 z 且 run 覆盖 avenue x）在 `ax±(1.4..5.5)`、`sz±2.2` 铺 2 组横条。
+y 用 `PAINT_Y −0.018` / `YELLOW_Y −0.015`（岛层街区顶 0.13，路面在 −0.04..0.13 之间）。29,362 个平面
+四边形很便宜，走 `addOuterStatic`（不剔除）保证任何视角不 pop；标线不投 / 不接收阴影。
+
+**D369 外岛街具走 8 条 `DynMesh` 实例化批次，不合并静态几何。** 首版把信号杆 / 路灯 / 球灯 / 消防栓 /
+邮箱直接合进 `CityGeo`（`CELL 1500 / LIMIT 3400`）后是 **1,847,872 顶点 / 913,668 三角**、
+`CityIsland meshes 542`、p50 36 ms、rss 3102 MB——不可接受。改成 8 条 `DynMesh` 批次放进一个
+`outer-street` 组（`addOuterGroup`，`root.add`）：`_dPole`（`CAP_MASTS·3 + CAP_COBRAS·3 + CAP_POSTS·2`）、
+`_dHousing`（`CAP_MASTS·3`）、`_dBlade`（`CAP_MASTS`）、`_dLens`（`CAP_MASTS·6`）、`_dBulb`
+（`CAP_MASTS + CAP_COBRAS`）、`_dGlobe`（`CAP_POSTS`）、`_dHydrant`（`CAP_HYDRANTS·2`）、
+`_dMailbox`（`CAP_MAILBOXES`）；`CAP_MASTS 3200 / CAP_COBRAS 4000 / CAP_POSTS 6000 / CAP_HYDRANTS 4000 /
+CAP_MAILBOXES 2000`，`LIMIT 1800`。几何规则：每个有 avenue 段覆盖的大道×横街交叉，`aWidth/sWidth` 下限 7 m，
+角偏移 `half+1.25`，NE/SW 对角各一根 6.4 m 杆（0.14）→ 1.38×0.34×0.08 路名牌 → WALK 盒 → 6.5 m 悬臂（y 6.1）
+→ 角部 cobra（6.22）→ 悬臂端大道灯箱（0.40×1.12×0.28，`armDir·3.1`，y 5.42）+ 横街灯箱（`armDir·5.5`，
+绕 Y 90°）+ 每灯箱 3 个 0.14×0.42×0.06 镜片（y cy±0.36）；cobra 沿大道每 38 m 交替侧、x = ax±(w/2+1.08)、
+8.4 m 杆 + 2.3 m 臂 + 灯头（y 8.08）+ 灯泡（0.55×0.035×0.26，y 7.975）；铸铁球灯沿横街每 54 m 交替、
+z = sz±(w/2+1.22)、3.7 m 柱 + 柱头 + 0.40³ 盒球（y 3.98）；消防栓 / 邮箱每路口区间各 `2 / 1`：
+`ax−hw/2−0.8, zMid−16` / `ax+hw/2+0.8, zMid+16` / `ax+hw/2+1.2, zMid−22`。实测 `[CityOuter] signals 1068
+(2136 masts), cobras 2713, posts 4827, hydrants 2567, mailboxes 1287, paint quads 29362`，`meshes 319`
+（与批 30 相同）、p50 30–31 / rss 2285–2304 MB。
+
+**D370 `DynMesh` 必须给每面 UV，贴图才能落在实例化形状上。** 根因：`DynMesh.emitGeometry` 虽然分配了
+`uv` 数组却从未写入，所有实例化批次都是 `(0,0)`，带 map 的材质只采一个纹素（门贴 / 车牌 / 涂装 / 公交牌 /
+路名牌全变成平色）。修法：每个 quad 按 `u = dot(p−q0, q0→q1) / |q0→q1|²`、`v = dot(p−q0, q0→q3) / |q0→q3|²`
+填 0..1（q0/q1/q2/q3 顺序 = 0,0 / 1,0 / 1,1 / 0,1；tapered / cylinder 也保持面内 0..1）；±X 面单独交换成
+`u=1−v_old, v=u_old`：从 +X 外侧看屏幕右是 −Z、从 −X 外侧看是 +Z，两边都用 `1−v` 才能正向不镜像。
+这同时修好了 `CityOuter` 的路名牌和玩家 / 公交的贴花。`CityTextures` 新增 8 个程序化贴图：
+`pedCloth()` 64² 细布纹（2 px 织格、±1 %）、`carPaint()` 64² 金属粒（±1.5 %）、`carGlass()` 64² 斜向
+天空条纹、`tireTread()` 64² 胎纹、`taxiDoor()` 256×128 T&LC 门贴、`nyPlate()` 256×128 NY 车牌、
+`busDest()` 256×64 琥珀 LED 公交签、`heliDecal()` 256×64 N360NY 涂装带；接线：`PedRender` cloth map、
+`TrafficRender` paint / glass / wheel map + 12 槽 `_busSign`（`MeshBasicMaterial` + `busDest`，从 `_lamps`
+拆出）、`PlayerRender` paint / glass / wheel map + `_door`（2 槽 `taxiDoor`，±X 0.006×0.28×0.72，中心
+z 0.22 / y 0.30+slabH·0.5）、`_plate`（2 槽 `nyPlate`，0.34×0.15×0.012，前 y 0.485 / 后 y 0.772）、
+`_heliDecal`（2 槽 `heliDecal`，x±1.166、0.012×0.34×1.45）。首版 `carPaint` ±10 % 棋盘在 4.5 m 车侧显示
+横向罗纹、`pedCloth` ±12 % 4 px 织纹显示灯芯绒横条，降到 ±1.5 % / 2 px 消除。native materials 121 → 132。
+
+**D371 验证与范围。** 原生日志 `[CityOuter] signals 1068 (2136 masts), cobras 2713, posts 4827, hydrants 2567,
+mailboxes 1287, paint quads 29362`、`CityIsland … meshes 319 native materials 132 ms(load 2145, build 996)`；
+512 帧 `p50 30–31 / p95 32 / p99 34–76 / max 120–1747 / rss 2285–2304 MB`（批 30 p50 28 / rss 2187）；
+截图 `temp/b31final.png`（默认追尾 + 后牌）、`temp/b31texact2.png`（门贴正向）、`temp/b31texheli2.png`
+（机身涂装带）、`temp/b31texwalk2.png`（行人外观）、`temp/b31a.png` / `temp/b31h2–h4.png`（外岛标线与
+灯杆俯瞰）；临时改 `Cameras.as` 调试机位已还原；web `build-web` → 17.35 MB / 81.6 s，`verify-web --only
+nyc-m36 --shots` PASS（28 行 / 1258×702 / 7.7 s / 318 KB）；`regress-b17` 14/15（`compute-m43` 假红，exit 0）。
+登记 §4 的剩余：外区程序化街网（`ZONE_LIST` 5.25 M 采样点）与高速、外岛信号静态镜片 / 盒球灯 / 无剔除 /
+无灯池、公交单一目的地牌、无放样曲面贴花、AI 车无车牌 / 门贴。
