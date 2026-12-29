@@ -6705,3 +6705,54 @@ gcmax 20 gcshare 1.1 % rss 676 MB` 对关声音 `p99 20.0 over17ms 33 gcmax 11 g
 未做（§4）：`playbackRate`（档位最近邻 / 无多普勒）、滤波节点（无 3 射线遮挡 / 包围度 / `airCutoff`）、HRTF、真实 `load`、小设备池 `{6,1,5}`、`localStorage`、web 音频后端、
 218 路口都按大道相位出 walk 音、脚步用实体 x/z、人声 6 声线。
 
+
+### 53.19 批次 28（2026-12-29）：全岛数据、岛层与分块剔除
+
+**D349 全岛 fixture 用二进制 `island.bin`（NYI1）而不是 JSON。** `tools/gen-nyc.cjs --full` 把参考的
+`building-geodata.bin` / `tree-geodata` / `subway-geodata` / `nyc-geodata.js` 全量写成一个 big-endian
+二进制（magic `NYI1`、窗口 `x0,z0,x1,z1`、`buildings` `h(f32), y(i32), shells`、`trees` xz、`subway` xz、
+`landRings`、`blocks`、`parks`、`centralPark{outline,lawns,water}`、`piers`、
+`landmarks{x,z,w,d,h,ring}`、`bridges{a,mid,dir}`）。6.3 MB JSON 经 `JSON.parse` 需 **29.0 s**，读 3.7 MB
+`ByteArray` 只需 **1.9 s**（`ms(load 2038, build 740)`；web 878 ms）。`FileLoader.setResponseType("arraybuffer")`
+→ `ByteArray`；本运行时 `readFloat` 是**大端**（D41，GLTFLoader 也要 byte-swap），生成端逐 float 写 BE，
+AS 侧必须显式 `ba.endian = Endian.BIG_ENDIAN`（漏设会静默读成错数）。`assets/nyc/island.bin` 3,875,364 B；
+输出 37,352 栋（276,215 环点，1 sliver 丢弃）/ 70,680 树 / 530 地铁口 / 39 陆地环 / 2,691 街区 / 170 公园 /
+69 码头 / 36 地标 / 4 桥；`city.json` 不变。
+
+**D350 岛层叠在窗口之下，不做裁剪。** `CityBuilder.buildGround` 把沥青平面从 16 km × 16 km 缩到可玩窗口矩形
+（`map.repeat` 与中心随窗口），`CityIsland` 画水面 40 km × 40 km（y −0.18，`0x1b2e3a`，rough 0.28）、陆地
+（−0.04，`0x35383b`）、街区 0.13、公园 0.165、Central Park outline 0.16 / lawns 0.17 / water 0.18、码头 0.02；
+中城路面/人行道仍 ≥ 0.15 ⇒ 岛层只会从窗口**之外**露出，不需要任何裁剪 pass。外岛建筑/树/地铁生成时跳过与
+窗口 bbox 相交者（窗口内 3,384 楼 / 1,213 树 / 136 地铁仍由 CityBuilder 负责）。
+
+**D351 凹多边形必须耳切：`CityGeo.addFlatPoly`。** `addFlatRing` 从 0 号点扇形三角化在凹海岸线 / 岛环 /
+Central Park 湖上会出重叠和翻出多边形的三角形；新增 `addFlatPoly(ring, y, uvScale)`：双链顶点序 + 耳切 + 鞋带
+定绕向，`guard = n*4+32`、`stall > remaining` 丢退化点，输出经 `_flatTri`（与 `_fan` 同正面积绕向规则），
+`_ptInTri` 测耳。全部陆地、街区、公园、Central Park 三层、码头都用它。
+
+**D352 剔除 = 每格 XZ AABB 距离 + Gribb-Hartmann 视锥平面。** `CityIsland` 按 2 km 单元（建筑 23 格 / 116 网格 / 5
+立面桶 + 屋顶）与 1 km 单元（树 195 网格 / 3 叶种）建静态合并几何，每格（或每 chunk）记 `x0,x1,z0,z1`；
+`update(camX,camZ,fx,fz,camera)` 对 AABB 求相机水平距离（不是格心：2 km 格半对角 1.4 km，格心测试会让曼哈顿
+几乎全部「可见」），建筑预算 **BLD_LIMIT 3200 m**、树 **TREE_LIMIT 700 m**；再用 `projection × view` 的 6 个平面
+（`_setFrustum`；y 0..520 包住最高 472 m 塔）做 AABB 视锥拒绝；旧的 centre forward-dot（CULL_BACK −0.35）已删除——
+街面测试 35 个建筑格 vs 视锥后仍 35（2 km 格太粗）+ 视锥后可见 45/319。岛层 `castShadow` 一律 false
+（`BLD_SHADOW 0`）：阴影 RT 只覆盖中城 50 casters；把外岛格塞进 sun pass 会撞 D3D12 预算。`stats()` 报
+`cells / buildings / trees / meshes`；`NycM36.updateFrame` 在音效块前算水平 forward 并调 `update`。
+
+**D353 引擎阶段五百零五（as3compiler `f237e7d`，v0.4.487）+ 材质复用。** 全岛层把原生材质从 77 推到 90、静态
+网格 93 → 412：`S3D_DRAWS_PER_FRAME` 1024 → **2048**（反射 + 主通道 + 阴影，每 draw 两次
+`s3d_upload_constants`）；`S3D_MAX_PROGRAMS` 96 → **256**——96 槽时 LRU 每帧驱逐并重编译活程序（p50 37 ms 对
+隐藏岛层 19 ms），再多 3 个叶材质直接 `GPU device lost (0x887a0006) DEVICE_HUNG`；`d3d_glue.cc` 的
+`d3d_hardware_adapter` 改为枚举所有 D3D12 适配器取 `DedicatedVideoMemory` 最大者并打印（本机已是
+`adapter 0: NVIDIA GeForce RTX 4090 D (3072 MB)`；修的是混合显卡先枚举核显的情况）。AS 侧同时复用
+`city.facades / city.roofs / city.treeLeaves`（`CityBuilder` 把 3 个叶材质存进 `City.treeLeaves`），岛层只新增
+2 个地铁材质 ⇒ 原生材质 87；最终 512 帧 `p50 23 p95 26 p99 30 ms`（~42 fps；隐藏岛层 19 ms）。
+单测：`stage3d/program-pool` 门槛 ≥256、`stage3d/d3d-glue` 常量区门槛 ≥2048。
+
+**D354 外岛各层做法与明确不做。** 建筑：`CityBuilder.extrudeShell/ccw/facadeStyle` 改 `public static` 复用，
+五样式桶 + 屋顶（`CityGeometry` 的立面 UV / 法线与中城一致）+ `CityTextures.FACADE_STYLES` 材质共享；2 km 单 LOD。
+树：与中城同款 2 层 4 交叉卡 + 顶片（9 quad/棵）、按 `(x*7.3+z*3.1)%3` 分 3 叶种、1 km 单元静态合并；
+不用 InstancedMesh（kit 实例路径在岛层初次接入时同样触发 D3D12 设备丢失；静态路径已够 70k 树）。地铁口：暗井
+2.3×3.4 + 3 面绿框（远处近似；完整 7 件套仅窗口内）。不做（§4）：11 个手工地标模型（36 地标数据已写进 binary）、
+4 桥实体、Central Park drives/paths/sites/长椅花池、码头棚屋、borough 道路/高速/街具、外岛 1 km + 店面/party wall、
+树 3 级 LOD/树干/图集、外岛阴影、地图岛层图层。

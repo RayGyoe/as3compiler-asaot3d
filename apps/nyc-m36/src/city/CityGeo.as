@@ -140,6 +140,117 @@ package city
             this._fan(ring, base, n);
         }
 
+        // Flat polygon for an arbitrary simple ring (island / shoreline / park /
+        // Central Park water): addFlatRing fans from vertex 0, which is only right
+        // for convex rings, so concave shorelines get overlapping / outside
+        // triangles. Batch 28: ear clipping over a doubly-linked vertex order,
+        // with the same front-face convention as _fan (positive shoelace ->
+        // (0, i+1, i)). One shared vertex per corner is not emitted -- triangles
+        // are standalone like addTri, which is plenty for a flat layer drawn once.
+        public function addFlatPoly(ring:Array, y:Number, uvScale:Number):void
+        {
+            var n:int = ring.length / 2;
+            if (n < 3) return;
+            var area2:Number = 0;
+            var i:int;
+            for (i = 0; i < n; i++)
+            {
+                var j:int = (i + 1) % n;
+                area2 += Number(ring[i * 2]) * Number(ring[j * 2 + 1])
+                       - Number(ring[j * 2]) * Number(ring[i * 2 + 1]);
+            }
+            // Normalise to positive shoelace so both ear convexity and emission
+            // assume the same orientation.
+            var order:Array = new Array(n);
+            for (i = 0; i < n; i++) order[i] = (area2 >= 0) ? i : (n - 1 - i);
+            var prev:Array = new Array(n);
+            var next:Array = new Array(n);
+            for (i = 0; i < n; i++)
+            {
+                prev[i] = (i + n - 1) % n;
+                next[i] = (i + 1) % n;
+            }
+            var remaining:int = n;
+            var cur:int = 0;
+            var guard:int = 0;
+            var maxGuard:int = n * 4 + 32;
+            var stall:int = 0;
+            while (remaining > 3 && guard < maxGuard)
+            {
+                guard++;
+                var pa:int = int(prev[cur]);
+                var na:int = int(next[cur]);
+                var oa:int = int(order[pa]);
+                var ob:int = int(order[cur]);
+                var oc:int = int(order[na]);
+                var ax:Number = Number(ring[oa * 2]), az:Number = Number(ring[oa * 2 + 1]);
+                var bx:Number = Number(ring[ob * 2]), bz:Number = Number(ring[ob * 2 + 1]);
+                var cx:Number = Number(ring[oc * 2]), cz:Number = Number(ring[oc * 2 + 1]);
+                var cross:Number = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+                var ear:Boolean = cross > 1e-9;
+                if (ear)
+                {
+                    var scan:int = next[na];
+                    while (scan != pa)
+                    {
+                        var os:int = int(order[scan]);
+                        var px:Number = Number(ring[os * 2]), pz:Number = Number(ring[os * 2 + 1]);
+                        if (_ptInTri(px, pz, ax, az, bx, bz, cx, cz)) { ear = false; break; }
+                        scan = int(next[scan]);
+                    }
+                }
+                if (ear)
+                {
+                    this._flatTri(ax, az, bx, bz, cx, cz, y, uvScale);
+                    next[pa] = na;
+                    prev[na] = pa;
+                    remaining--;
+                    stall = 0;
+                    cur = na;
+                }
+                else
+                {
+                    cur = na;
+                    stall++;
+                    // Self-touching / doubled vertex: drop one to keep going.
+                    if (stall > remaining) { next[pa] = na; prev[na] = pa; remaining--; stall = 0; }
+                }
+            }
+            if (remaining == 3)
+            {
+                var o0:int = int(order[cur]);
+                var o1:int = int(order[next[cur]]);
+                var o2:int = int(order[next[next[cur]]]);
+                this._flatTri(Number(ring[o0 * 2]), Number(ring[o0 * 2 + 1]),
+                              Number(ring[o1 * 2]), Number(ring[o1 * 2 + 1]),
+                              Number(ring[o2 * 2]), Number(ring[o2 * 2 + 1]), y, uvScale);
+            }
+        }
+
+        private function _flatTri(ax:Number, az:Number, bx:Number, bz:Number,
+                                  cx:Number, cz:Number, y:Number, uvScale:Number):void
+        {
+            var s:Number = (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+            if (s > -1e-9 && s < 1e-9) return;
+            this._ensure(3);
+            var b:int = this._pos.length / 3;
+            this._push(ax, y, az, 0, 1, 0, uvScale > 0 ? ax * uvScale : 0, uvScale > 0 ? az * uvScale : 0);
+            this._push(bx, y, bz, 0, 1, 0, uvScale > 0 ? bx * uvScale : 0, uvScale > 0 ? bz * uvScale : 0);
+            this._push(cx, y, cz, 0, 1, 0, uvScale > 0 ? cx * uvScale : 0, uvScale > 0 ? cz * uvScale : 0);
+            if (s > 0) this._idx.push(b, b + 2, b + 1);
+            else this._idx.push(b, b + 1, b + 2);
+        }
+
+        private static function _ptInTri(px:Number, pz:Number,
+                                         ax:Number, az:Number, bx:Number, bz:Number,
+                                         cx:Number, cz:Number):Boolean
+        {
+            var d1:Number = (px - bx) * (az - bz) - (ax - bx) * (pz - bz);
+            var d2:Number = (px - cx) * (bz - cz) - (bx - cx) * (pz - cz);
+            var d3:Number = (px - ax) * (cz - az) - (cx - ax) * (pz - az);
+            return (d1 >= 0 && d2 >= 0 && d3 >= 0) || (d1 <= 0 && d2 <= 0 && d3 <= 0);
+        }
+
         // Fan-triangulate a flat polygon lying in the XZ plane. The winding has to
         // be decided from the ring's own orientation, not assumed: `addRect`'s
         // canonical order (x0,z0)->(x1,z0)->(x1,z1)->(x0,z1) has POSITIVE signed

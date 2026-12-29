@@ -111,10 +111,12 @@ package city
 
         private function buildGround(root:Group):void
         {
-            // The asphalt plane runs far past the fixture window: the fixture stops
-            // at 900 m east, and from a helicopter the edge would otherwise be a
-            // visible cliff into the sky. Distance + fog swallow the rest.
-            var plane:PlaneGeometry = new PlaneGeometry(16000, 16000, 1, 1);
+            // Batch 28: the asphalt plane is the playable midtown window only.
+            // Past the window, CityIsland draws the island's land slabs and the
+            // harbour water (the old 16 km square would have covered both).
+            var gw:Number = _data.windowX1 - _data.windowX0;
+            var gd:Number = _data.windowZ1 - _data.windowZ0;
+            var plane:PlaneGeometry = new PlaneGeometry(gw, gd, 1, 1);
             var material:MeshStandardMaterial = new MeshStandardMaterial();
             // Tagged so CityNativeSet knows this is the one surface that takes the
             // planar reflection (CityReflection / CityNative.FS uHasReflection).
@@ -129,7 +131,8 @@ package city
             material.roughness = 0.90;
             material.metalness = 0.03;
             var map:Texture = CityTextures.asphalt();
-            map.repeat.set(400, 400);
+            // Same 40 m tile as the old 16 km plane's repeat 400.
+            map.repeat.set(gw / 40.0, gd / 40.0);
             material.map = map;
             // Night bounce. 0x33291d was a warm sodium brown and, once the exposure went
             // to 1.30, it turned the whole street into mud: every square metre of road
@@ -142,6 +145,8 @@ package city
             var mesh:Mesh = new Mesh(plane, material);
             // PlaneGeometry lies in XY; lay it down so its +Y becomes world +Y.
             mesh.rotation.x = -Math.PI * 0.5;
+            mesh.position.x = (_data.windowX0 + _data.windowX1) * 0.5;
+            mesh.position.z = (_data.windowZ0 + _data.windowZ1) * 0.5;
             mesh.receiveShadow = true;
             mesh.name = "ground";
             root.add(mesh);
@@ -2089,8 +2094,8 @@ package city
 
         // Walls for one closed ring, with the uv run accumulating along the
         // perimeter so the window grid never stretches on a long facade.
-        private function extrudeShell(geo:CityGeo, ring:Array, y0:Number, y1:Number,
-                                      periodU:Number, periodV:Number):void
+        public static function extrudeShell(geo:CityGeo, ring:Array, y0:Number, y1:Number,
+                                            periodU:Number, periodV:Number):void
         {
             var n:int = ring.length / 2;
             var i:int;
@@ -2112,7 +2117,7 @@ package city
         // Ring orientation, without allocating for the common case. `wantCCW`
         // selects the winding a SOLID wants (walls face out) versus the one a HOLE
         // wants (walls face into the courtyard).
-        private static function ccw(ring:Array, wantCCW:Boolean):Array
+        public static function ccw(ring:Array, wantCCW:Boolean):Array
         {
             var n:Number = ring.length;
             var area:Number = 0;
@@ -2256,6 +2261,7 @@ package city
                 // writes on) while discarding the transparent texels.
                 foliage.alphaTest = 0.45;
                 foliage.side = MeshStandardMaterial.DoubleSide;
+                _city.treeLeaves.push(foliage);
                 addChunks(root, leaves[k], foliage, "leaves" + k, false, true);
             }
 

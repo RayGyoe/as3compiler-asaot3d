@@ -23,12 +23,18 @@
 //   * audio: the procedural city sound system (CityAudio + AudioSynth,
 //     flash.media Sound.loadPCMFromByteArray; batch 27: fixed-sample pools,
 //     10 Hz control tick, collision/footstep/horn/signal events).
-//   * NOT ported, deliberately: SSR/bloom, the full 37 k-building island
-//     (the fixture is the midtown window tools/gen-nyc.cjs clips), and per-lamp
+//   * batch 28: the rest of New York is loaded from assets/nyc/island.bin
+//     (NYI1, 3.7 MB: 37 352 buildings, 70 680 street trees, 530 subway
+//     entrances, land / islands / boroughs / blocks / parks / Central Park /
+//     piers) by CityIsland, underneath the midtown window, with distance +
+//     frustum chunk culling. Landmark models, bridges, park roads and outer
+//     street furniture are still deliberately not built (threejs-gap §4).
+//   * NOT ported, deliberately: SSR/bloom, lofted landmark models and per-lamp
 //     lighting (the standard program sums only two directional lights).
 //
-// The data fixture is the reference's own, clipped to a 1.8 x 2.5 km midtown
-// window by tools/gen-nyc.cjs -- see that file's header for provenance.
+// The data fixtures are the reference's own: city.json is clipped to the
+// 1.8 x 2.5 km playable midtown window and island.bin is the whole-island
+// layer -- both written by tools/gen-nyc.cjs (see its header for provenance).
 //
 // CONTROLS (batch 25: the reference key map, main.js:590-636)
 //   1 2 3 4           player mode: person / car / cyclist / helicopter
@@ -86,6 +92,7 @@ package
     import city.City;
     import city.CityBuilder;
     import city.CityData;
+    import city.CityIsland;
     import city.CityNative;
     import city.CityNativeSet;
     import city.CityProbe;
@@ -124,6 +131,8 @@ package
             1.5707963267948966, 0, 3.141592653589793, -1.5707963267948966, 1.152571997215669];
 
         private var _data:CityData;
+        private var _island:CityIsland;
+        private var _islandLoadAt:int = 0;
         private var _city:City;
         private var _sky:SkyRig;
         // Non-null only when the build carries the E6 native shader channel
@@ -411,6 +420,34 @@ package
                     + Traffic.CAR_COUNT + " cars + " + Traffic.BUS_COUNT + " buses, "
                     + Crowd.PED_COUNT + " pedestrians, "
                     + (d.trees.length / 2) + " trees, " + (d.subway.length / 2) + " subway entrances");
+
+            // Batch 28: the whole-island layer loads asynchronously after the
+            // playable window, so startup time is unchanged when it is absent.
+            _island = new CityIsland();
+            _islandLoadAt = getTimer();
+            _island.load("app:/assets/nyc/island.bin",
+                function(isl:CityIsland):void { self.onIslandReady(isl); },
+                function(e:Object):void { self.logLine("NycM36 island error: " + e); });
+        }
+
+        private function onIslandReady(isl:CityIsland):void
+        {
+            _island = isl;
+            if (_city == null) return;
+            var t0:int = getTimer();
+            _island.build(_city);
+            var tBuild:int = getTimer() - t0;
+            if (_island.root != null)
+            {
+                _scene.add(_island.root);
+                if (_native != null) CityNative.addTree(_native, _island.root);
+            }
+            // The island materials joined the city's facade / ground lists, so a
+            // re-apply of the current clock gives them their night emissive.
+            setHour(_clockHour);
+            logLine("NycM36 island: " + _island.stats()
+                    + " native materials " + (_native != null ? _native.count : 0)
+                    + " ms(load " + (getTimer() - _islandLoadAt) + ", build " + tBuild + ")");
         }
 
         // ------------------------------------------------------------------ clock
@@ -770,6 +807,16 @@ package
             if (_city != null && _city.steam != null) _city.steam.update(_steamTime);
             if (_city != null) _city.setSignalClock(_signalTime);
             if (_city != null && _city.godRays != null) _city.godRays.update(_steamTime);
+            // Batch 28: chunk culling / LOD for the whole-island layer.
+            if (_island != null && _island.root != null && _cam != null)
+            {
+                var ip:Vector3 = _camera.position;
+                var ifx:Number = _cam.lookX - ip.x;
+                var ifz:Number = _cam.lookZ - ip.z;
+                var il:Number = Math.sqrt(ifx * ifx + ifz * ifz);
+                if (il > 1e-6) { ifx /= il; ifz /= il; }
+                _island.update(ip.x, ip.z, ifx, ifz, _camera as PerspectiveCamera);
+            }
             if (_sound != null && _ctl != null && _cam != null)
             {
                 var acp:Vector3 = _camera.position;

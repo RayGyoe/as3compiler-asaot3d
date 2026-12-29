@@ -49,6 +49,12 @@ asaotui 控制面板（就地链接的 `../asaotui`，不是复制进来的副�
 窗口 `[-900,900]×[-1500,950]` 米，原点在第五大道与 42 街路口，+x 向东、+z 向南，
 世界坐标相对正北旋转了 29.02°。最高 472 m（-711,-1251），帝国大厦 427 m 在 (201,-46)。
 
+`assets/nyc/island.bin`（3.70 MB，第二十八批，`gen-nyc.cjs --full` 写出的 NYI1 大端二进制）是窗口之外的
+全岛层：37,352 栋建筑（276,215 环点）、70,680 棵行道树、530 个地铁口、39 个陆地环（Manhattan / upper /
+6 岛 / 5 区）、2,691 个街区环、170 个公园环、Central Park outline / lawns / water、69 个码头、36 条地标
+数据与 4 座桥数据；由 `CityIsland` 在窗口之下绘制（水面 / 陆地 / 街区 / 公园 / 码头 / 外岛楼 / 树 / 地铁口），
+窗口内仍由 `CityBuilder` 负责。
+
 ## 引擎约束怎么绕
 
 | 约束 | 复刻做法 |
@@ -66,7 +72,7 @@ asaotui 控制面板（就地链接的 `../asaotui`，不是复制进来的副�
 | 引擎有 compute（M43）但这城不用 | 车 / 人 / 灯是 CPU 每帧写**每实例** `iXform` / `iSize`（`DynMesh` 实例化批），不是 GPU 蒙皮；原生 compute（D3D12 `cs_5_1`）由 `ocean-m34` 的 FFT 用 |
 | 车会「浮」（缺接地影） | 车现在自己投影（`DynMesh.castShadow = true`）；车底深色底裙 + 车尾一条自发光灯条（夜里 `0.25 + v*2.35`）仍在 |
 | 面积光照代价 | 树冠做成两层交叉 billboard（每树 14 三角形）：单层四片共用一个法线，轮廓没有肩线 |
-| TSL 不可用 | 天空/立面/沥青/人行道全部**生成 `BitmapData`**，地面图 repeat 400 |
+| TSL 不可用 | 天空/立面/沥青/人行道全部**生成 `BitmapData`**，地面图按 40 m 一瓦 repeat（窗口尺寸 / 40） |
 
 ## 画面
 
@@ -645,6 +651,25 @@ fillSpan / fillWorld`）以及 kit 的 `Stats` 角落小条整段退役（`NycM3
 
 验证：原生构建 EXIT 0（2 条既有警告，`355/413 sources reachable`）→ `NycM36 ambience on (55%) … AudioSynth buffers=2`；25 s 实跑 `temp/nyc-b27e.log`（`ticks=267 fires=195 step:172 talk:10 horn:9 tick:3 honk:1`，池 `8/2/7`，`ms(build 119, tick 0, max 96)`）、45 s 实跑 `temp/nyc-b27f.log`（`horn:11`、`buffers=47 samples=1,620,218`）、`temp/nyc-b27c.log`（50 步 3.7 s）；临时探针（已撤回）`temp/nyc-b27g.log`：`NycM36 probe crash` → `crashBody:1 crashHorn:1`（随后 `tick:3 talk:2`）；截图 `temp/b27e.png`（面板 `Ambience (S)` 勾选、音量 55 %）；web 13.24 MB / 72.6 s，`verify-web --only nyc-m36 --shots` PASS（22 行 / 1258×702 / 4.0 s / 296 KB；web 无音频后端不发声，与批 9 同口径）；`regress-b17` 3/3 ok。
 
+### 第二十八批：全岛数据管线 + 岛层 + 分块剔除（2026-12-29）
+
+按 `docs/threejs-gap.md` §3 的批次 28。目标是把场景从「1.8 × 2.5 km 中城窗口」扩到完整纽约：同一个
+`tools/gen-nyc.cjs` 增加 `--full`，把参考的 `building-geodata.bin` / `tree-geodata` /
+`subway-geodata` / `nyc-geodata.js` 全量写成一个二进制 fixture；`CityIsland.as` 把它铺在
+CityBuilder 的中城层**之下**（一切都 ≤ y 0.13，路面在 0.15），并新增分块距离 + 视锥剔除。窗口内仍由
+`CityBuilder` 负责（其沥青地面已缩到窗口矩形，岛层的陆地/水面只在窗口之外可见，无需裁剪）。
+
+| 项 | 内容 | 实测 / 结果 |
+|---|---|---|
+| **`tools/gen-nyc.cjs --full`**（LF） | 新增 `writeIsland()`，输出 `assets/nyc/island.bin`（默认 `island.json` 改名）：magic `NYI1`，窗口 `x0,z0,x1,z1`，建筑 `h/y/shells[outer,holes]`，树 xz 对，地铁 xz 对，landRings（Manhattan / upperManhattan / 6 岛 / 5 区），2,691 街区外环，170 公园环，Central Park outline / lawns / water，69 码头，36 地标（x/z/w/d/h + ring），4 桥（a/mid/dir） | 37,352 栋（276,215 环点，丢 1 个 sliver）/ 70,680 树 / 530 地铁 / 39 陆地环 / 2,691 街区 / 170 公园 / 69 码头 / 36 地标 / 4 桥；`island.bin` **3.70 MB**（3,875,364 B，head `NYI1 -900 -1500 900 950 37352`）；`city.json` 不变（370,761 B） |
+| **`CityIsland.as`**（884 行） | 水面 40 km × 40 km（`0x1b2e3a` / rough 0.28，`island-water`，y −0.18）；陆地 `addFlatPoly`（`0x35383b`，−0.04）；街区 0.13（人行道贴图）；公园 0.165（170 环）；Central Park outline 0.16 / lawns 0.17（`0xd7e2b2`）/ water 0.18（`0x2a4a58`）；码头 0.02；外岛建筑 2 km 单元 × 5 立面桶 + 屋顶（复用 `CityBuilder.extrudeShell/ccw/facadeStyle` 与 `city.facades / city.roofs`，跳过与窗口相交的 bbox）；外侧树 1 km 单元 × 3 叶种（静态合并，复用 `city.treeLeaves`，跳过窗口内）；外岛地铁口 394（井口 + 3 面绿框）；`load()` 经 `FileLoader(arraybuffer)` + `ByteArray(Endian.BIG_ENDIAN)` 直读 | **JSON 29.0 s → 二进制 1.9 s**（`ms(load 2038, build 740)`，web 878 / 830）；`CityIsland cells 23 buildings 33969 trees 67045 meshes 319`；`native materials 87`（窗口 77 + 2 地铁 + 3 立面/屋顶共享 + …）|
+| **剔除 / LOD 预算** | 每格记录 XZ 包围盒；距离判 AABB（不是格心：2 km 格半对角 1.4 km 会让全曼哈顿永远「可见」）→ 建筑 **3200 m** / 树 **700 m**；再用 `projection × view` 的 6 个 Gribb-Hartmann 平面做 AABB（y 0..520）视锥剔除（旧 centre forward-dot 在街面仍留 35 个建筑格）；阴影投射 `BLD_SHADOW 0`（岛层不进阴影 pass）；每帧 `NycM36.updateFrame` 调 `update(ip.x, ip.z, ifx, ifz, camera)` | 街面可见 **45/319 → 46/319**（建筑 ~35 + 树 ~6 格）；512 帧 `p50 23.0 / p95 26 / p99 30 ms`（约 42 fps；对无岛层 19 ms） |
+| **引擎修正（as3compiler 阶段五百零五，v0.4.487）** | `S3D_DRAWS_PER_FRAME` 1024 → **2048**（三 pass × 每 draw 两次常量上传）；`S3D_MAX_PROGRAMS` 96 → **256**（90 个 ShaderMaterial + 内部程序越过 96 后 LRU 每帧驱逐重编译 ⇒ p50 37 ms；再 +3 叶材质直接 `0x887a0006 DEVICE_HUNG`）；`d3d_hardware_adapter` 改为选 `DedicatedVideoMemory` 最大的 D3D12 适配器并打印（本机已先枚举到 RTX 4090 D） | 程序池 256 后 p50 37 → 23–24 ms；复用 `city.facades / roofs / treeLeaves` 让岛层只新增 2 个地铁材质（93 材质时挂设备 → 87 稳定）；单测 `stage3d/program-pool` ≥256、`stage3d/d3d-glue` ≥2048 全绿 |
+| **视觉验证** | 街景 `temp/b28fin.png`（42 fps）、Auto-Director Aerial `temp/b28ag.png`（中城之外无缝延展的 3.4 万栋楼）、Central Park Oasis `temp/b28ae.png`（公园绿面 / 湖 / 草坪 / 远处的 5th Ave 楼群）、East River `temp/b28af.png`（前景水面 + 岸线 + 天际线）、web `temp/web-shots/nyc-m36.png`（39 fps） | 无 `device lost` / `constant regions exhausted`；web 17.03 MB / 79.0 s，`verify-web --only nyc-m36 --shots` PASS（25 行 / 1258×702 / 5.0 s / 297 KB；island `load 878 build 830`）；`regress-b17` 3/3 |
+| **明确不做 / 登记 §4** | 11 个手工地标模型（landmarks 数据已在 binary，模型未建）；4 桥桥面/塔/缆；Central Park 园路 / drives / paths / sites / 长椅 / 花池；码头棚屋与建筑；borough 道路 / 高速 / 标线 / 外岛街具（信号杆、路灯、消防栓、地铁完整 7 件套）；外岛建筑 2 km 单 LOD（参考 1 km + 店面 + party wall + 屋顶细节）；外岛树静态合并无 3 级 LOD / 树干；外岛格不投阴影（`BLD_SHADOW 0`）；地图尚无岛层数据图层（仍用批 26 的窗口底图） | 记入 `docs/threejs-gap.md` §4；设计记录 `three-api-design.md` §53.19（D349–D354） |
+
+验证：原生构建 EXIT 0（2 条既有警告）→ `[CityIsland] buildings 33969 in 23 cells (116 meshes), trees 67045 in 195 cells, subway +394, park rings 170`、`NycM36 island: CityIsland cells 23 buildings 33969 trees 67045 meshes 319 native materials 87 ms(load 2038, build 740)`；512 帧 `ASC_FRAME_STATS=1` `p50 23 p95 26 p99 30 max 1726 rss 1953 MB gcmax 69 gcshare 0.5 %`；web 17.03 MB / 79.0 s，`verify-web` PASS；`temp/regress-b17.cjs` 3/3。引擎改动在 as3compiler 阶段五百零五（`f237e7d`）。
+
 ### 第二十五批：控制与相机 —— 4 玩家模式 + 11 相机预设按参考 `controllers.js` / `cameras.js` 重建（2026-12-29）
 
 按 `docs/threejs-gap.md` §3 的批次 25。参考源码 `temp/refnew/slop/js/controllers.js`（1456 行：4 实体 +
@@ -801,6 +826,7 @@ unlit，本来就不该走 PBR。`calls=` 只统计 AGAL 绘制，所以 50 → 
 ```
 src/NycM36.as          宿主：玩家模式 / 相机预设 / 传送 / 时刻 / HUD 接线（NycHud + NycMap）/ 键盘 / 帧循环
 src/city/CityData.as   fixture 解析（平铺 Number 数组，逐栋 min/max 包围盒）
+src/city/CityIsland.as  全岛层（NYI1 二进制 / 水陆地公园码头 / 外岛楼树地铁 / AABB 距离 + 视锥剔除）
 src/city/CityGeo.as    分块顶点累加器 + 鞋带面积定绕向
 src/city/CityTextures.as  立面（4 种 x 昼夜，256×512）/ 底商（昼夜）/ 沥青 / 人行道 / 草地 / 广告牌 / 天穹 / 树叶 / 接触阴影
 src/city/CityBuilder.as   地面 / 街区 / 路缘石 / 接触阴影 / 公园 / 标线 / 建筑挤出 / 底商条带 / 屋顶水塔 / 消防梯 / 树 / 路灯 / 信号灯+消防栓+垃圾桶 / 地铁口 / 广告牌 / 冠顶 / 蒸汽筒+路障 / 邮箱

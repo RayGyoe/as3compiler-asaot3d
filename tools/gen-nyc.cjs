@@ -46,8 +46,13 @@ function arg(name, fallback) {
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 }
 
+// --full writes the whole-island fixture (assets/nyc/island.json, batch 28):
+// every building, tree, subway entrance and the complete GEO geodata, with no
+// midtown window. The default stays the clipped playable city.json.
+const FULL = process.argv.includes('--full');
+
 const SRC = path.resolve(arg('src', path.join(ROOT, '..', 'temp', 'slop-newyork')));
-const OUT = path.resolve(arg('out', path.join(ROOT, 'assets', 'nyc', 'city.json')));
+const OUT = path.resolve(arg('out', path.join(ROOT, 'assets', 'nyc', FULL ? 'island.bin' : 'city.json')));
 
 // Midtown window, in metres. Covers 59th St (z = -1370) down to ~29th St
 // (z = +950) and 8th/9th Ave (x = -900) east to 2nd Ave (x = +900): the Empire
@@ -272,6 +277,123 @@ function lerpAtZ(a, b, z) {
   return [a[0] + (b[0] - a[0]) * t, z];
 }
 
+// ------------------------------------------------------------------------ island
+
+// Batch 28: the unclipped island fixture, as a BIG-ENDIAN binary blob.
+//
+// Why binary and not JSON: the 6.3 MB JSON took 29 s to load in the AOT
+// runtime (measured: NycM36 island ms(load 28904, build 335)), almost all of it
+// JSON.parse over ~500k numbers, which froze the first frame. The binary is
+// the same data in ~3.6 MB and parses with a straight ByteArray loop in well
+// under a second. ByteArray.readFloat is big-endian in this runtime (D41), so
+// every float is written BE here.
+//
+// Layout ("NYI1" = magic):
+//   window x0,z0,x1,z1                        4 f32
+//   buildings: count i32; each h f32, year i32, shellCount i32;
+//     each shell outerRing, holeCount i32, each holeRing
+//   trees: count i32, then x,z f32 pairs
+//   subway: count i32, then x,z f32 pairs
+//   landRings: count i32, each ring (manhattan, upper, islands..., boroughs...)
+//   blocks: count i32, each outer ring
+//   parks: ringCount i32, each ring
+//   centralPark: outline ring, lawnCount i32 + rings, waterCount i32 + rings
+//   piers: ringCount i32, each ring
+//   landmarks: count i32; each x,z,w,d,h f32 + ring
+//   bridges: count i32; each a.x,a.z,mid.x,mid.z,dir.x,dir.z f32
+//   ring = pointCount i32, then x,z f32 pairs
+const ISLAND_ISLANDS = ['roosevelt', 'randalls', 'governors', 'liberty', 'millRock', 'ellis'];
+const ISLAND_BOROUGHS = ['brooklyn', 'queens', 'bronx', 'statenIsland', 'newJersey'];
+
+function writeIsland(all, geo, trees, subway) {
+  const buildings = [];
+  let droppedSlivers = 0;
+  let bp = 0;
+  for (const b of all) {
+    const shells = [];
+    for (const rings of b.polygons) {
+      const outer = rings[0];
+      if (outer.length < 6 || polygonArea(outer) < MIN_BUILDING_AREA) { droppedSlivers++; continue; }
+      const holes = rings.slice(1).filter((h) => h.length >= 6 && polygonArea(h) >= MIN_BUILDING_AREA);
+      shells.push([outer, holes]);
+      bp += outer.length / 2;
+    }
+    if (!shells.length) continue;
+    buildings.push({ h: round1(b.height > 0 ? b.height : 12), y: b.year, s: shells });
+  }
+
+  const chunks = [];
+  let size = 0;
+  const push = (b) => { chunks.push(b); size += b.length; };
+  const f32 = (v) => { const b = Buffer.allocUnsafe(4); b.writeFloatBE(v, 0); push(b); };
+  const i32 = (v) => { const b = Buffer.allocUnsafe(4); b.writeInt32BE(v | 0, 0); push(b); };
+  const ring = (r) => { i32(r.length / 2); for (let k = 0; k < r.length; k++) f32(r[k]); };
+  const ringOf = (r) => ring(r); // flat [x,z,...]
+  const objRing = (o) => ring(o.ring);
+
+  push(Buffer.from('NYI1', 'latin1'));
+  f32(WIN.x0); f32(WIN.z0); f32(WIN.x1); f32(WIN.z1);
+
+  i32(buildings.length);
+  for (const b of buildings) {
+    f32(b.h); i32(b.y || 0); i32(b.s.length);
+    for (const sh of b.s) { ring(sh[0]); i32(sh[1].length); for (const h of sh[1]) ring(h); }
+  }
+  i32(trees.length / 2);
+  for (let k = 0; k < trees.length; k++) f32(round1(trees[k]));
+  i32(subway.length);
+  for (const [x, z] of subway) { f32(round1(x)); f32(round1(z)); }
+
+  const land = [];
+  land.push(geo.manhattan || []);
+  land.push(geo.upperManhattan || []);
+  for (const k of ISLAND_ISLANDS) if (geo.islands && geo.islands[k]) land.push(geo.islands[k]);
+  for (const k of ISLAND_BOROUGHS) if (geo.boroughs && geo.boroughs[k]) for (const r of geo.boroughs[k]) land.push(r);
+  i32(land.length);
+  for (const r of land) ring(r);
+
+  const blocks = (geo.blocks || []).map((b) => b[0]);
+  i32(blocks.length);
+  for (const r of blocks) ringOf(r);
+
+  const parkRings = [];
+  for (const p of geo.parks || []) for (const r of p.rings) parkRings.push(r);
+  i32(parkRings.length);
+  for (const r of parkRings) ring(r);
+
+  const cp = geo.centralPark || {};
+  ring(cp.outline || []);
+  const lawns = (cp.lawns || []).map((l) => l.ring);
+  i32(lawns.length);
+  for (const r of lawns) ring(r);
+  const waters = (cp.water || []).map((w) => w.ring);
+  i32(waters.length);
+  for (const r of waters) ring(r);
+
+  const piers = (geo.piers || []).map((p) => p.ring);
+  i32(piers.length);
+  for (const r of piers) ring(r);
+
+  const lms = Object.keys(geo.landmarks || {}).map((k) => geo.landmarks[k]);
+  i32(lms.length);
+  for (const l of lms) {
+    f32(l.x); f32(l.z); f32(l.w); f32(l.d); f32(l.h); ring(l.ring || []);
+  }
+  const brs = Object.keys(geo.bridges || {}).map((k) => geo.bridges[k]);
+  i32(brs.length);
+  for (const b of brs) {
+    f32(b.a[0]); f32(b.a[1]); f32(b.mid[0]); f32(b.mid[1]); f32(b.dir[0]); f32(b.dir[1]);
+  }
+
+  fs.mkdirSync(path.dirname(OUT), { recursive: true });
+  fs.writeFileSync(OUT, Buffer.concat(chunks));
+  console.log(`gen-nyc: ${path.relative(ROOT, OUT)}  (island, no window, NYI1)`);
+  console.log(`  buildings   ${buildings.length} (${bp} ring points, dropped ${droppedSlivers} slivers)`);
+  console.log(`  trees       ${trees.length / 2}   subway ${subway.length}`);
+  console.log(`  land rings  ${land.length}   blocks ${blocks.length}   parks ${parkRings.length}   piers ${piers.length}   landmarks ${lms.length}   bridges ${brs.length}`);
+  console.log(`  bin         ${(size / 1048576).toFixed(2)} MB`);
+}
+
 // ----------------------------------------------------------------------------- main
 
 function main() {
@@ -291,6 +413,8 @@ function main() {
   const geo = readGeo(geoFile);
   const trees = readTrees(treeFile);
   const subway = readSubway(subwayFile);
+
+  if (FULL) { writeIsland(all, geo, trees, subway); return; }
 
   // ---- buildings: keep the whole footprint, drop slivers and degenerate rings.
   // Height 0 in the source means "not surveyed"; 12 m is a 4-storey walk-up,

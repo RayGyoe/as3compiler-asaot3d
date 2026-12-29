@@ -44,6 +44,11 @@ package city
         // emissiveIntensity so the window texture is the only emissive source.
         public var facades:Vector.<MeshStandardMaterial> = new Vector.<MeshStandardMaterial>();
         public var roofs:MeshStandardMaterial;
+        // The three alpha-tested foliage materials CityBuilder creates for the midtown
+        // trees. CityIsland reuses them so the outer island does not duplicate the three
+        // leaf programs (batch 28: each duplicate cost ~1.3 ms per frame in the D3D12
+        // program pool even at 256 slots, and the island shows the same leaf atlas).
+        public var treeLeaves:Vector.<MeshStandardMaterial> = new Vector.<MeshStandardMaterial>();
         // Batch 20: the cobra-head LED lens and the pedestrian post-top globe.
         // Unlit (MeshBasicMaterial, the native unlit channel) and recoloured in
         // setNight from the reference's uInteriorGlow curve.
