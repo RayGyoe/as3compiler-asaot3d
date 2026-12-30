@@ -729,15 +729,7 @@ package city
                                  cx:Number, cy:Number, cz:Number,
                                  dx:Number, dy:Number, dz:Number):void
         {
-            var a:Vector.<Number> = new Vector.<Number>(3, true);
-            var b:Vector.<Number> = new Vector.<Number>(3, true);
-            var c:Vector.<Number> = new Vector.<Number>(3, true);
-            var d:Vector.<Number> = new Vector.<Number>(3, true);
-            a[0] = ax; a[1] = ay; a[2] = az;
-            b[0] = bx; b[1] = by; b[2] = bz;
-            c[0] = cx; c[1] = cy; c[2] = cz;
-            d[0] = dx; d[1] = dy; d[2] = dz;
-            geo.addQuad(a, b, c, d, 0, 1, 0);
+            geo.addQuadCoords(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, 0, 1, 0);
         }
 
 

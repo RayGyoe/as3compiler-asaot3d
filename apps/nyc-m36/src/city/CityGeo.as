@@ -342,6 +342,21 @@ package city
                   nx, ny, nz);
         }
 
+        // Coordinate form of `addQuad`: the tree builder emits ~600k quads
+        // during island load, and packing each corner into a temporary
+        // Vector.<Number> cost ~2.4M short-lived GC objects -- enough churn to
+        // leave the wasm heap at the 2 GB ceiling before the first frame GC
+        // could reclaim it. Callers that already have the 12 numbers stay in
+        // registers instead of allocating.
+        public function addQuadCoords(ax:Number, ay:Number, az:Number,
+                                      bx:Number, by:Number, bz:Number,
+                                      cx:Number, cy:Number, cz:Number,
+                                      dx:Number, dy:Number, dz:Number,
+                                      nx:Number, ny:Number, nz:Number):void
+        {
+            this._quad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz);
+        }
+
         // Same quad, but with the caller supplying the four uv pairs. `addQuad`
         // hard-codes 0..1, which is right for a wall and wrong for anything that
         // has to sample a gradient: the contact-shadow strip needs v = 0 at the
