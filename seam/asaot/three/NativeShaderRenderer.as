@@ -240,7 +240,7 @@ package asaot.three
             if (entry == null || entry["dead"] == true) return;   // reported once already
 
             var program:Object = entry["program"];
-            var plan:Object = this._planFor(entry, material);
+            var plan:NativeUniformPlan = this._planFor(entry, material);
             _fnUseProgram(program);
             this._applySamplerStates(entry, material);
 
@@ -292,16 +292,18 @@ package asaot.three
 
         private function _applySamplerStates(entry:Object, material:ShaderMaterial):void
         {
-            var list:Array = entry["texList"];
-            if (list == null) return;
-            var declared:Object = material.samplers != null ? material.samplers : {};
-            var n:int = list.length;
+            var namesArr:Array = entry["texNames"];
+            if (namesArr == null) return;
+            var declared:Object = material.samplers;
+            var slotsArr:Array = entry["texSlots"];
+            var stagesArr:Array = entry["texStages"];
+            var n:int = namesArr.length;
             for (var i:int = 0; i < n; i++)
             {
-                var t:Object = list[i];
-                var mode:String = declared[t["name"]] != null ? String(declared[t["name"]]) : "";
-                var stage:int = int(t["stage"]);
-                var unit:int = int(t["slot"]);
+                var sname:String = namesArr[i];
+                var mode:String = declared != null && declared[sname] != null ? String(declared[sname]) : "";
+                var stage:int = stagesArr[i];
+                var unit:int = slotsArr[i];
                 // One canonical token per state, so the comparison is a string identity
                 // check rather than three branches.
                 //
@@ -508,7 +510,12 @@ package asaot.three
             var attrs:Object = {};
             var uniforms:Object = {};
             var textures:Object = {};
-            var texList:Array = [];
+            // Parallel arrays, not [{name, slot, stage}]: _applySamplerStates reads
+            // them on every draw, and an ol' Object lookup per sampler per draw was
+            // an as_dyn_get + strcmp in the web profile.
+            var texNames:Array = [];
+            var texSlots:Array = [];
+            var texStages:Array = [];
             if (names == null) return;
             for (var i:int = 0; i < names.length; i++)
             {
@@ -523,8 +530,9 @@ package asaot.three
                     // the unit -- not the value -- that carries the filter/wrap state
                     // (see _applySamplerStates).
                     textures[String(names[i])] = int(slots[i]);
-                    texList.push({ name: String(names[i]), slot: int(slots[i]),
-                                   stage: stages == null ? 0 : int(stages[i]) });
+                    texNames.push(String(names[i]));
+                    texSlots.push(int(slots[i]));
+                    texStages.push(stages == null ? 0 : int(stages[i]));
                 }
                 else
                 {
@@ -538,7 +546,9 @@ package asaot.three
             entry["attrs"] = attrs;
             entry["uniforms"] = uniforms;
             entry["textures"] = textures;
-            entry["texList"] = texList;
+            entry["texNames"] = texNames;
+            entry["texSlots"] = texSlots;
+            entry["texStages"] = texStages;
         }
 
         // ------------------------------------------------------------------
@@ -570,15 +580,15 @@ package asaot.three
         private static const UK_FLOATS:int = 4;     // >4 words -> setUniformFloats
         private static const UK_VEC:int = 5;        // 1..4 words -> setUniform1f..4f
 
-        private function _planFor(entry:Object, material:ShaderMaterial):Object
+        private function _planFor(entry:Object, material:ShaderMaterial):NativeUniformPlan
         {
-            var plan:Object = entry["plan"];
-            if (plan == null || plan["table"] != material.uniforms || plan["version"] != material.version)
+            var plan:NativeUniformPlan = entry["plan"];
+            if (plan == null || plan.table != material.uniforms || plan.version != material.version)
                 plan = this._buildPlan(entry, material);
             return plan;
         }
 
-        private function _buildPlan(entry:Object, material:ShaderMaterial):Object
+        private function _buildPlan(entry:Object, material:ShaderMaterial):NativeUniformPlan
         {
             var specTable:Object = entry["uniforms"];
             var texTable:Object = entry["textures"];
@@ -614,22 +624,15 @@ package asaot.three
                     boxes.push(box);
                 }
             }
-            var plan:Object = {
-                table: table,
-                version: material.version,
-                kinds: kinds,
-                names: names,
-                boxes: boxes,
-                n: kinds.length,
-                aProj: 0, aView: 0, aModel: 0, aMV: 0, aCam: 0
-            };
+            var plan:NativeUniformPlan = new NativeUniformPlan(table, material.version, kinds,
+                names, boxes, kinds.length);
             if (specTable != null)
             {
-                plan["aProj"] = this._autoKind(specTable, "projectionMatrix");
-                plan["aView"] = this._autoKind(specTable, "viewMatrix");
-                plan["aModel"] = this._autoKind(specTable, "modelMatrix");
-                plan["aMV"] = this._autoKind(specTable, "modelViewMatrix");
-                plan["aCam"] = this._autoKind(specTable, "cameraPosition");
+                plan.aProj = this._autoKind(specTable, "projectionMatrix");
+                plan.aView = this._autoKind(specTable, "viewMatrix");
+                plan.aModel = this._autoKind(specTable, "modelMatrix");
+                plan.aMV = this._autoKind(specTable, "modelViewMatrix");
+                plan.aCam = this._autoKind(specTable, "cameraPosition");
             }
             entry["plan"] = plan;
             return plan;
@@ -650,25 +653,25 @@ package asaot.three
             return UK_VEC;
         }
 
-        private function _uploadAutoUniforms(plan:Object, mesh:Mesh, program:Object):void
+        private function _uploadAutoUniforms(plan:NativeUniformPlan, mesh:Mesh, program:Object):void
         {
             var camera:Camera = this._camera;
             if (camera == null) return;
 
-            var k:int = int(plan["aProj"]);
+            var k:int = plan.aProj;
             if (k != 0) this._uploadAutoVec(program, "projectionMatrix", k, camera.projectionMatrix.elements);
-            k = int(plan["aView"]);
+            k = plan.aView;
             if (k != 0) this._uploadAutoVec(program, "viewMatrix", k, camera.matrixWorldInverse.elements);
-            k = int(plan["aModel"]);
+            k = plan.aModel;
             if (k != 0) this._uploadAutoVec(program, "modelMatrix", k, mesh.matrixWorld.elements);
-            k = int(plan["aMV"]);
+            k = plan.aMV;
             if (k != 0)
             {
                 var mv:Matrix4 = this._modelViewM;
                 mv.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld);
                 this._uploadAutoVec(program, "modelViewMatrix", k, mv.elements);
             }
-            k = int(plan["aCam"]);
+            k = plan.aCam;
             if (k != 0)
             {
                 var e:Vector.<Number> = camera.matrixWorld.elements;
@@ -712,13 +715,13 @@ package asaot.three
             }
         }
 
-        private function _uploadAuthorUniforms(plan:Object, program:Object):void
+        private function _uploadAuthorUniforms(plan:NativeUniformPlan, program:Object):void
         {
-            var n:int = int(plan["n"]);
+            var n:int = plan.n;
             if (n == 0) return;
-            var kinds:Array = plan["kinds"] as Array;
-            var names:Array = plan["names"] as Array;
-            var boxes:Array = plan["boxes"] as Array;
+            var kinds:Array = plan.kinds;
+            var names:Array = plan.names;
+            var boxes:Array = plan.boxes;
             for (var i:int = 0; i < n; i++)
             {
                 var box:* = boxes[i];
