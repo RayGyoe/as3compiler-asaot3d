@@ -144,6 +144,10 @@ package asaot.three
         // and skip the reset -- the next colour stream at slot 3 would then advance
         // once per INSTANCE.
         private static var _divState:Array = [0, 0, 0, 0, 0, 0, 0, 0];
+        // Streams this native channel currently leaves bound on the shared Context3D
+        // (static for the same reason as _divState: base/shadow/reflection renderers
+        // all feed one GPU context).
+        private static var _boundMask:int = 0;
         private var _fnSetSamplerState:Function = null;
         private var _fnU1f:Function = null;
         private var _fnU2f:Function = null;
@@ -929,6 +933,7 @@ package asaot.three
             var attrs:Object = entry["attrs"];
             if (attrs == null) return;
             var geometry:BufferGeometry = mesh.geometry;
+            var newMask:int = 0;
             for (var slot:String in attrs)
             {
                 var name:String = String(attrs[slot]);
@@ -957,6 +962,7 @@ package asaot.three
                     var p:BufferAttribute = geometry.getAttribute("position");
                     _context.setVertexBufferAt(slotI, buffers["vbo"], 0, this._formatOf(p.itemSize));
                     this._setDivisor(slotI, 0);
+                    newMask |= (1 << slotI);
                     continue;
                 }
                 var attr:BufferAttribute = geometry.getAttribute(target);
@@ -968,6 +974,7 @@ package asaot.three
                 }
                 var buf:VertexBuffer3D = this._ensureAttributeBuffer(geometry, target, attr);
                 _context.setVertexBufferAt(slotI, buf, 0, this._formatOf(attr.itemSize));
+                newMask |= (1 << slotI);
                 // PER-INSTANCE when the attribute carries a step rate (BufferAttribute
                 // .divisor, the three.js InstancedBufferAttribute role): the stream
                 // advances once per instance and its row count IS the instance count
@@ -982,6 +989,19 @@ package asaot.three
                     buffers["inst"] = attr.count;
                 }
             }
+            var stale:int = _boundMask & ~newMask;
+            if (stale != 0)
+            {
+                for (var s:int = 0; s < 8; s++)
+                {
+                    if ((stale & (1 << s)) != 0)
+                    {
+                        _context.setVertexBufferAt(s, null, 0, null);
+                        this._setDivisor(s, 0);
+                    }
+                }
+            }
+            _boundMask = newMask;
             // InstancedBufferGeometry.instanceCount caps the draw (three.js: geometry
             // .instanceCount, Infinity there, 0 here). It never raises the count above
             // what the per-instance attributes hold.

@@ -735,6 +735,23 @@ Circle）与 `js/nyc-geodata.js` 的 `GEO.centralPark`。本批只做中央公�
 
 验证：原生构建 EXIT 0（2 条既有警告）→ `[CityOuter] signals 1068 (2136 masts), cobras 2713, posts 4827, hydrants 2567, mailboxes 1287, paint quads 29362`、`NycM36 island: CityIsland cells 23 buildings 33967 trees 67045 meshes 319 native materials 132 ms(load 2145, build 996)`；`ASC_FRAME_STATS=1` 512 帧 `p50 30–31 p95 32 p99 34–76 rss 2285–2304 MB`；web 17.35 MB / 81.6 s，`verify-web` PASS；`temp/regress-b17.cjs` 14/15（唯一红为 `compute-m43` 正则假红）。
 
+### 第三十二批：性能修复 —— D3D12 热路径 + 反射镜面预算（2026-12-29）
+
+用户反馈 `nyc-m36`（native D3D12）帧率无法稳定 60：基线 512 帧 `p50 30–31 / 27–29 fps`。先分段剖分：
+`s3d_wait_slot` 等待 0 ms（非 GPU 背压）；AS3 帧内 update base 1.4 / shadow 7.9 / probe 0 / sync 0.4 /
+refl 5.5 ms，主 pass 4.8 ms；C 侧 `drain 1947 ms / vb 4567` ⇒ 每帧 7.6 个动态顶点流上传缓冲被新建 +
+延迟释放。引擎与本 app 两侧修根因（全部临时插桩已清除）：
+
+| 项 | 内容 | 实测 / 结果 |
+|---|---|---|
+| **D3D12 动态上传环槽** | `stage3d_d3d.cc` 的 `S3DVBEntry` / `S3DIBEntry` 记 `unsigned slot`；serial 变化且本槽条目属于当前 `c->slot` 时原地复用同一 UPLOAD buffer；首次 bind 在 `Context3D_submit_ex`、batch 打开之前 ⇒ 命中路径无条件 `pending = 1`。**DEVICE_HUNG 根因**：复用前必须等那一次提交的精确 fence（`SetEventOnCompletion(e->fence, c->fenceEvent)`），只等槽位最新 fence / 不等会让 CPU 覆写 GPU 仍在读的映射内存 ⇒ `0x887a0006` | `s3d_stats` 每帧动态 buffer 新建 / 延迟释放归位；28 s 运行无 `device lost`；永久修复见 `patch-perf-exactwait` 口径（引擎阶段五百零六） |
+| **uniform / 流缓存** | `S3DNativeProg.varIdx[2][S3D_MAX_NRV]` O(1) 槽位查找；生成 C 的 `AsShaderUCacheEntry` open-addressed 表（`NativeProgram3D.uTag` 单调 id + 程序指针 + 名称，8192 槽）；`S3D_VBC_SLOTS` 2048→16384、`S3D_IBC_SLOTS` 512→4096；连续流 `memcpy` 去交错快径；`words == NULL` 解绑；seam `NativeShaderRenderer._boundMask` 解绑上一 mesh 实例流残留 | `p50 31 → 22 ms`（uniform / 查找热路径），然后叠加反射预算与流缓存稳定到 60 fps 门槛 |
+| **反射镜面预算（`CityReflection._skipInReflection`）** | 镜像 walk 保留天空 / 建筑（城市 + 岛层楼群・屋顶・地标・陆海）/ 底商 / 雨棚 / 水塔 / 消防梯 / 广告牌 / 建筑冠 / 车流 / 人群 / 玩家；隐藏地面层与街道小件（标线 / 人行道 / 路缘 / 井盖 / 接触阴影 / 信号 / 灯池 / cobra / 球灯 / 地铁口 / 热狗车 / 邮箱 / 蒸汽筒 / 树池・篦子 / 树干 / 叶簇 / 地面 / god ray）、整组 `bridges` / `outer-street` / `park`、岛层 `island-trees*` / `island-piers*` / `island-subway-*` / `island-parks*` / `island-sidewalks*` / `outer-paint*`；渲染后立即恢复。**不是静默降级**：主 pass 完整绘制全部对象，登记于 `threejs-gap.md` §4 | 反射 pass `~13 ms → ~1 ms`；draws 309,194 → 188,438 / 600 帧（轮一）→ 239,064 / 600 帧（恢复建筑 / 车流 / 人群 / 玩家 / 岛层楼群后）；1/4 与 1/2 镜像 RT 分辨率实测无收益（非填充率受限），不采用降分辨率 |
+| **收尾验证** | 原生重建 `EXIT 0`（清除全部临时插桩后）；28 s 运行第二窗口 `ASC_FRAME_STATS=1`；web 重编 + `verify-web --only nyc-m36 --shots` | 原生：`FRAME n=512 p50=17.00 p95=17.00 p99=18.00 max=107.00 over17ms=8 | gcmax=0.00 gcavg=0.00 | rss=2314MB`，HUD `60 fps`，`s3d_stats(d3d): 23.0s 1200 frames (52.2 fps，含 3 s 加载) 495864 draws 213 pso 139 compiles`，无 `device lost`；web：17.35 MB / 78.3 s，`verify-web` PASS（28 行 / 1258×702 / 6.0 s / 317 KB）；引擎阶段五百零六全量单元 423/425（2 个既有环境红）、示例 368 pass / 0 fail；截图 `temp/b32final.png` |
+| **登记 §4** | 反射剪裁清单与理由；外岛街具 / 岛层树 / 桥 / Central Park 的镜像省略属于 60 fps 预算取舍；其余批 31 遗留不变 | 设计记录 `three-api-design.md` §53.23（D372–D375） |
+
+验证：原生 `EXIT 0` → 28 s 第二窗口 `p50 17.00 p95 17.00 p99 18.00 over17ms=8`、HUD 60 fps、无 `device lost`；web `17.35 MB / 78.3 s` + `verify-web` PASS；引擎 `node test.ts` 示例 368 pass / 0 fail、单元 423/425。
+
 ### 第二十五批：控制与相机 —— 4 玩家模式 + 11 相机预设按参考 `controllers.js` / `cameras.js` 重建（2026-12-29）
 
 按 `docs/threejs-gap.md` §3 的批次 25。参考源码 `temp/refnew/slop/js/controllers.js`（1456 行：4 实体 +

@@ -6957,3 +6957,29 @@ mailboxes 1287, paint quads 29362`、`CityIsland … meshes 319 native materials
 nyc-m36 --shots` PASS（28 行 / 1258×702 / 7.7 s / 318 KB）；`regress-b17` 14/15（`compute-m43` 假红，exit 0）。
 登记 §4 的剩余：外区程序化街网（`ZONE_LIST` 5.25 M 采样点）与高速、外岛信号静态镜片 / 盒球灯 / 无剔除 /
 无灯池、公交单一目的地牌、无放样曲面贴花、AI 车无车牌 / 门贴。
+
+### 53.23 第三十二批：性能修复 —— D3D12 热路径 + 反射镜面预算（2026-12-29）
+
+**D372 动态流 / 索引上传缓冲按帧在飞环槽复用（引擎阶段五百零六）。** 根因：`Context3D_submit_ex` 每次
+提交都为动态顶点 / 索引流新建 UPLOAD buffer 并 `s3d_defer_release`，`nyc-m36` 每帧 7.6 个、`drain`
+1947 ms / `vb` 4567（3.25 ms/帧 `Release`）。`S3DVBEntry` / `S3DIBEntry` 增加 `unsigned slot`，条目属于
+当前 `c->slot` 且 serial 变化时原地重写同一映射 buffer。**DEVICE_HUNG 根因**：复用前必须等那一次提交的
+精确 fence（`SetEventOnCompletion(e->fence, c->fenceEvent)`），不能只等槽位最新 fence，也不能不等——
+CPU 覆写 GPU 仍在读的映射内存会间歇 `0x887a0006`。首次 bind 在 `s3d_draw` 开 batch 之前，命中路径
+无条件 `pending = 1`。
+
+**D373 热路径四件：`varIdx` / 名称缓存 / 缓存扩容 / 快径。** `S3DNativeProg.varIdx[2][S3D_MAX_NRV]`
+让 `s3d_native_uniform` O(1)；生成 C 的 `AsShaderUCacheEntry`（键 = 程序指针 + 单调 `NativeProgram3D.uTag`
++ 名称）去掉每 draw 反射表扫描；`S3D_VBC_SLOTS` 2048→16384、`S3D_IBC_SLOTS` 512→4096；连续流
+de-interleave 用 `memcpy`；`NativeShaderRenderer._boundMask` 解绑残留实例流。单独收益：`p50 31 → 22 ms`。
+
+**D374 反射镜面预算（`CityReflection._skipInReflection`）。** 平面反射从 13 ms 降到 1–2 ms，保留
+天空 / 建筑 / 底商 / 雨棚 / 水塔 / 消防梯 / 广告牌 / 建筑冠 / 车流 / 人群 / 玩家 / 岛层楼群・屋顶・地标・
+陆海；镜像 walk 时隐藏地面层与街道小件、`bridges` / `outer-street` / `park`、岛层树 / 码头 / 地铁口 /
+公园 / 人行道。渲染后恢复可见性，主 pass 完整绘制。1/4 与 1/2 镜像 RT 分辨率实测同速 ⇒ 不做降分辨率；
+`DynMesh` 的 `instanceCount` 尝试是回归已撤销。清单登记 `threejs-gap.md` §4。
+
+**D375 收尾与结果。** 清除全部 `[UpdProf]` / `[ReflVis]` / `[ShadowDbg]` / `[NSRInst]` 临时插桩并重建；
+28 s 运行第二窗口 `FRAME n=512 p50=17.00 p95=17.00 p99=18.00 max=107.00 over17ms=8 | gcmax=0.00 | rss=2314MB`、
+HUD 60 fps、无 `device lost`；web 17.35 MB / 78.3 s、`verify-web --only nyc-m36 --shots` PASS；引擎
+`node test.ts` 示例 368 pass / 0 fail、单元 423/425（2 个既有环境红）。截图 `temp/b32final.png`。

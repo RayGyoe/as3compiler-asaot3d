@@ -30,12 +30,24 @@
 // CityNative.FS that draws the main pass, so the road blends the reflection AFTER its
 // own tone map (mix in sRGB), never before -- otherwise the reflection would be
 // tone-mapped twice.
+//
+// BUDGET. The mirror pass runs in the same frame batch / 16.7 ms budget as the main
+// pass. Keep what the wet road visibly mirrors: sky, city architecture (buildings,
+// storefronts, awnings, water towers, fire escapes, roofs), billboards, building
+// crowns, traffic, crowd, player, and the island's buildings / roofs / landmarks /
+// land / water. Skip (see _skipInReflection) ground layers and street-level clutter
+// whose mirror footprints are a few blurred texels at most, the far bridges, the
+// outer-borough street group/paint, Central Park's ground/foliage group, and the
+// island's tree/piers/subway/parks/sidewalks batches. The full walk measured
+// 130 meshes / 1.0 M reflection vertices and ~5.5 ms CPU, which pushed the 60 fps
+// frame over budget; the skips are recorded in apps/nyc-m36/docs/threejs-gap.md §4.
 package city
 {
     import flash.display3D.Context3D;
     import flash.display3D.textures.TextureBase;
 
     import asaot.three.NativeShaderRenderer;
+    import asaot.three.core.Object3D;
     import asaot.three.cameras.Camera;
     import asaot.three.cameras.PerspectiveCamera;
     import asaot.three.math.Vector3;
@@ -63,6 +75,50 @@ package city
         }
 
         public function get map():TextureBase { return _map; }
+
+        // True for scene objects the mirror walk skips (see the file header). Prefix
+        // checks because CityBuilder/addChunks suffix chunk meshes with "#<index>"
+        // (contact-shadow#0, paint#0, cornices#0, parks#0, ...).
+        private static function _skipInReflection(n:String):Boolean
+        {
+            if (n == "bridges" || n == "outer-street" || n == "park") return true;
+            if (n.indexOf("contact-shadow") == 0) return true;
+            if (n.indexOf("paint") == 0) return true;
+            if (n.indexOf("manholes") == 0) return true;
+            if (n.indexOf("sidewalks") == 0) return true;
+            if (n.indexOf("curbs") == 0) return true;
+            if (n.indexOf("signal-") == 0) return true;
+            if (n.indexOf("lamp-pool") == 0) return true;
+            if (n.indexOf("lamp-cobras") == 0) return true;
+            if (n.indexOf("lamp-bulbs") == 0) return true;
+            if (n.indexOf("subway-") == 0) return true;
+            if (n.indexOf("cart-") == 0) return true;
+            if (n.indexOf("mailboxes") == 0) return true;
+            if (n.indexOf("steam-") == 0) return true;
+            if (n.indexOf("tree-pit-") == 0) return true;
+            if (n.indexOf("tree-grate") == 0) return true;
+            if (n.indexOf("trunks") == 0) return true;
+            if (n.indexOf("leaves") == 0) return true;
+            if (n.indexOf("ground") == 0) return true;
+            if (n.indexOf("god-rays") == 0) return true;
+            if (n.indexOf("rays") == 0) return true;
+            if (n.indexOf("parks#") == 0) return true;
+            if (n.indexOf("street-blades") == 0) return true;
+            if (n.indexOf("walk-boxes") == 0) return true;
+            if (n.indexOf("ped-posts") == 0) return true;
+            if (n.indexOf("ped-globes") == 0) return true;
+            if (n.indexOf("hydrants") == 0) return true;
+            if (n.indexOf("cornices") == 0) return true;
+            if (n.indexOf("hvac-units") == 0) return true;
+            if (n.indexOf("scaffold-sheds") == 0) return true;
+            if (n.indexOf("island-trees") == 0) return true;
+            if (n.indexOf("island-piers") == 0) return true;
+            if (n.indexOf("island-subway-") == 0) return true;
+            if (n.indexOf("island-parks") == 0) return true;
+            if (n.indexOf("island-sidewalks") == 0) return true;
+            if (n.indexOf("outer-paint") == 0) return true;
+            return false;
+        }
 
         // Render the mirror pass and arm the road's sampling for the main pass that
         // follows. `backW`/`backH` are the BACK-BUFFER size (the screen-space lookup
@@ -109,10 +165,23 @@ package city
             set.setRoadReflection(null, 0, 0, false);
             _context.setRenderToTexture(_map, true);
             // render() clears the target (its background pass) and walks the whole
-            // scene from the mirror viewpoint -- sky dome, towers, traffic. The road
-            // plane is back-facing from below and culls itself out, so the target
-            // holds only what the road should reflect.
+            // scene from the mirror viewpoint -- sky, architecture, billboards, traffic,
+            // crowd, player, island towers. The road plane is back-facing from below
+            // and culls itself out, so the target holds only what the road should
+            // reflect. Objects outside the wet-road budget are hidden for this walk
+            // only (see _skipInReflection) and restored before the main pass.
+            var hid:Array = [];
+            scene.traverse(function (o:Object3D):void {
+                if (!o.visible || o.name == null) return;
+                if (_skipInReflection(o.name))
+                {
+                    o.visible = false;
+                    hid.push(o);
+                }
+            });
             _renderer.render(scene, _cam);
+            var hi:int;
+            for (hi = 0; hi < hid.length; hi++) (hid[hi] as Object3D).visible = true;
             _context.setRenderToBackBuffer();
             // Arm the main pass: hand it the finished map and the back-buffer size.
             set.setRoadReflection(_map, backW, backH, true);
