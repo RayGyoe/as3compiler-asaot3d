@@ -1,5 +1,5 @@
 {
-  "generated": "2026-11-03T08:13:25.331Z",
+  "generated": "2026-12-30T14:28:38.171Z",
   "font": "fonts/Arial.ttf",
   "groups": [
     {
@@ -25,6 +25,10 @@
     {
       "id": "shader",
       "title": "原生着色器与海洋 · M30–M34"
+    },
+    {
+      "id": "showcase",
+      "title": "综合场景 · 复刻"
     }
   ],
   "demos": [
@@ -34,15 +38,15 @@
       "group": "start",
       "blurb": "M1 · 最简 AGAL 通路：一个绕 Y 轴自转的红色立方体",
       "status": "ok",
-      "bytes": 8902772,
-      "ms": 52874,
+      "bytes": 9397873,
+      "ms": 37222,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 52890
+      "wallMs": 37244
     },
     {
       "dir": "pbr-cube",
@@ -50,15 +54,15 @@
       "group": "start",
       "blurb": "M2 · GGX 微表面光照，右半用棋盘格 map 采样",
       "status": "ok",
-      "bytes": 8905688,
-      "ms": 52864,
+      "bytes": 9401481,
+      "ms": 37457,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 52874
+      "wallMs": 37473
     },
     {
       "dir": "loader-scene",
@@ -66,15 +70,15 @@
       "group": "start",
       "blurb": "M3 · three.js format 4 JSON → ObjectLoader 重建整棵场景树",
       "status": "ok",
-      "bytes": 8936796,
-      "ms": 52875,
+      "bytes": 9434564,
+      "ms": 38514,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 52887
+      "wallMs": 38528
     },
     {
       "dir": "texture-maps",
@@ -82,15 +86,15 @@
       "group": "start",
       "blurb": "M4 · 法线 / 粗糙度 / 金属度三张贴图各显其效",
       "status": "ok",
-      "bytes": 8910652,
-      "ms": 52916,
+      "bytes": 9407833,
+      "ms": 37705,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 52925
+      "wallMs": 37740
     },
     {
       "dir": "asset-load",
@@ -98,8 +102,8 @@
       "group": "start",
       "blurb": "M5 · 运行时从磁盘读 suzanne 场景与 PNG 贴图",
       "status": "ok",
-      "bytes": 8997881,
-      "ms": 53000,
+      "bytes": 9502228,
+      "ms": 38643,
       "assets": 2,
       "files": [
         "index.data",
@@ -107,7 +111,7 @@
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 53011
+      "wallMs": 38669
     },
     {
       "dir": "light-m6",
@@ -115,15 +119,15 @@
       "group": "light",
       "blurb": "M6 · 多光源逐光累加，聚光在地面留下椭圆光斑",
       "status": "ok",
-      "bytes": 8905800,
-      "ms": 52859,
+      "bytes": 9404363,
+      "ms": 38372,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 52874
+      "wallMs": 38388
     },
     {
       "dir": "shadow-m7",
@@ -131,15 +135,15 @@
       "group": "light",
       "blurb": "M7 · 深度预渲染 + 主 pass 阴影比较，悬空立方体投到地面",
       "status": "ok",
-      "bytes": 8906372,
-      "ms": 54204,
+      "bytes": 9402468,
+      "ms": 36655,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 54211
+      "wallMs": 36678
     },
     {
       "dir": "gltf-m8",
@@ -147,8 +151,8 @@
       "group": "light",
       "blurb": "M8 · 鸭子与 DamagedHelmet 同屏，emissive / AO 全贴图",
       "status": "ok",
-      "bytes": 13086865,
-      "ms": 57562,
+      "bytes": 13611086,
+      "ms": 40913,
       "assets": 2,
       "files": [
         "index.data",
@@ -156,7 +160,7 @@
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 57582
+      "wallMs": 40939
     },
     {
       "dir": "env-m9",
@@ -164,8 +168,8 @@
       "group": "light",
       "blurb": "M9 · 五个金属球只靠立方体环境贴图照明，粗糙度 0.05→1.0",
       "status": "ok",
-      "bytes": 9197539,
-      "ms": 55069,
+      "bytes": 9700258,
+      "ms": 37589,
       "assets": 6,
       "files": [
         "index.data",
@@ -173,7 +177,7 @@
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 55088
+      "wallMs": 37611
     },
     {
       "dir": "alpha-m10",
@@ -181,15 +185,15 @@
       "group": "light",
       "blurb": "M10 · 透明排序、alphaTest 镂空、ACES 高光滚降",
       "status": "ok",
-      "bytes": 8919919,
-      "ms": 54536,
+      "bytes": 9417915,
+      "ms": 36873,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 54542
+      "wallMs": 36895
     },
     {
       "dir": "geometry-m11",
@@ -197,15 +201,15 @@
       "group": "geometry",
       "blurb": "M11 · 七种几何画廊 + 线框 + 40 个屏外盒被视锥剔除",
       "status": "ok",
-      "bytes": 8992203,
-      "ms": 54466,
+      "bytes": 9504586,
+      "ms": 38539,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 54473
+      "wallMs": 38560
     },
     {
       "dir": "animation-m12",
@@ -213,15 +217,15 @@
       "group": "geometry",
       "blurb": "M12 · 关键帧插值、6 骨节鞭的 CPU 蒙皮、形变球",
       "status": "ok",
-      "bytes": 9097877,
-      "ms": 56836,
+      "bytes": 9618591,
+      "ms": 40102,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 56846
+      "wallMs": 40120
     },
     {
       "dir": "shadow-m13",
@@ -229,15 +233,15 @@
       "group": "geometry",
       "blurb": "M13 · 9 tap PCF + normalBias + 镂空 caster 透光",
       "status": "ok",
-      "bytes": 8914156,
-      "ms": 52782,
+      "bytes": 9412371,
+      "ms": 37815,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 52787
+      "wallMs": 37834
     },
     {
       "dir": "interaction-m14",
@@ -245,15 +249,15 @@
       "group": "interaction",
       "blurb": "M14 · 射线拾取彩色盒环，左拖旋转 / 滚轮 / 右键平移",
       "status": "ok",
-      "bytes": 8963879,
-      "ms": 52655,
+      "bytes": 9484650,
+      "ms": 39123,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 52662
+      "wallMs": 39147
     },
     {
       "dir": "stats-m15",
@@ -261,15 +265,15 @@
       "group": "interaction",
       "blurb": "M15 · stats.js 风格的 FPS / MS / MB 面板",
       "status": "ok",
-      "bytes": 8954103,
-      "ms": 52836,
+      "bytes": 9473560,
+      "ms": 39026,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 52841
+      "wallMs": 39045
     },
     {
       "dir": "texstate-m17",
@@ -277,8 +281,8 @@
       "group": "interaction",
       "blurb": "M17 · wrap / mip / anisotropy 这些字段真的生效",
       "status": "ok",
-      "bytes": 9112783,
-      "ms": 52406,
+      "bytes": 9614066,
+      "ms": 38678,
       "assets": 1,
       "files": [
         "index.data",
@@ -286,7 +290,7 @@
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 52414
+      "wallMs": 38707
     },
     {
       "dir": "uv-m18",
@@ -294,8 +298,8 @@
       "group": "interaction",
       "blurb": "M18 · offset / repeat / rotation 作用在采样坐标上",
       "status": "ok",
-      "bytes": 9116977,
-      "ms": 50645,
+      "bytes": 9618838,
+      "ms": 38563,
       "assets": 1,
       "files": [
         "index.data",
@@ -303,7 +307,7 @@
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 50653
+      "wallMs": 38585
     },
     {
       "dir": "renderstate-m19",
@@ -311,15 +315,15 @@
       "group": "interaction",
       "blurb": "M19 · 深度测试、混合、剔除模式的可见差异",
       "status": "ok",
-      "bytes": 8921596,
-      "ms": 50404,
+      "bytes": 9423234,
+      "ms": 38835,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 50411
+      "wallMs": 38852
     },
     {
       "dir": "scene-m20",
@@ -327,15 +331,15 @@
       "group": "interaction",
       "blurb": "M20 · 雾与四处 P1 分歧修正",
       "status": "ok",
-      "bytes": 8917120,
-      "ms": 46246,
+      "bytes": 9417317,
+      "ms": 35704,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 46252
+      "wallMs": 35742
     },
     {
       "dir": "panel-m24",
@@ -343,15 +347,15 @@
       "group": "widgets",
       "blurb": "M24 · asaotui 面板（滑杆 / 下拉 / 复选）驱动 3D 场景",
       "status": "ok",
-      "bytes": 10222117,
-      "ms": 61264,
+      "bytes": 11331977,
+      "ms": 51672,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 61321
+      "wallMs": 51695
     },
     {
       "dir": "cubeface-m25",
@@ -359,8 +363,8 @@
       "group": "widgets",
       "blurb": "M25 · 六面各涂一色，核对两个运行时的朝向上屏一致",
       "status": "ok",
-      "bytes": 8948114,
-      "ms": 46049,
+      "bytes": 9449892,
+      "ms": 35327,
       "assets": 6,
       "files": [
         "index.data",
@@ -368,7 +372,7 @@
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 46058
+      "wallMs": 35350
     },
     {
       "dir": "hdr-m25",
@@ -376,8 +380,8 @@
       "group": "widgets",
       "blurb": "M25 · 从 .hdr / .exr 全景图生成环境光照",
       "status": "ok",
-      "bytes": 9051327,
-      "ms": 46483,
+      "bytes": 9572515,
+      "ms": 38752,
       "assets": 2,
       "files": [
         "index.data",
@@ -385,7 +389,7 @@
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 46495
+      "wallMs": 38779
     },
     {
       "dir": "walk-m26",
@@ -393,8 +397,8 @@
       "group": "widgets",
       "blurb": "M26 · three.js webgl_animation_walk 的 AS3 复刻",
       "status": "ok",
-      "bytes": 12152128,
-      "ms": 53731,
+      "bytes": 12727983,
+      "ms": 46585,
       "assets": 9,
       "files": [
         "index.data",
@@ -402,7 +406,7 @@
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 53761
+      "wallMs": 46614
     },
     {
       "dir": "m26-parity",
@@ -410,8 +414,8 @@
       "group": "widgets",
       "blurb": "M26 · 与参照实现逐像素比对，打印 PARITY 报告后自行退出",
       "status": "ok",
-      "bytes": 11877597,
-      "ms": 53358,
+      "bytes": 12443255,
+      "ms": 56416,
       "assets": 3,
       "files": [
         "index.data",
@@ -419,7 +423,7 @@
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 53382
+      "wallMs": 56439
     },
     {
       "dir": "shader-m30",
@@ -427,15 +431,15 @@
       "group": "shader",
       "blurb": "M30 · 手写 GLSL 顶点 / 片段程序经原生通道上屏",
       "status": "ok",
-      "bytes": 8906906,
-      "ms": 46156,
+      "bytes": 9406352,
+      "ms": 17301,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 46161
+      "wallMs": 17328
     },
     {
       "dir": "shader-m31",
@@ -443,15 +447,15 @@
       "group": "shader",
       "blurb": "M31 · FFT 海洋需要的四项后端能力逐条验证",
       "status": "ok",
-      "bytes": 8927101,
-      "ms": 45802,
+      "bytes": 9422386,
+      "ms": 17280,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 45816
+      "wallMs": 17302
     },
     {
       "dir": "ocean-m32",
@@ -459,15 +463,15 @@
       "group": "shader",
       "blurb": "M32 · Ultra-Water 复刻：FFT 波谱、天空 LUT、水面着色",
       "status": "ok",
-      "bytes": 8973801,
-      "ms": 47065,
+      "bytes": 9493038,
+      "ms": 17176,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 47071
+      "wallMs": 17196
     },
     {
       "dir": "shader-m33",
@@ -475,15 +479,15 @@
       "group": "shader",
       "blurb": "M33 · 天空与海洋依赖的五项通道能力审计",
       "status": "ok",
-      "bytes": 8925945,
-      "ms": 41900,
+      "bytes": 9427203,
+      "ms": 19689,
       "assets": 0,
       "files": [
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 41906
+      "wallMs": 19713
     },
     {
       "dir": "ocean-m34",
@@ -491,8 +495,8 @@
       "group": "shader",
       "blurb": "M34 · 大气 / 焦散 / 光束 / 泛光 / 调色，外加一整块真面板",
       "status": "ok",
-      "bytes": 10604954,
-      "ms": 52300,
+      "bytes": 11755420,
+      "ms": 24840,
       "assets": 38,
       "files": [
         "index.data",
@@ -500,7 +504,40 @@
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 52360
+      "wallMs": 24969
+    },
+    {
+      "dir": "nyc-m36",
+      "title": "纽约中城街道",
+      "group": "showcase",
+      "blurb": "M36 · 3384 栋真实建筑 + 全岛层/地标桥/Central Park + 200 车 12 公交 + 480 行人 + 城市音效，11 个机位 + 漫游 + 控制面板（原生着色器直通 / WebGL2，键盘已接线）",
+      "status": "ok",
+      "bytes": 18205825,
+      "ms": 75826,
+      "assets": 2,
+      "files": [
+        "index.data",
+        "index.html",
+        "index.js",
+        "index.wasm"
+      ],
+      "wallMs": 76268
+    },
+    {
+      "dir": "endtime-m37",
+      "title": "时间的尽头",
+      "group": "showcase",
+      "blurb": "M37 · 黑洞吞噬时间：吸积盘 / 光子环 / 喷流 + 时钟环（罗马数字 / 冻结秒针 / 翻滚碎片）+ 30000 沙粒 billboard + HDR bloom，轨道相机 / 鼠标斥力 / 点击涟漪 / 14s 坍缩终局（原生通道，无点图元）",
+      "status": "ok",
+      "bytes": 9653868,
+      "ms": 18151,
+      "assets": 0,
+      "files": [
+        "index.html",
+        "index.js",
+        "index.wasm"
+      ],
+      "wallMs": 18193
     }
   ]
 }
