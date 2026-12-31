@@ -1,0 +1,7 @@
+{
+  "name": "asaot3d",
+  "private": true,
+  "scripts": {
+    "check:agent-docs": "node tools/gen-agent-docs.cjs --check"
+  }
+}

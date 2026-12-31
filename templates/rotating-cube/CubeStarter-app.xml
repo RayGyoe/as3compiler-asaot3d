@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<application xmlns="http://ns.adobe.com/air/application/51.1">
+    <id>com.asaot.three.example.CubeStarter</id>
+    <filename>CubeStarter</filename>
+    <name>CubeStarter</name>
+    <versionNumber>0.0.1</versionNumber>
+    <!-- Stage3DApp requests Context3D profile "enhanced" for AGALRenderer v4. -->
+    <supportedProfiles>extendedDesktop</supportedProfiles>
+    <initialWindow>
+        <content>build/CubeStarter.swf</content>
+        <renderMode>direct</renderMode>
+        <depthAndStencil>true</depthAndStencil>
+        <width>640</width>
+        <height>480</height>
+        <visible>true</visible>
+        <requestedDisplayResolution>high</requestedDisplayResolution>
+    </initialWindow>
+</application>

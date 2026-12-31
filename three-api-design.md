@@ -1,5 +1,7 @@
 # asaot3d — three.js 风格 API 设计草案
 
+> **现行 API 请查源码生成的 [`skills/asaot3d/references/api.md`](skills/asaot3d/references/api.md) 与 [`skills/asaot3d/SKILL.md`](skills/asaot3d/SKILL.md)**。本文件是 2026-10-30 起的设计草稿叠加各里程碑交付日志（约 633 KB），保留作历史决策与实测档案；早期表格（如 §8 的 D2/D16/D18）描述的是当时提案或里程碑延期，后续已被源码更新。`D` 编号在不同章节重复用于各自分歧/探针编号，跨章节引用时必须带上 `§节号`；agent 编写应用请以生成的 `api.md` 与当前 `kit/`/`seam/` 签名为准。
+
 > 状态：草案（2026-10-30）。本文先定「API 形状 + 关键设计决策」，逐条出处回填到
 > `three-borrow-map.md` §1（落地后）。命名空间 `asaot.three.*`，目录见 `README.md`。
 > 参照版本：three.js **r187**（`three-src/` 浅克隆，commit `a1ca74b`）。

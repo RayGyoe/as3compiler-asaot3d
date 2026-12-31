@@ -88,7 +88,8 @@ wasm 沙箱里没有系统字体，`TextField`（每个 demo 的 stats HUD、M24
 
 `nativeOnly` 字段因此**一个都不剩**；目录表 **31 条**已按同口径全量验收过：31 个 demo 全部重编后
 `node tools/verify-web.cjs --shots` → **31/31 PASS**（2026-12-27，含后加的 `nyc-m36`、`endtime-m37`）。
-规矩没变：哪天真有跑不了的 demo，仍然写进 `nativeOnly` 并写明原因（AGENTS.md §1.5：宁可列出来说
+规矩没变：哪天真有跑不了的 demo，仍然写进 `nativeOnly` 并写明原因（编译器规范 AGENTS.md §1.5——指
+工作区根 `.talkmed-agentpilot/AGENTS.md`，不是 `asaot3d` 根目录的 `AGENTS.md`：宁可列出来说
 「为什么不行」，也不许静默少几行）。细节（槽位按 (kind, stage) 编号、unit 在两 stage 之间不重叠、
 原生顶点源由引擎注入裁剪空间 Y 取反）见编译器文档 `as3compiler/docs/zh-cn/native-shader.md` §6.11 / §6.21。
 

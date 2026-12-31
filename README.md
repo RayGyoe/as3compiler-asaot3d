@@ -1,5 +1,7 @@
 # asaot3d — as-aot 的现代 3D 引擎
 
+> **Agent / 新应用入口**：写 3D 应用先读 [`skills/asaot3d/SKILL.md`](skills/asaot3d/SKILL.md)（自带完整编译命令与 `templates/rotating-cube/` 最小模板）；查当前 API 用源码生成的 [`skills/asaot3d/references/api.md`](skills/asaot3d/references/api.md)，排错查 [`references/errors.md`](skills/asaot3d/references/errors.md)。本 README 与 `three-api-design.md` 含大量里程碑历史日志，按需按标题检索，勿整篇当作现行 API。文档里的编译器规范 `AGENTS.md §1.5/§2.x` 指工作区根 `.talkmed-agentpilot/AGENTS.md`（本工作区相对路径 `../.talkmed-agentpilot/AGENTS.md`），不是本仓库新加的根 `AGENTS.md`。
+
 > 替代 Away3D：Away3D 已多年未更新、作者放弃，API 停留在 AGAL 时代。
 > asaot3d 以「借 three.js 设计、用 AS3 重写」的方式，给 as-aot 配一套现代 3D 场景图库。
 

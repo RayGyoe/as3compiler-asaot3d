@@ -1,0 +1,19 @@
+# asaot3d
+
+> AS3 3D engine (`asaot.three`) borrowing three.js design on Stage3D. Default renderer is AGAL4 (`AGALRenderer`) on both as3compiler AOT and Adobe AIR/adl; GLSL ES 3.00 `ShaderMaterial` is an explicit AOT-only native opt-in. Not JavaScript/WebGL.
+
+## Start here to write 3D apps
+- [SKILL.md](skills/asaot3d/SKILL.md): Self-contained authoring loop, exact AOT/AIR build commands, bounded run rules, and verbatim `templates/rotating-cube` starter (keep under 14KB).
+- [api.md](skills/asaot3d/references/api.md): GENERATED source-verified API index, core class signatures/static constants, verified D1-D18 differences, native-shader two-switch rules.
+- [errors.md](skills/asaot3d/references/errors.md): `Seen | Cause | Fix` error table (`RendererFactory` fallback, `#2032`/`#1009` asset chain, `#3725` AGAL profile, `extra-roots` manifest rewrite, arity/`clone`/dispose traps).
+- [cookbook.md](skills/asaot3d/references/cookbook.md): Recipes for lights/camera, `app:/assets` textures/GLB, mouse raycast, GLSL `ShaderMaterial` native opt-in and clean rebuild, and `asaotui` overlay via `class-paths`.
+- [templates/rotating-cube/](templates/rotating-cube/): Minimal pure-AGAL `Stage3DApp` (`CubeStarter-app.xml`, `src/CubeStarter.as`, `build.sh`); builds with `./templates/rotating-cube/build.sh aot` or `air`.
+
+## Repository routing
+- [AGENTS.md](AGENTS.md): Application-vs-engine routing, skill symlink restore commands (`../../asaot3d/skills/asaot3d` from `.claude/skills` and `.qoder/skills`), README §1.1 current AIR-first closeout policy, compiler AGENTS path clarification (`<workspace>/.talkmed-agentpilot/AGENTS.md`).
+- [README.md](README.md): Engine docs and milestone logs. Read `协作约定` section headings on demand via grep; never whole-read the 141KB file. Build apps through `tools/build-demo.sh`.
+- [three-api-design.md](three-api-design.md): 633KB design draft + milestone log (historical; search-only, current API in generated `api.md`).
+
+## Maintenance check
+- Regenerate API doc: `node tools/gen-agent-docs.cjs` (from `tools/gen-agent-docs.cjs` and `tools/agent-docs-curated.md`).
+- Check freshness: `npm run check:agent-docs` or `node tools/gen-agent-docs.cjs --check`.

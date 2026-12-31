@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
-# build-demo.sh -- shared implementation behind every apps/<demo>/build.sh.
+# build-demo.sh -- shared implementation behind every apps/<demo>/build.sh
+# and templates/<name>/build.sh.
 #
-# Each demo ships a three-line build.sh that execs this file with its own
-# directory; one implementation, nineteen entry points, so the two backends can
+# Each demo/template ships a thin build.sh that execs this file with its own
+# directory; one implementation, many entry points, so the two backends can
 # never drift apart between demos.
 #
 #   ./build.sh                 # AOT (default): .as -> C -> native executable
@@ -13,9 +14,10 @@
 #   ./build.sh air --run       # build, then launch under adl (blocks)
 #
 # Why two paths: AOT is what we ship (as-aot --air-app → clang → Mach-O), AIR is
-# the reference implementation we must stay faithful to (§1.5 of AGENTS.md:
-# "对齐 AIR 是底线"). Same sources, same descriptor, two runtimes -- so any
-# disagreement between the two is either our bug or a documented divergence.
+# the reference implementation we must stay faithful to (§1.5 of compiler AGENTS.md,
+# i.e. <workspace>/.talkmed-agentpilot/AGENTS.md: "对齐 AIR 是底线"). Same sources,
+# same descriptor, two runtimes -- so any disagreement between the two is either
+# our bug or a documented divergence.
 #
 # Both builds run with the REPO ROOT as the working directory, because the
 # descriptor paths and --as-class-path entries below are repo-relative.
@@ -41,7 +43,16 @@ if [ $# -lt 1 ]; then
 fi
 SELF_DIR="$(cd "$1" && pwd)"
 shift
-REPO_ROOT="$(cd "$SELF_DIR/../.." && pwd)"
+# Derive the repository root from THIS script (tools/build-demo.sh), not from a
+# fixed "two levels up" guess on SELF_DIR: templates/ and apps/ happen to share
+# that depth today, but a nested demo directory or an external cwd should not
+# silently turn ../.. into the wrong checkout.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+case "$SELF_DIR" in
+    "$REPO_ROOT"/*) ;;
+    *) echo "build-demo.sh: directory must be inside $REPO_ROOT (got $SELF_DIR)" >&2; exit 2 ;;
+esac
 DEMO_NAME="$(basename "$SELF_DIR")"
 
 # ---------------------------------------------------------------- arguments
@@ -76,6 +87,8 @@ if [ "${#DESCRIPTORS[@]}" -ne 1 ] || [ ! -f "${DESCRIPTORS[0]}" ]; then
     exit 1
 fi
 DESCRIPTOR="${DESCRIPTORS[0]}"
+DEMO_REL="${SELF_DIR#$REPO_ROOT/}"
+DESCRIPTOR_REL="${DESCRIPTOR#$REPO_ROOT/}"
 MAIN="$(basename "$DESCRIPTOR" -app.xml)"
 MAIN_SRC="$SELF_DIR/src/$MAIN.as"
 if [ ! -f "$MAIN_SRC" ]; then
@@ -125,7 +138,7 @@ build_aot() {
     # Paths stay relative to the repo root: --air-app rewrites <Main>.build.json
     # on every run and stores the linker/defines it inferred, so a manifest
     # produced from absolute paths would be a machine-specific snapshot.
-    local args=(--air-app "apps/$DEMO_NAME/$MAIN-app.xml" --main-class "$MAIN"
+    local args=(--air-app "$DESCRIPTOR_REL" --main-class "$MAIN"
                 --as-class-path seam --as-class-path kit)
     # Per-demo enhancements and the classes only a STRING names (§6.7 of the E6
     # design). Both are on the command line, not in <Main>.build.json, because
@@ -170,7 +183,7 @@ build_aot() {
         ln -sfn "$REPO_ROOT/assets" "$SELF_DIR/assets"
     fi
 
-    say "ok -> apps/$DEMO_NAME/$MAIN"
+    say "ok -> $DEMO_REL/$MAIN"
 }
 
 # --------------------------------------------------------------- AIR backend
@@ -285,7 +298,7 @@ EOF
         ln -sfn "$REPO_ROOT/assets" "$SELF_DIR/build/assets"
     fi
 
-    say "ok -> apps/$DEMO_NAME/build/$MAIN.swf ($(wc -c <"$out" | tr -d ' ') bytes; run: adl apps/$DEMO_NAME/$MAIN-app.xml)"
+    say "ok -> $DEMO_REL/build/$MAIN.swf ($(wc -c <"$out" | tr -d ' ') bytes; run: adl $DESCRIPTOR_REL)"
 }
 
 # ---------------------------------------------------------------------- main
@@ -298,11 +311,11 @@ esac
 if [ "$RUN" -eq 1 ]; then
     cd "$REPO_ROOT"
     if [ "$MODE" = "aot" ]; then
-        say "run apps/$DEMO_NAME/$MAIN (ctrl-c to stop)"
+        say "run $DEMO_REL/$MAIN (ctrl-c to stop)"
         exec "$SELF_DIR/$MAIN"
     else
         sdk="$(find_airsdk)"
-        say "run adl apps/$DEMO_NAME/$MAIN-app.xml (ctrl-c to stop)"
-        exec "$sdk/bin/adl" "apps/$DEMO_NAME/$MAIN-app.xml"
+        say "run adl $DESCRIPTOR_REL (ctrl-c to stop)"
+        exec "$sdk/bin/adl" "$DESCRIPTOR_REL"
     fi
 fi

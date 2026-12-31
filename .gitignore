@@ -73,6 +73,14 @@ apps/*/*.build.json
 # 本机绝对路径，入库只会让克隆者拿到一条断链；每次 build.sh 都会重建。
 apps/*/assets
 
+# templates/ 与 apps/ 同口径：AOT 可执行文件、--air-app 重写的清单、assets 符号链接
+# 与 build/（SWF，全局 build/ 规则已覆盖，此处显式列出模板路径便于查阅）均不入库。
+templates/rotating-cube/CubeStarter
+templates/rotating-cube/build/
+templates/*/*.build.json
+templates/*/*.exports.json
+templates/*/assets
+
 # 浏览器 gallery 的构建产物（tools/build-web.cjs 写、tools/gen-gallery.cjs 索引）。
 # 它是 24 个 demo 的 wasm 打包（约 210 MB），每次都能从源码重建；发布走 gh-pages
 # 分支（tools/publish-web.sh），不入库也不进 main 的提交历史。
