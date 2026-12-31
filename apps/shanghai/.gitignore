@@ -1,0 +1,10 @@
+assets/
+Shanghai.c
+Shanghai.exe
+Shanghai.lib
+Shanghai.build.json
+aot-icudtl.dat
+build/
+**/boot.txt
+__pycache__/
+*.pyc

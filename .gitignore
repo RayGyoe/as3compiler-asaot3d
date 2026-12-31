@@ -89,3 +89,11 @@ aot-icudtl.dat
 # 临时目录（Cu*，Cu + 6 随机字符，形如 mkdtemp），供 app:/assets 解析。每次构建
 # 重建、可丢，不入库（与 apps/*/assets 符号链接同口径）。
 apps/nyc-m36/Cu*/
+apps/shanghai/Shanghai
+apps/shanghai/Cu*/
+
+# Shanghai scripted screenshot boot config (written by run-dump.cjs)
+assets/shanghai/boot.txt
+
+# Shanghai native debug symbols (large, regenerable)
+apps/shanghai/*.pdb

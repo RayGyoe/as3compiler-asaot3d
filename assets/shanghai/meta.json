@@ -1,0 +1,310 @@
+{
+  "generator": "tools/gen-shanghai.cjs",
+  "generatedAt": "2026-12-30T16:41:58.861Z",
+  "license": "ODbL 1.0 — © OpenStreetMap contributors. Source: Geofabrik Shanghai extract.",
+  "coordinateSystem": "WGS-84 (OSM native, no GCJ-02 offset); local metres: origin lon/lat below, +x east, +z south, +y up",
+  "origin": {
+    "lon": 121.49,
+    "lat": 31.2382
+  },
+  "boxes": {
+    "REGION": {
+      "x0": -8375.89992254252,
+      "z0": -8602.657199999985,
+      "x1": 9327.706731922905,
+      "z1": 7541.146799999709
+    },
+    "EAST_CORE": {
+      "x0": -1284.939192662235,
+      "z0": -2134.078200000133,
+      "x1": 2331.9266829810645,
+      "z1": 2178.30780000003
+    },
+    "WEST_CORE": {
+      "x0": -5853.611877685919,
+      "z0": 685.5587999999736,
+      "x1": -3664.4562161125214,
+      "z1": 4058.0657999999703
+    }
+  },
+  "levelsY": {
+    "water": 0,
+    "land": 0.04,
+    "road": 0.06,
+    "sidewalk": 0.14
+  },
+  "stats": {
+    "buildings": 49167,
+    "eastCoreBuildings": 3530,
+    "westCoreBuildings": 3326,
+    "outerBuildings": 42311,
+    "reservedSkipped": 129,
+    "heightSource": {
+      "tag": 373,
+      "levels": 3587,
+      "estimated": 45207
+    },
+    "roads": 10768,
+    "laneGraphNodes": 8614,
+    "laneGraphEdges": 15182,
+    "landQuads": 10022,
+    "waterQuads": 7152,
+    "waterKm2": 7.47,
+    "landKm2": 278.34,
+    "areaConservationErr": 0.000001,
+    "parkTriangles": 8031,
+    "riverRoutePoints": 309,
+    "ferries": 3,
+    "trees": 34078
+  },
+  "landmarks": [
+    {
+      "key": "nanpu",
+      "skipModel": false,
+      "bridgeFrame": true,
+      "x": 1039.9,
+      "y": 30,
+      "z": 3399.6,
+      "yaw": -0.4008,
+      "L": 940,
+      "W": 30.5,
+      "p3": 108
+    },
+    {
+      "key": "shanghai_tower",
+      "skipModel": false,
+      "bridgeFrame": false,
+      "x": 1072.7,
+      "y": 0,
+      "z": 294.9,
+      "yaw": -1.3607,
+      "L": 98.3,
+      "W": 93.3,
+      "p3": 632
+    },
+    {
+      "key": "swfc",
+      "skipModel": false,
+      "bridgeFrame": false,
+      "x": 1241.2,
+      "y": 0,
+      "z": 179.5,
+      "yaw": 0.0237,
+      "L": 63.3,
+      "W": 63.9,
+      "p3": 492
+    },
+    {
+      "key": "jinmao",
+      "skipModel": false,
+      "bridgeFrame": false,
+      "x": 1085.4,
+      "y": 0,
+      "z": 104.9,
+      "yaw": 1.5471,
+      "L": 89.4,
+      "W": 94.7,
+      "p3": 420.5
+    },
+    {
+      "key": "oriental_pearl",
+      "skipModel": false,
+      "bridgeFrame": false,
+      "x": 648.9,
+      "y": 0,
+      "z": -364.3,
+      "yaw": -0.5266,
+      "L": 50,
+      "W": 40,
+      "p3": 468
+    },
+    {
+      "key": "waibaidu",
+      "skipModel": false,
+      "bridgeFrame": true,
+      "x": -405.8,
+      "y": 5.4,
+      "z": -786.6,
+      "yaw": 1.3019,
+      "L": 120.1,
+      "W": 22,
+      "p3": 13.5
+    },
+    {
+      "key": "bund_customs",
+      "skipModel": false,
+      "bridgeFrame": false,
+      "x": -434.5,
+      "y": 0,
+      "z": -45.9,
+      "yaw": 0,
+      "L": 38.6,
+      "W": 27.4,
+      "p3": 79
+    },
+    {
+      "key": "bund_peace",
+      "skipModel": false,
+      "bridgeFrame": false,
+      "x": -566.9,
+      "y": 0,
+      "z": -382.5,
+      "yaw": 0,
+      "L": 44.6,
+      "W": 144.3,
+      "p3": 65
+    },
+    {
+      "key": "bund_peace_south",
+      "skipModel": true,
+      "bridgeFrame": false,
+      "x": -494.7,
+      "y": 0,
+      "z": -267.6,
+      "yaw": 0,
+      "L": 40.8,
+      "W": 89.2,
+      "p3": 46
+    },
+    {
+      "key": "bund_hsbc",
+      "skipModel": false,
+      "bridgeFrame": false,
+      "x": -440,
+      "y": 0,
+      "z": 35.2,
+      "yaw": 0,
+      "L": 92.8,
+      "W": 73.8,
+      "p3": 50
+    },
+    {
+      "key": "bund_boc",
+      "skipModel": false,
+      "bridgeFrame": false,
+      "x": -450.5,
+      "y": 0,
+      "z": -364.6,
+      "yaw": 0,
+      "L": 30.1,
+      "W": 23.4,
+      "p3": 67
+    },
+    {
+      "key": "bund_jardine",
+      "skipModel": true,
+      "bridgeFrame": false,
+      "x": -454.8,
+      "y": 0,
+      "z": -463.6,
+      "yaw": 0,
+      "L": 55,
+      "W": 53.4,
+      "p3": 46
+    },
+    {
+      "key": "bund_gpo",
+      "skipModel": true,
+      "bridgeFrame": false,
+      "x": -446.6,
+      "y": 0,
+      "z": -513.3,
+      "yaw": 0,
+      "L": 32,
+      "W": 68,
+      "p3": 50
+    },
+    {
+      "key": "aurora_led",
+      "skipModel": false,
+      "bridgeFrame": false,
+      "x": 501.8,
+      "y": 0,
+      "z": 184.4,
+      "yaw": 1.3215,
+      "L": 49.4,
+      "W": 57.8,
+      "p3": 185
+    },
+    {
+      "key": "whitelan",
+      "skipModel": false,
+      "bridgeFrame": false,
+      "x": 345,
+      "y": 0,
+      "z": -1445.2,
+      "yaw": 1.2801,
+      "L": 48.6,
+      "W": 72.3,
+      "p3": 320
+    },
+    {
+      "key": "jingan_temple",
+      "skipModel": false,
+      "bridgeFrame": false,
+      "x": -4703.8,
+      "y": 0,
+      "z": 1408.7,
+      "yaw": -1.5708,
+      "L": 320,
+      "W": 280,
+      "p3": 58
+    },
+    {
+      "key": "wukang",
+      "skipModel": false,
+      "bridgeFrame": false,
+      "x": -5361.5,
+      "y": 0,
+      "z": 3530.2,
+      "yaw": -2.4341,
+      "L": 36.1,
+      "W": 66.8,
+      "p3": 28
+    },
+    {
+      "key": "huxinting",
+      "skipModel": false,
+      "bridgeFrame": false,
+      "x": -245.5,
+      "y": 0,
+      "z": 1055.1,
+      "yaw": 0.1879,
+      "L": 12,
+      "W": 13.5,
+      "p3": 18
+    },
+    {
+      "key": "pearl_ring",
+      "skipModel": true,
+      "bridgeFrame": false,
+      "x": 575.1,
+      "y": 0,
+      "z": -211.3,
+      "yaw": 1.0945,
+      "L": 117.1,
+      "W": 116.6,
+      "p3": 9
+    }
+  ],
+  "ferries": [
+    {
+      "ax": -118.4,
+      "az": 420.4,
+      "bx": 223,
+      "bz": 138
+    },
+    {
+      "ax": -342.7,
+      "az": -34.3,
+      "bx": 83.1,
+      "bz": -132.3
+    },
+    {
+      "ax": 281.2,
+      "az": 806.8,
+      "bx": 613,
+      "bz": 453.7
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+# Classes only named by string in RendererFactory (native shader channel).
+asaot.three.NativeShaderRenderer

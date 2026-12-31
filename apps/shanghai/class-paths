@@ -1,0 +1,3 @@
+# Extra SOURCE ROOTS for this demo, one per line, relative to the asaot3d root.
+../asaotui/seam
+../asaotui/kit

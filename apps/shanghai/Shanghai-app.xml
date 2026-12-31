@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<application xmlns="http://ns.adobe.com/air/application/51.1">
+
+    <!-- Kept at the app root (next to src/) like NycM36-app.xml: build.sh resolves
+         <Main> from the file name and --air-app writes Shanghai.build.json beside it. -->
+
+    <id>com.asaot.three.example.Shanghai</id>
+    <filename>Shanghai</filename>
+    <name>Shanghai</name>
+    <versionNumber>0.1.0</versionNumber>
+
+    <supportedProfiles>extendedDesktop</supportedProfiles>
+
+    <initialWindow>
+        <content>build/Shanghai.swf</content>
+        <renderMode>direct</renderMode>
+        <depthAndStencil>true</depthAndStencil>
+        <width>1440</width>
+        <height>900</height>
+        <visible>true</visible>
+        <requestedDisplayResolution>high</requestedDisplayResolution>
+    </initialWindow>
+
+</application>

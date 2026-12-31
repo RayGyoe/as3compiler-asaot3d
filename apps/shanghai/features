@@ -1,0 +1,3 @@
+# Enhancements this demo needs (one per line).
+# Native shader channel is required; no AGAL fallback.
+native-shader
