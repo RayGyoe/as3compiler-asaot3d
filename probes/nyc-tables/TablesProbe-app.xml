@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<application xmlns="http://ns.adobe.com/air/application/51.1">
+    <id>com.asaot.three.probes.NycTablesProbe</id>
+    <filename>TablesProbe</filename>
+    <name>TablesProbe</name>
+    <versionNumber>0.0.1</versionNumber>
+    <supportedProfiles>extendedDesktop</supportedProfiles>
+    <initialWindow>
+        <content>build/TablesProbe.swf</content>
+        <renderMode>direct</renderMode>
+        <depthAndStencil>true</depthAndStencil>
+        <width>320</width>
+        <height>240</height>
+        <visible>true</visible>
+    </initialWindow>
+</application>
