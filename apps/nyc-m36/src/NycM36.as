@@ -156,7 +156,8 @@ import city.NycTables;
         // to the scene. sun.castShadow stays FALSE so AGALRenderer's own shadow
         // prepass (broken on D3D12) never runs; this pass owns the map instead.
         private var _shadow:CityShadow = null;
-        private var _shadowsOn:Boolean = false;
+        private var _sunShadow:NycSunShadow = null;
+        private var _shadowsOn:Boolean = true;
         private var _appliedShadowIntensity:Number = -1;
         // The wet road's planar reflection (CityReflection): a mirror-camera pass
         // into a half-res colour target the asphalt samples in screen space. R toggles.
@@ -389,7 +390,7 @@ import city.NycTables;
             // The shadow pass draws casters through the native renderer and binds
             // its own render target, so it needs both handles. Created once.
             var nr:NativeShaderRenderer = renderer as NativeShaderRenderer;
-            if (nr != null) _shadow = new CityShadow(nr, _context);
+            if (nr != null) { _shadow = new CityShadow(nr, _context); _sunShadow = new NycSunShadow(nr, _context); }
             if (nr != null) _reflection = new CityReflection(nr, _context);
             if (nr != null)
             {
@@ -403,6 +404,7 @@ import city.NycTables;
                     _tables = NycTables.loadFromBase(_context, tabBase, function(inst:NycTables):void
                     {
                         _tablesReady = true;
+                        if (_sunShadow != null && _tables != null) _sunShadow.bindHeightMap(_tables);
                         logLine("[NycDeferred] NycTables ready: PMREM + DFG + heightmap loaded from " + tabBase);
                         if (_deferred != null && _deferred.post != null)
                             _deferred.post.applyPreset(_lightPreset >= 0 ? _lightPreset : 0);
@@ -414,7 +416,7 @@ import city.NycTables;
                     }, function(err:Error):void
                     {
                         logLine("[NycDeferred] NycTables load FAILED: " + err.message);
-                    });
+                    }, true);
                 }
                 catch (eDef:Error)
                 {
@@ -932,7 +934,20 @@ import city.NycTables;
             if (_native != null)
             {
                 _native.envMap = _sky.skyTexture;
-                if (_shadow != null)
+                if (_sunShadow != null)
+                {
+                    if (_tablesReady && _tables != null) _sunShadow.bindHeightMap(_tables);
+                    _sunShadow.shadowIntensity = (_sky != null && _sky.sun != null) ? _sky.sun.shadow.intensity : 1.0;
+                    var shLs:Object = (_lightCur != null) ? _lightCur : LightPresets.presetState(0, null);
+                    _sunShadow.render(_scene, _camera, shLs, _shadowsOn);
+                    _native.shadowMap = _sunShadow.map0;
+                    _native.shadowMatrix = _sunShadow.cascadeMatrix(0);
+                    _native.shadowOn = false;
+                    _native.shadowNormalBias = _sunShadow.normalBias;
+                    _native.shadowIntensity = _sunShadow.shadowIntensity;
+                    _native.shadowTexel = _sunShadow.texel;
+                }
+                else if (_shadow != null)
                 {
                     _shadow.render(_scene, _sky.sun, _shadowsOn);
                     _native.shadowMap = _shadow.map;
@@ -994,7 +1009,8 @@ import city.NycTables;
                     envBlend: pmBlend,
                     dfgLut: (_tables != null) ? _tables.dfgLut : null,
                     shadowMap: (_shadow != null) ? _shadow.map : null,
-                    shadowOn: (_shadowsOn && _shadow != null && _shadow.map != null),
+                    shadowOn: (_shadowsOn && _sunShadow != null && _sunShadow.ready),
+                    sunShadow: _sunShadow,
                     shadowMatrix: (_shadow != null) ? _shadow.matrix : null,
                     shadowBias: (_sky != null && _sky.sun != null) ? _sky.sun.shadow.bias : 0,
                     shadowNormalBias: (_sky != null && _sky.sun != null) ? _sky.sun.shadow.normalBias : 0,
@@ -1042,6 +1058,7 @@ import city.NycTables;
                 fs.close();
                 var spec:Object = JSON.parse(txt);
                 if (spec != null && spec["deferred"] === false) deferredEnabled = false;
+                if (spec != null && spec["shadows"] !== undefined) _shadowsOn = Boolean(spec["shadows"]);
                 if (spec != null && spec["pos"] != null && spec["lookPos"] != null)
                 {
                     _abPose = spec;
@@ -1093,6 +1110,13 @@ import city.NycTables;
             {
                 _abChromeDone = true;
                 if (_hudShown) toggleHud();
+            }
+            if (_sunShadow != null)
+            {
+                if (_abPose["csm"] !== undefined) _sunShadow.csmActive = Boolean(_abPose["csm"]);
+                if (_abPose["shade"] !== undefined) _sunShadow.shadeActive = Boolean(_abPose["shade"]);
+                if (_abPose["proxyCasters"] !== undefined) _sunShadow.drawProxies = Boolean(_abPose["proxyCasters"]);
+                if (_abPose["directCasters"] !== undefined) _sunShadow.drawDirect = Boolean(_abPose["directCasters"]);
             }
             if (_abPose["dynamic"] === false)
             {

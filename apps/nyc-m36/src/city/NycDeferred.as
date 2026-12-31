@@ -90,6 +90,8 @@ package city
                 public var skyEnabled:Boolean = true;
 
         private var _fwdLinMats:Dictionary = new Dictionary();
+        private var _sunShadow:NycSunShadow = null;
+        private var _fwdShadowOn:Boolean = true;
         private var _warmedUp:Boolean = false;
         private var _fCamWorld:Vector.<Number> = null;
         private var _fProjInv:Vector.<Number> = null;
@@ -173,6 +175,7 @@ package city
             _gbMats = [buildGbMat(0), buildGbMat(1), buildGbMat(2), buildGbMat(3)];
             _dfgFallback = _n.createTexture(16, 16, "rg16f", false, false);
             lightMat.samplers["uEnvAtlasB"] = "clamp/nearest/none";
+            NycSunShadow.addSamplerSlots(lightMat.samplers);
             sky = new NycSky(context, _n);
             post = new NycPost(renderer, context);
         }
@@ -363,6 +366,10 @@ package city
             u["uShadowIntensity"]["value"] = opts != null && opts["shadowIntensity"] !== undefined ? Number(opts["shadowIntensity"]) : 1.0;
             var smV:Vector.<Number> = opts != null ? (opts["shadowMatrix"] as Vector.<Number>) : null;
             if (smV != null) u["uShadowMatrix"]["value"] = smV;
+            if (opts != null && opts["sunShadow"] != null) _sunShadow = opts["sunShadow"] as NycSunShadow;
+            var csmEnabled:Boolean = (opts == null || opts["shadowOn"] === undefined || opts["shadowOn"] == null || opts["shadowOn"] == true);
+            if (_sunShadow != null) _sunShadow.fillUniforms(u, csmEnabled);
+            else NycSunShadow.clearUniforms(u, _dfgFallback);
 
             var linear:Boolean = linearDebug || (opts != null && opts["linear"] == true);
             u["uToneMode"]["value"] = linear ? 0 : (opts != null && opts["toneMode"] !== undefined ? int(opts["toneMode"]) : 4);
@@ -395,6 +402,8 @@ package city
             _fEnvA = ea != null ? ea : _dfgFallback;
             _fEnvB = eb != null ? eb : _dfgFallback;
             _fEnvBlend = opts != null && opts["envBlend"] !== undefined ? Number(opts["envBlend"]) : 0.0;
+            if (opts != null && opts["sunShadow"] != null) _sunShadow = opts["sunShadow"] as NycSunShadow;
+            _fwdShadowOn = (opts == null || opts["shadowOn"] === undefined || opts["shadowOn"] == null || opts["shadowOn"] == true);
 
             _n.setRenderTargets(_sceneColors, depthTex, 0);
             _c.setBlendFactors("one", "zero");
@@ -494,6 +503,10 @@ package city
             u["uN37CamW"]["value"] = _fCamWorld;
             u["uN37ProjInv"]["value"] = _fProjInv;
             u["uN37FogOn"]["value"] = (transparent && blend == Material.AdditiveBlending) ? 0.0 : 1.0;
+            if (u["uCsmMap0"] != null) {
+                if (_sunShadow != null) _sunShadow.fillUniforms(u, _fwdShadowOn);
+                else NycSunShadow.clearUniforms(u, _dfgFallback);
+            }
         }
 
         private static function insertAfterPrecision(src:String, block:String):String
@@ -546,7 +559,10 @@ package city
             var lib:String = "\n" + NycShaderLib.COMMON + "\n" + NycShaderLib.PMREM_ATLAS + "\n" + NycShaderLib.AERIAL_FOG + "\n" + n37Decls() + "\n";
 
             if (srcFs.indexOf("color = toneMapColor(color);") >= 0) {
-                fs = insertAfterPrecision(srcFs, lib);
+                var isCityCsm:Boolean = srcFs.indexOf("float shadowTerm(vec3 wp") >= 0;
+                var fullLib:String = isCityCsm ? (lib + "\n" + (srcFs.indexOf("uniform mat4 viewMatrix") < 0 ? "uniform mat4 viewMatrix;\n" : "") + NycSunShadow.PCSS_GLSL + "\nfloat nycCitySunVis(vec3 wp, vec3 N) { float vd = -(viewMatrix * vec4(wp, 1.0)).z; return nycSunCsmFactor(wp, N, vd); }\n") : lib;
+                fs = insertAfterPrecision(srcFs, fullLib);
+                if (isCityCsm) fs = mustReplace(fs, "float sh = shadowTerm(vWorld, N);", "float sh = (uCsmMisc.x > 0.5 || uCsmData0.w > 0.5) ? nycCitySunVis(vWorld, N) : 1.0;");
                 fs = mustReplace(fs, "if (uFogOn != 0)", "if (false)");
                 var fogCall:String = "if (uN37FogOn > 0.5) color = nycAerialFog(uN37EnvA, uN37EnvB, uN37EnvBlend, uN37FogD, uN37FogH, uN37HazeD, uN37HazeC, color, vWorld, uN37CamP, uN37HasEnv, uN37FallbackFogCol);";
                 fs = mustReplace(fs, "color = toneMapColor(color);", fogCall);
@@ -613,12 +629,17 @@ package city
             vu["uN37ProjInv"] = { value: identityM4() };
             vu["uN37SrgbIn"] = { value: srgbIn };
             vu["uN37FogOn"] = { value: 1 };
+            if (srcFs.indexOf("float shadowTerm(vec3 wp") >= 0) NycSunShadow.addUniformSlots(vu);
 
             var s2:Object = {};
             var ss:Object = sm.samplers;
             if (ss != null) for (var sk:String in ss) s2[sk] = ss[sk];
             s2["uN37EnvA"] = "clamp/nearest/none";
             s2["uN37EnvB"] = "clamp/nearest/none";
+            if (srcFs.indexOf("float shadowTerm(vec3 wp") >= 0) NycSunShadow.addSamplerSlots(s2);
+            if (srcFs.indexOf("float shadowTerm(vec3 wp") >= 0) {
+                for (var swk:String in vu) { if (swk.indexOf("uShadow") == 0) { delete vu[swk]; delete s2[swk]; } }
+            }
 
             var vm:ShaderMaterial = makeMat("L37_" + (sm.name != null ? sm.name : "mat"), vs, fs, vu, s2);
             _fwdLinMats[sm] = vm;
@@ -908,7 +929,7 @@ package city
         {
             var m4:Vector.<Number> = new Vector.<Number>(16, false);
             m4[0] = 1; m4[5] = 1; m4[10] = 1; m4[15] = 1;
-            return {
+            var uo:Object = {
                 uGOutput: { value: null }, uGNormal: { value: null }, uGVelocity: { value: null },
                 uGSurface: { value: null }, uGGloss: { value: null }, uDepth: { value: null },
                 uDfgLut: { value: null }, uEnvAtlas: { value: null }, uEnvAtlasB: { value: null },
@@ -925,6 +946,8 @@ package city
                 uShadowIntensity: { value: 1 },
                 toneMappingExposure: { value: 1 }, uToneMode: { value: 4 }, uEncodeSrgb: { value: 1 }, uUVFlip: { value: 1 }
             };
+            NycSunShadow.addUniformSlots(uo);
+            return uo;
         }
 
         public static const FULLSCREEN_VS:String =
@@ -1023,7 +1046,7 @@ package city
                 "uniform int uToneMode;\nuniform float uEncodeSrgb;\nuniform float uUVFlip;\n" +
                 "layout(location = 0) out vec4 fragColor;\n" +
                 NycShaderLib.COMMON + NycShaderLib.ENV_BRDF + NycShaderLib.PMREM_ATLAS + NycShaderLib.AERIAL_FOG +
-                ToneMappingChunks.PARS +
+                ToneMappingChunks.PARS + NycSunShadow.PCSS_GLSL +
                 "vec3 nycToneMapD(vec3 c) {\n" +
                 "  if (uToneMode == 1) return LinearToneMapping(c);\n" +
                 "  if (uToneMode == 2) return ReinhardToneMapping(c);\n" +
@@ -1105,7 +1128,7 @@ package city
                 "  vec3 totalScatteringMetallic = nycSpecMulti(dfg, albedo, specularF90);\n" +
                 "  vec3 totalScattering = mix(totalScatteringDielectric, totalScatteringMetallic, metalness);\n" +
                 "  float dotNL = clamp(dot(normalW, uSunDir), 0.0, 1.0);\n" +
-                "  float sh = nycShadeShadow(positionW, normalW);\n" +
+                "  float sh = (uCsmMisc.x > 0.5 || uCsmData0.w > 0.5) ? nycSunCsmFactor(positionW, normalW, -viewPos.z) : nycShadeShadow(positionW, normalW);\n" +
                 "  vec3 irrDir = dotNL * uLightColor * sh;\n" +
                 "  vec3 halfDir = normalize(uSunDir + viewDirW);\n" +
                 "  vec3 Fdir = nycFresnel(specularColor, specularF90, clamp(dot(viewDirW, halfDir), 0.0, 1.0));\n" +

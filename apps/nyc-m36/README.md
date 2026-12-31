@@ -13,9 +13,10 @@ AGAL 回退**已删除**：拿不到原生通道时 `NycM36` 直接抛错——�
 ./build.sh aot --run  # 构建后直接运行
 ```
 
-> **v2 对标路线图（2027-01-01，对标 `slop-newyork@3c90d3d`：批 33–37 已完成，批 38–53 连续实施中）**：
+> **v2 对标路线图（2027-01-01，对标 `slop-newyork@3c90d3d`：批 33–38 已完成，批 39–53 连续实施中）**：
 > 参考新版为 WebGPU 延迟渲染管线（G-buffer/GTAO/SSR/高度图反射/自动曝光/AgX/Bloom/FSR1）。新版逐项对照、TSL→GLSL 公式表、引擎补丁清单、Web 全画质预算与批次 33–53 路线图见 **[docs/threejs-gap.md](docs/threejs-gap.md)**（批次 33 实测批注见其 M1 小节；旧 `c6426ce` 档案在附录 A）。
 > 批 33 已交付全量 v2 数据/贴图/字体离线包与语义别名表（`assets/nyc/v2/tex/aliases.json`）、A/B 台架与 24 张参考基准图、Web 大资源按需加载通道，以及当前旧渲染器的[对齐前起点评分报告](docs/ab-starting-score.md)。
+> 批 36–37 已交付六附件 G-buffer 延迟渲染、`NycSky` 大气天空 + 四预设 PMREM 交叉淡化与 `NycPost` 线性 HDR 后期（自动曝光/LOOKS/Bloom/AgX/sRGB + FSR1）。批 38 已交付 `NycSunShadow` 两级联 PCSS 软阴影（2×2048²、Vogel 8 搜 5/14 滤、坡度 bias、texel snap）+ `shade` 高度图远景阴影 + `shadowStandIn` 代理 caster（替代旧单图 `CityShadow`），并配套 `as3compiler` v0.4.501–v0.4.502（D3D12/WebGL2 松散 uniform 表 64→128、三后端 Stage3D 与 native 渲染目标通道互斥修复）；`nyc-shadow` 双端探针各 30/30 PASS，native A01 稳态 p50/p95 17 ms，16 机位平均 MAE 44.05→41.88（明细与剩余项见 `docs/threejs-gap.md` §8 批 38 记录）。
 
 **AIR 臂已退役**：`build-demo.sh` 只在 AOT 侧读 `features`，AIR 构建拿不到原生通道，
 `NycM36` 会按设计直接抛错（见下「双后端对拍（历史）」）。旧的 `calls=50 tris=365933`
