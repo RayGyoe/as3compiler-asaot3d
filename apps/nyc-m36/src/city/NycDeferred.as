@@ -84,6 +84,25 @@ package city
 
         public var lightMat:ShaderMaterial = null;
         public var presentMat:ShaderMaterial = null;
+        public var sky:NycSky = null;
+        public var post:NycPost = null;
+        public var postEnabled:Boolean = true;
+                public var skyEnabled:Boolean = true;
+
+        private var _fwdLinMats:Dictionary = new Dictionary();
+        private var _warmedUp:Boolean = false;
+        private var _fCamWorld:Vector.<Number> = null;
+        private var _fProjInv:Vector.<Number> = null;
+        private var _fCamPos:Array = null;
+        private var _fHazeDir:Array = null;
+        private var _fHazeC:Array = null;
+        private var _fEnvA:TextureBase = null;
+        private var _fEnvB:TextureBase = null;
+        private var _fHasEnv:int = 0;
+        private var _fEnvBlend:Number = 0.0;
+        private var _fFogD:Number = 0.0;
+        private var _fFogH:Number = 900.0;
+        private var _fFallbackFog:Array = [0.5, 0.5, 0.5];
 
         private var _nr:NativeShaderRenderer = null;
         private var _c:Context3D = null;
@@ -153,6 +172,9 @@ package city
             lightMat.uniforms["uUVFlip"]["value"] = uvf;
             _gbMats = [buildGbMat(0), buildGbMat(1), buildGbMat(2), buildGbMat(3)];
             _dfgFallback = _n.createTexture(16, 16, "rg16f", false, false);
+            lightMat.samplers["uEnvAtlasB"] = "clamp/nearest/none";
+            sky = new NycSky(context, _n);
+            post = new NycPost(renderer, context);
         }
 
         public function ensureTargets(backW:int, backH:int):Boolean
@@ -214,10 +236,26 @@ package city
             camera.updateMatrixWorldInverse();
             _nr.setDrawCamera(camera);
 
+            var warmList:Array = [];
+            var doWarm:Boolean = !_warmedUp && (opts == null || opts["warmup"] !== false);
+            if (doWarm) {
+                _warmedUp = true;
+                collectFrustumDisabled(sceneRoot, warmList);
+                trace("[NycDeferred] shader warmup frame: " + warmList.length + " culled meshes included");
+            }
             renderGBuffer(sceneRoot, camera, opts);
             renderLighting(camera, opts);
             renderForward(sceneRoot, camera, opts);
-            presentToBackBuffer();
+            for (var wi:int = 0; wi < warmList.length; wi++) {
+                (warmList[wi] as Mesh).frustumCulled = true;
+            }
+            var linearPass:Boolean = linearDebug || (opts != null && opts["linear"] == true);
+            if (linearPass || !(postEnabled && post != null)) {
+                presentToBackBuffer();
+            } else {
+                var dtMs:Number = opts != null && opts["dt"] !== undefined ? Number(opts["dt"]) : (1.0 / 60.0);
+                post.renderPost(_fsMesh, sceneColor, dtMs, width, height, bw, bh);
+            }
             if (!_loggedStats) {
                 _loggedStats = true;
                 trace("[NycDeferred] first frame stats: size=" + width + "x" + height + " gbMeshes=" + gbMeshCount + " fwdMeshes=" + fwdMeshCount + " driver=" + _c.driverInfo);
@@ -300,9 +338,14 @@ package city
             put3(u, "uHemiGround", Number(hg[0]) * hi, Number(hg[1]) * hi, Number(hg[2]) * hi);
             put3(u, "uHemiDir", 0.0, 1.0, 0.0);
 
-            var envAtlas:TextureBase = opts != null ? (opts["envAtlas"] as TextureBase) : null;
+            var envAtlas:TextureBase = opts != null ? (opts["envAtlasA"] as TextureBase) : null;
+            if (envAtlas == null) envAtlas = opts != null ? (opts["envAtlas"] as TextureBase) : null;
+            var envAtlasB:TextureBase = opts != null ? (opts["envAtlasB"] as TextureBase) : null;
+            if (envAtlasB == null) envAtlasB = envAtlas;
             var dfg:TextureBase = opts != null ? (opts["dfgLut"] as TextureBase) : null;
-            u["uEnvAtlas"]["value"] = envAtlas;
+            u["uEnvAtlas"]["value"] = envAtlas != null ? envAtlas : _dfgFallback;
+            u["uEnvAtlasB"]["value"] = envAtlasB != null ? envAtlasB : _dfgFallback;
+            u["uEnvBlend"]["value"] = opts != null && opts["envBlend"] !== undefined ? Number(opts["envBlend"]) : 0.0;
             u["uDfgLut"]["value"] = (dfg != null) ? dfg : _dfgFallback;
             u["uEnvHas"]["value"] = (envAtlas != null) ? 1 : 0;
             u["uEnvIntensity"]["value"] = Number(ls["envIntensity"]);
@@ -324,22 +367,56 @@ package city
             var linear:Boolean = linearDebug || (opts != null && opts["linear"] == true);
             u["uToneMode"]["value"] = linear ? 0 : (opts != null && opts["toneMode"] !== undefined ? int(opts["toneMode"]) : 4);
             u["toneMappingExposure"]["value"] = linear ? 1.0 : (opts != null && opts["toneMappingExposure"] !== undefined ? Number(opts["toneMappingExposure"]) : 1.0);
-            u["uEncodeSrgb"]["value"] = linear ? 0.0 : 1.0;
+            u["uEncodeSrgb"]["value"] = 0.0;
 
             _nr.drawNative(_fsMesh, lightMat);
         }
 
         public function renderForward(sceneRoot:Object3D, camera:Camera, opts:Object):int
         {
+            _projInv.copy(camera.projectionMatrix).invert();
+            _fCamWorld = camera.matrixWorld.elements;
+            _fProjInv = _projInv.elements;
+            _fCamPos = [_fCamWorld[12], _fCamWorld[13], _fCamWorld[14]];
+            var ls:Object = (opts != null && opts["lightState"] != null) ? opts["lightState"] : LightPresets.presetState(0, null);
+            var lightDir:Array = ls["lightDir"] as Array;
+            var lc:Array = ls["lightColor"] as Array;
+            var li:Number = Number(ls["lightIntensity"]);
+            _fHazeDir = lightDir;
+            _fHazeC = [Number(lc[0]) * li * 0.5, Number(lc[1]) * li * 0.5, Number(lc[2]) * li * 0.5];
+            _fFogD = Number(ls["fogDensity"]);
+            _fFogH = 900.0;
+            _fFallbackFog = ls["fogColor"] as Array;
+            var ea:TextureBase = opts != null ? (opts["envAtlasA"] as TextureBase) : null;
+            if (ea == null) ea = opts != null ? (opts["envAtlas"] as TextureBase) : null;
+            var eb:TextureBase = opts != null ? (opts["envAtlasB"] as TextureBase) : null;
+            if (eb == null) eb = ea;
+            _fHasEnv = ea != null ? 1 : 0;
+            _fEnvA = ea != null ? ea : _dfgFallback;
+            _fEnvB = eb != null ? eb : _dfgFallback;
+            _fEnvBlend = opts != null && opts["envBlend"] !== undefined ? Number(opts["envBlend"]) : 0.0;
+
             _n.setRenderTargets(_sceneColors, depthTex, 0);
             _c.setBlendFactors("one", "zero");
             _c.setCulling("none");
-
-            // DeferredBackground: compare "always" -> s3d_ds_needed() = 0 -> no DSV
-            // attached, so this copy never touches the shared depth texture.
             _c.setDepthTest(false, "always");
             _copyMat.uniforms["uSrc"]["value"] = lightingColor;
             _nr.drawNative(_fsMesh, _copyMat);
+            // NycSky fullscreen pass on background depth pixels (DSV = null so uDepth
+            // sampling never aliases an attached depth render target on D3D12/WebGL2).
+            if (skyEnabled && sky != null && (opts == null || opts["sky"] !== false)) {
+                _n.setRenderTargets(_sceneColors, null, 0);
+                _c.setDepthTest(false, "always");
+                _c.setCulling("none");
+                _c.setBlendFactors("one", "zero");
+                                var tSec:Number = opts != null && opts["time"] !== undefined ? Number(opts["time"]) : 0.0;
+                sky.fillUniforms(depthTex, _fCamWorld, _fProjInv, camera.projectionMatrix.elements[5], height, tSec, ls);
+                _nr.drawNative(_fsMesh, sky.material);
+            }
+
+            _n.setRenderTargets(_sceneColors, depthTex, 0);
+            _c.setBlendFactors("one", "zero");
+            _c.setCulling("none");
 
             var drawn:int = 0;
             var n:int = _fwdOpaque.length;
@@ -378,13 +455,177 @@ package city
             }
             var transparent:Boolean = mat.transparent;
             var blend:int = transparent ? mat.blending : Material.NoBlending;
+            var linearPath:Boolean = !(linearDebug || (opts != null && opts["linear"] == true));
+            if (linearPath) {
+                useMat = getLinearForwardVariant(useMat);
+            }
             var depthOn:Boolean = mat.depthTest;
             var cmp:String = depthOn ? "lessEqual" : "always";
             applyRasterState(mat.side, mat.depthWrite, cmp, transparent && blend != Material.NoBlending, blend, mat.premultipliedAlpha);
+            if (linearPath) fillLinearUniforms(useMat, transparent, blend);
             _nr.drawNative(mesh, useMat);
         }
 
-        private function getFallbackForwardMat():ShaderMaterial
+        private function collectFrustumDisabled(o:Object3D, outList:Array):void
+        {
+            if (o == null) return;
+            var m:Mesh = o as Mesh;
+            if (m != null && m.frustumCulled) {
+                outList.push(m);
+                m.frustumCulled = false;
+            }
+            var ch:Vector.<Object3D> = o.children;
+            for (var i:int = 0; i < ch.length; i++) collectFrustumDisabled(ch[i] as Object3D, outList);
+        }
+
+        private function fillLinearUniforms(vm:ShaderMaterial, transparent:Boolean, blend:int):void
+        {
+            var u:Object = vm.uniforms;
+            u["uN37EnvA"]["value"] = _fEnvA;
+            u["uN37EnvB"]["value"] = _fEnvB;
+            u["uN37EnvBlend"]["value"] = _fEnvBlend;
+            u["uN37HasEnv"]["value"] = _fHasEnv;
+            u["uN37FallbackFogCol"]["value"] = _fFallbackFog;
+            u["uN37FogD"]["value"] = _fFogD;
+            u["uN37FogH"]["value"] = _fFogH;
+            u["uN37HazeD"]["value"] = _fHazeDir;
+            u["uN37HazeC"]["value"] = _fHazeC;
+            u["uN37CamP"]["value"] = _fCamPos;
+            u["uN37CamW"]["value"] = _fCamWorld;
+            u["uN37ProjInv"]["value"] = _fProjInv;
+            u["uN37FogOn"]["value"] = (transparent && blend == Material.AdditiveBlending) ? 0.0 : 1.0;
+        }
+
+        private static function insertAfterPrecision(src:String, block:String):String
+        {
+            var marker:String = "precision highp float;";
+            var idx:int = src.indexOf(marker);
+            if (idx >= 0) {
+                var endp:int = idx + marker.length;
+                return src.slice(0, endp) + "\n" + block + "\n" + src.slice(endp);
+            }
+            var nl:int = src.indexOf("\n");
+            if (nl < 0) return "precision highp float;\n" + block + "\n" + src;
+            return src.slice(0, nl + 1) + "precision highp float;\n" + block + "\n" + src.slice(nl + 1);
+        }
+
+
+        private static function mustReplace(s:String, a:String, b:String):String
+        {
+            if (s.indexOf(a) < 0) throw new Error("linear forward variant anchor missing: " + a);
+            return s.replace(a, b);
+        }
+
+        private static function n37Decls():String
+        {
+            return "uniform sampler2D uN37EnvA; uniform sampler2D uN37EnvB; " +
+                "uniform float uN37EnvBlend; uniform int uN37HasEnv; uniform vec3 uN37FallbackFogCol; " +
+                "uniform float uN37FogD; uniform float uN37FogH; uniform vec3 uN37HazeD; uniform vec3 uN37HazeC; " +
+                "uniform vec3 uN37CamP; uniform mat4 uN37CamW; uniform mat4 uN37ProjInv; " +
+                "uniform float uN37SrgbIn; uniform float uN37FogOn; " +
+                "float nycFwd37ToL(float x) { return x <= 0.04045 ? (x / 12.92) : pow((x + 0.055) / 1.055, 2.4); } " +
+                "vec3 nycFwd37S2L(vec3 v) { return vec3(nycFwd37ToL(v.r), nycFwd37ToL(v.g), nycFwd37ToL(v.b)); }";
+        }
+
+        private static function identityM4():Vector.<Number>
+        {
+            var m:Vector.<Number> = new Vector.<Number>(16, false);
+            m[0] = 1; m[5] = 1; m[10] = 1; m[15] = 1;
+            return m;
+        }
+
+        private function getLinearForwardVariant(sm:ShaderMaterial):ShaderMaterial
+        {
+            if (sm == null) return null;
+            var cached:ShaderMaterial = _fwdLinMats[sm] as ShaderMaterial;
+            if (cached != null) return cached;
+            var srcFs:String = sm.fragmentShader;
+            var fs:String = null;
+            var vs:String = sm.vertexShader;
+            var srgbIn:Number = 0.0;
+            var lib:String = "\n" + NycShaderLib.COMMON + "\n" + NycShaderLib.PMREM_ATLAS + "\n" + NycShaderLib.AERIAL_FOG + "\n" + n37Decls() + "\n";
+
+            if (srcFs.indexOf("color = toneMapColor(color);") >= 0) {
+                fs = insertAfterPrecision(srcFs, lib);
+                fs = mustReplace(fs, "if (uFogOn != 0)", "if (false)");
+                var fogCall:String = "if (uN37FogOn > 0.5) color = nycAerialFog(uN37EnvA, uN37EnvB, uN37EnvBlend, uN37FogD, uN37FogH, uN37HazeD, uN37HazeC, color, vWorld, uN37CamP, uN37HasEnv, uN37FallbackFogCol);";
+                fs = mustReplace(fs, "color = toneMapColor(color);", fogCall);
+                fs = mustReplace(fs, "vec3 outSrgb = linearToSrgb(color);", "vec3 outSrgb = color;");
+                fs = mustReplace(fs, "outSrgb = mix(outSrgb, reflSrgb,", "outSrgb = mix(outSrgb, srgbToLinear(reflSrgb),");
+                fs = mustReplace(fs, "outSrgb = mix(outSrgb, pc,", "outSrgb = mix(outSrgb, srgbToLinear(pc),");
+            } else {
+                var fBody:String = srcFs;
+                if (srcFs.indexOf("void main()") >= 0) fBody = mustReplace(fBody, "void main()", "void nycFwdOrigMain()");
+                if (fBody.indexOf("c = nycToneFb(c);") >= 0) fBody = mustReplace(fBody, "c = nycToneFb(c);", "");
+                if (fBody.indexOf("fragColor = vec4(nycLinearToSrgb(c), 1.0);") >= 0)
+                    fBody = mustReplace(fBody, "fragColor = vec4(nycLinearToSrgb(c), 1.0);", "fragColor = vec4(c, 1.0);");
+
+                var oi:int = fBody.lastIndexOf("out vec4 ");
+                if (oi < 0) throw new Error("forward FS has no 'out vec4' output: " + sm.name);
+                var semi:int = fBody.indexOf(";", oi);
+                var outName:String = fBody.slice(oi + 9, semi);
+                while (outName.indexOf(" ") >= 0) outName = outName.replace(" ", "");
+
+                srgbIn = (srcFs.indexOf("nycSrgbToLinear") >= 0 || srcFs.indexOf("srgbToLinear(") >= 0) ? 0.0 : 1.0;
+                if (sm.name != null && sm.name.indexOf("signal") == 0) srgbIn = 0.0;
+
+                fs = insertAfterPrecision(fBody, lib + "\nin vec3 vNycViewPos;\n");
+                fs += "\nvoid main() {\n" +
+                    "  nycFwdOrigMain();\n" +
+                    "  vec3 c = max(" + outName + ".rgb, vec3(0.0));\n" +
+                    "  if (uN37SrgbIn > 0.5) c = nycFwd37S2L(c);\n" +
+                    "  if (uN37FogOn > 0.5) {\n" +
+                    "    vec3 wp = (uN37CamW * vec4(vNycViewPos, 1.0)).xyz;\n" +
+                    "    c = nycAerialFog(uN37EnvA, uN37EnvB, uN37EnvBlend, uN37FogD, uN37FogH, uN37HazeD, uN37HazeC, c, wp, uN37CamP, uN37HasEnv, uN37FallbackFogCol);\n" +
+                    "  }\n" +
+                    "  c = max(c, vec3(0.0));\n" +
+                    "  " + outName + " = vec4(c, " + outName + ".a);\n" +
+                    "}\n";
+
+                var cands:Array = ["aPos", "position", "aPosition", "aVertex"];
+                var pName:String = "aPos";
+                for (var ci:int = 0; ci < cands.length; ci++) {
+                    if (vs.indexOf("vec3 " + String(cands[ci])) >= 0) { pName = String(cands[ci]); break; }
+                }
+                var nl:int = vs.indexOf("\n");
+                if (nl < 0) throw new Error("forward VS missing newline: " + sm.name);
+                var mvDecl:String = vs.indexOf("modelViewMatrix") < 0 ? "uniform mat4 modelViewMatrix;\n" : "";
+                vs = vs.slice(0, nl + 1) + mvDecl + "out vec3 vNycViewPos;\n" + vs.slice(nl + 1);
+                var lb:int = vs.lastIndexOf("}");
+                if (lb < 0) throw new Error("forward VS missing closing brace: " + sm.name + " " + sm.name);
+                vs = vs.slice(0, lb) + "\n  vNycViewPos = (modelViewMatrix * vec4(" + pName + ", 1.0)).xyz;\n" + vs.slice(lb);
+            }
+
+            var vu:Object = {};
+            var su:Object = sm.uniforms;
+            if (su != null) for (var uk:String in su) vu[uk] = su[uk];
+            vu["uN37EnvA"] = { value: null };
+            vu["uN37EnvB"] = { value: null };
+            vu["uN37EnvBlend"] = { value: 0 };
+            vu["uN37HasEnv"] = { value: 0 };
+            vu["uN37FallbackFogCol"] = { value: [0.5, 0.5, 0.5] };
+            vu["uN37FogD"] = { value: 0 };
+            vu["uN37FogH"] = { value: 900 };
+            vu["uN37HazeD"] = { value: [0, 1, 0] };
+            vu["uN37HazeC"] = { value: [0, 0, 0] };
+            vu["uN37CamP"] = { value: [0, 0, 0] };
+            vu["uN37CamW"] = { value: identityM4() };
+            vu["uN37ProjInv"] = { value: identityM4() };
+            vu["uN37SrgbIn"] = { value: srgbIn };
+            vu["uN37FogOn"] = { value: 1 };
+
+            var s2:Object = {};
+            var ss:Object = sm.samplers;
+            if (ss != null) for (var sk:String in ss) s2[sk] = ss[sk];
+            s2["uN37EnvA"] = "clamp/nearest/none";
+            s2["uN37EnvB"] = "clamp/nearest/none";
+
+            var vm:ShaderMaterial = makeMat("L37_" + (sm.name != null ? sm.name : "mat"), vs, fs, vu, s2);
+            _fwdLinMats[sm] = vm;
+            return vm;
+        }
+
+                private function getFallbackForwardMat():ShaderMaterial
         {
             if (_fwdFallbackMat == null) {
                 var vs:String = "layout(location = 0) in vec3 aPos;\nlayout(location = 2) in vec2 aUV;\nuniform mat4 modelViewMatrix;\nuniform mat4 projectionMatrix;\nout vec2 vUV;\nvoid main() { vUV = aUV; gl_Position = projectionMatrix * modelViewMatrix * vec4(aPos, 1.0); }\n";
@@ -670,7 +911,8 @@ package city
             return {
                 uGOutput: { value: null }, uGNormal: { value: null }, uGVelocity: { value: null },
                 uGSurface: { value: null }, uGGloss: { value: null }, uDepth: { value: null },
-                uDfgLut: { value: null }, uEnvAtlas: { value: null }, uShadowMap: { value: null },
+                uDfgLut: { value: null }, uEnvAtlas: { value: null }, uEnvAtlasB: { value: null },
+                uEnvBlend: { value: 0 }, uShadowMap: { value: null },
                 uProjInv: { value: m4 }, uCamWorld: { value: copyVec16(m4) },
                 uNdcZ: { value: [1.0, 0.0] }, uCamPos: { value: [0, 0, 0] },
                 uSunDir: { value: [0, 1, 0] }, uLightColor: { value: [0, 0, 0] },
@@ -770,17 +1012,17 @@ package city
                 "in vec2 vUV;\n" +
                 "uniform sampler2D uGOutput;\nuniform sampler2D uGNormal;\nuniform sampler2D uGVelocity;\n" +
                 "uniform sampler2D uGSurface;\nuniform sampler2D uGGloss;\nuniform sampler2D uDepth;\n" +
-                "uniform sampler2D uDfgLut;\nuniform sampler2D uEnvAtlas;\nuniform sampler2D uShadowMap;\n" +
+                "uniform sampler2D uDfgLut;\nuniform sampler2D uEnvAtlas;uniform sampler2D uEnvAtlasB;\nuniform sampler2D uShadowMap;\n" +
                 "uniform mat4 uProjInv;\nuniform mat4 uCamWorld;\nuniform vec2 uNdcZ;\nuniform vec3 uCamPos;\n" +
                 "uniform vec3 uSunDir;\nuniform vec3 uLightColor;\nuniform vec3 uHazeSunColor;\n" +
                 "uniform vec3 uHemiSky;\nuniform vec3 uHemiGround;\nuniform vec3 uHemiDir;\n" +
                 "uniform int uEnvHas;\nuniform float uEnvIntensity;\n" +
-                "uniform float uFogDensity;\nuniform float uFogHeight;\nuniform vec3 uFogColor;\n" +
+                "uniform float uFogDensity;uniform float uEnvBlend;\nuniform float uFogHeight;\nuniform vec3 uFogColor;\n" +
                 "uniform mat4 uShadowMatrix;\nuniform int uShadowOn;\nuniform float uShadowBias;\n" +
                 "uniform float uShadowNormalBias;\nuniform float uShadowTexel;\nuniform float uShadowIntensity;\n" +
                 "uniform int uToneMode;\nuniform float uEncodeSrgb;\nuniform float uUVFlip;\n" +
                 "layout(location = 0) out vec4 fragColor;\n" +
-                NycShaderLib.COMMON + NycShaderLib.ENV_BRDF + NycShaderLib.PMREM_ATLAS +
+                NycShaderLib.COMMON + NycShaderLib.ENV_BRDF + NycShaderLib.PMREM_ATLAS + NycShaderLib.AERIAL_FOG +
                 ToneMappingChunks.PARS +
                 "vec3 nycToneMapD(vec3 c) {\n" +
                 "  if (uToneMode == 1) return LinearToneMapping(c);\n" +
@@ -889,8 +1131,8 @@ package city
                 "  vec3 envRadiance = vec3(0.0);\n" +
                 "  vec3 envIrr = vec3(0.0);\n" +
                 "  if (uEnvHas != 0) {\n" +
-                "    envRadiance = samplePmremAtlas(uEnvAtlas, Rw, roughness) * uEnvIntensity;\n" +
-                "    envIrr = samplePmremAtlas(uEnvAtlas, normalW, 1.0) * NYC_PI * uEnvIntensity;\n" +
+                "    envRadiance = nycPmremBlend(uEnvAtlas, uEnvAtlasB, uEnvBlend, Rw, roughness) * uEnvIntensity;\n" +
+                "    envIrr = nycPmremBlend(uEnvAtlas, uEnvAtlasB, uEnvBlend, normalW, 1.0) * NYC_PI * uEnvIntensity;\n" +
                 "  }\n" +
                 "  vec3 irradiance = hemiIrr + envIrr;\n" +
                 "  vec3 specRadiance = hemiRadiance + envRadiance;\n" +
@@ -902,28 +1144,7 @@ package city
                 "  float soNode = clamp(ao - (1.0 - pow(max(aoNV, 0.0), aoExp)), 0.0, 1.0);\n" +
                 "  indirectSpecular *= nycMultiBounce(soNode, specularColorBlended);\n" +
                 "  vec3 outgoing = directDiffuse + directSpecular + indirectDiffuse + indirectSpecular + emissive;\n" +
-                "  vec3 toFrag = positionW - uCamPos;\n" +
-                "  float dist = length(toFrag);\n" +
-                "  vec3 dir = toFrag / max(dist, 0.001);\n" +
-                "  vec3 horizonDir = normalize(vec3(dir.x, max(dir.y, 0.015), dir.z));\n" +
-                "  vec3 skyColor = (uEnvHas != 0) ? samplePmremAtlas(uEnvAtlas, horizonDir, 0.0) : uFogColor;\n" +
-                "  float H = uFogHeight;\n" +
-                "  float ya = max(positionW.y, 0.0);\n" +
-                "  float yb = max(uCamPos.y, 0.0);\n" +
-                "  float dy = yb - ya;\n" +
-                "  float ea = exp(-ya / H);\n" +
-                "  float eb = exp(-yb / H);\n" +
-                "  float meanDensity = abs(dy) > 1.0 ? ((ea - eb) * H / dy) : ea;\n" +
-                "  float tau = uFogDensity * dist * meanDensity;\n" +
-                "  float factor = 1.0 - exp(-tau * tau);\n" +
-                "  float g = 0.7;\n" +
-                "  float k = (1.0 + g * g) - dot(dir, uSunDir) * 2.0 * g;\n" +
-                "  float phase = inversesqrt(max(k * k * k, 1e-12)) * ((1.0 - g * g) / (4.0 * NYC_PI));\n" +
-                "  vec3 inscatter = uHazeSunColor * phase * (1.0 - exp(-tau)) * (1.0 - factor);\n" +
-                "  vec3 fogged = mix(outgoing, skyColor, factor) + inscatter;\n" +
-                "  vec3 outC = nycToneMapD(fogged);\n" +
-                "  if (uEncodeSrgb > 0.5) outC = nycLinToSrgbD(outC);\n" +
-                "  fragColor = vec4(outC, 1.0);\n" +
+                "vec3 toFrag = positionW - uCamPos; float dist = length(toFrag); vec3 dir = toFrag / max(dist, 0.001); vec3 fogged = nycAerialFog(uEnvAtlas, uEnvAtlasB, uEnvBlend, uFogDensity, uFogHeight, uSunDir, uHazeSunColor, outgoing, positionW, uCamPos, uEnvHas, uFogColor); vec3 outC = (uEncodeSrgb > 0.5) ? nycLinToSrgbD(nycToneMapD(fogged)) : max(fogged, vec3(0.0)); fragColor = vec4(outC, 1.0);\n" +
                 "}\n";
         }
     }

@@ -222,6 +222,40 @@ package city
             "#endif\n";
 
         // Convenience concatenation for deferred + material shaders.
+        // lighting.js createAerialFogNode() verbatim, with preset PMREM atlas A/B blend for
+        // 2 s transitions (pure function params so callers never collide on uniform names).
+        // Requires COMMON (NYC_PI) + PMREM_ATLAS (samplePmremAtlas) included before it.
+        public static const AERIAL_FOG:String =
+            "#ifndef NYC_SHADER_AERIAL_FOG\n" +
+            "#define NYC_SHADER_AERIAL_FOG\n" +
+            "vec3 nycPmremBlend(sampler2D envA, sampler2D envB, float envBlend, vec3 dir, float rough) {\n" +
+            "    vec3 a = samplePmremAtlas(envA, dir, rough);\n" +
+            "    if (envBlend <= 0.001) return a;\n" +
+            "    return mix(a, samplePmremAtlas(envB, dir, rough), envBlend);\n" +
+            "}\n" +
+            "vec3 nycAerialFog(sampler2D envA, sampler2D envB, float envBlend, float fogDensity, float fogHeight,\n" +
+            "                  vec3 hazeSunDir, vec3 hazeSunColor, vec3 col, vec3 wp, vec3 camPos, int hasEnv, vec3 fallbackCol) {\n" +
+            "    vec3 toFrag = wp - camPos;\n" +
+            "    float dist = length(toFrag);\n" +
+            "    vec3 dir = toFrag / max(dist, 0.001);\n" +
+            "    vec3 horizonDir = normalize(vec3(dir.x, max(dir.y, 0.015), dir.z));\n" +
+            "    vec3 skyColor = (hasEnv != 0) ? nycPmremBlend(envA, envB, envBlend, horizonDir, 0.0) : fallbackCol;\n" +
+            "    float H = fogHeight;\n" +
+            "    float ya = max(wp.y, 0.0);\n" +
+            "    float yb = max(camPos.y, 0.0);\n" +
+            "    float dy = yb - ya;\n" +
+            "    float ea = exp(-ya / H);\n" +
+            "    float eb = exp(-yb / H);\n" +
+            "    float meanDensity = abs(dy) > 1.0 ? ((ea - eb) * H / dy) : ea;\n" +
+            "    float tau = fogDensity * dist * meanDensity;\n" +
+            "    float factor = 1.0 - exp(-tau * tau);\n" +
+            "    float g = 0.7;\n" +
+            "    float k = (1.0 + g * g) - dot(dir, hazeSunDir) * (2.0 * g);\n" +
+            "    float phase = inversesqrt(max(k * k * k, 1e-12)) * ((1.0 - g * g) / (4.0 * NYC_PI));\n" +
+            "    vec3 inscatter = hazeSunColor * phase * (1.0 - exp(-tau)) * (1.0 - factor);\n" +
+            "    return mix(col, skyColor, factor) + inscatter;\n" +
+            "}\n" +
+            "#endif\n";
         public static function commonWithEnv():String
         {
             return COMMON + ENV_BRDF;

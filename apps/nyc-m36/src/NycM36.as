@@ -103,7 +103,8 @@ package
     import city.CityReflection;
     import city.CityShadow;
     import city.NycDeferred;
-    import city.NycTables;
+    import flash.display3D.Context3DNative;
+import city.NycTables;
     import city.CityAudio;
     import city.CityTextures;
     import city.Controllers;
@@ -241,6 +242,10 @@ package
         // F8 toggles live; NycM36Ab.json "deferred":false disables.
         private var _deferred:NycDeferred = null;
         private var _tables:NycTables = null;
+        private var _pmremFromIdx:int = 0;
+        private var _pmremToIdx:int = 0;
+        private var _pmremT:Number = 1;
+        private var _pmremDur:Number = 1;
         private var _tablesReady:Boolean = false;
         private var _deferredF8Down:Boolean = false;
         public var deferredEnabled:Boolean = true;
@@ -399,6 +404,13 @@ package
                     {
                         _tablesReady = true;
                         logLine("[NycDeferred] NycTables ready: PMREM + DFG + heightmap loaded from " + tabBase);
+                        if (_deferred != null && _deferred.post != null)
+                            _deferred.post.applyPreset(_lightPreset >= 0 ? _lightPreset : 0);
+                        NycTables.loadPresetEnvs(Context3DNative.fromContext(_context), tabBase, inst, function(inst2:NycTables):void {
+                            logLine("[NycDeferred] preset PMREM atlases (midday/twilight/midnight) ready");
+                        }, function(err2:Error):void {
+                            logLine("[NycDeferred] preset PMREM load failed (golden fallback): " + err2.message);
+                        });
                     }, function(err:Error):void
                     {
                         logLine("[NycDeferred] NycTables load FAILED: " + err.message);
@@ -552,6 +564,23 @@ package
         private function startLightPreset(id:int, seconds:Number):void
         {
             var target:Object = LightPresets.presetState(id, null);
+            if (_deferred != null && _deferred.post != null) {
+                if (seconds > 0) {
+                    _deferred.post.transitionTo(id, seconds);
+                } else {
+                    _deferred.post.applyPreset(id);
+                }
+            }
+            if (_lightPreset < 0 || !(seconds > 0)) {
+                _pmremFromIdx = id;
+                _pmremToIdx = id;
+                _pmremT = 1;
+            } else {
+                _pmremFromIdx = _pmremToIdx;
+                _pmremToIdx = id;
+                _pmremT = 0;
+                _pmremDur = seconds;
+            }
             _lightPreset = id;
             if (_lightCur == null || !(seconds > 0))
             {
@@ -949,9 +978,20 @@ package
                 _ownsFrame = true;
                 var dls:Object = (_lightCur != null) ? _lightCur : LightPresets.presetState(0, null);
                 var dtm:int = (_native != null && _native.materials.length > 0) ? int(_native.materials[0].uniforms["uToneMode"].value) : 4;
+                if (_pmremT < 1) {
+                    _pmremT += dt / Math.max(0.001, _pmremDur);
+                    if (_pmremT > 1) _pmremT = 1;
+                }
+                var pIdxA:int = _pmremT >= 1 ? _pmremToIdx : _pmremFromIdx;
+                var pmA:Object = (_tables != null) ? _tables.presetAtlas(pIdxA) : null;
+                var pmB:Object = (_tables != null) ? _tables.presetAtlas(_pmremToIdx) : null;
+                var pmBlend:Number = _pmremT >= 1 ? 0.0 : (_pmremT * _pmremT * (3.0 - 2.0 * _pmremT));
                 var dOpts:Object = {
                     lightState: dls,
-                    envAtlas: (_tables != null) ? _tables.pmremGolden : null,
+                    envAtlas: pmA,
+                    envAtlasA: pmA,
+                    envAtlasB: pmB,
+                    envBlend: pmBlend,
                     dfgLut: (_tables != null) ? _tables.dfgLut : null,
                     shadowMap: (_shadow != null) ? _shadow.map : null,
                     shadowOn: (_shadowsOn && _shadow != null && _shadow.map != null),
@@ -960,15 +1000,21 @@ package
                     shadowNormalBias: (_sky != null && _sky.sun != null) ? _sky.sun.shadow.normalBias : 0,
                     shadowIntensity: (_sky != null && _sky.sun != null) ? _sky.sun.shadow.intensity : 1,
                     shadowTexel: (_shadow != null) ? _shadow.texel : (1.0 / 2048),
-                    toneMode: dtm,
-                    toneMappingExposure: renderer.toneMappingExposure
+                    dt: dt,
+                    time: (_abPose != null ? 0.0 : _elapsed),
+                    backW: stage.stageWidth,
+                    backH: stage.stageHeight
                 };
+                var domeVis:Boolean = true;
+                if (_sky != null && _sky.dome != null) { domeVis = _sky.dome.visible; _sky.dome.visible = false; }
                 try
                 {
                     _deferred.render(_scene, _camera, dOpts);
+                    if (_sky != null && _sky.dome != null) _sky.dome.visible = domeVis;
                 }
                 catch (eDr:Error)
                 {
+                    if (_sky != null && _sky.dome != null) _sky.dome.visible = domeVis;
                     trace("[NycDeferred] render EXCEPTION: " + eDr.message);
                     _deferred = null;
                     deferredEnabled = false;
