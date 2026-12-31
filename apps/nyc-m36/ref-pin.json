@@ -1,0 +1,525 @@
+{
+  "repo": "mrdoob/slop-newyork",
+  "commit": "3c90d3d6d80a60a15c422c9c4e77b3a3501fdad2",
+  "three": "0.188.0",
+  "threeImportMap": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
+    "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
+    "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.tsl.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
+  },
+  "refDirRelativeToRepo": "temp/refnew/slop-3c90d3d",
+  "sourceSha256": {
+    "js/audio-acoustics.js": {
+      "bytes": 4865,
+      "sha256": "ce38257a16f2a44395623753a6cdd0229605d34284f0e39a567d306b48a63254"
+    },
+    "js/audio-events.js": {
+      "bytes": 32472,
+      "sha256": "a7e70448c80d91ba26a9efc43c26eded91ed067c3557c9145b39261ce58607b6"
+    },
+    "js/audio-footsteps.js": {
+      "bytes": 5742,
+      "sha256": "10f96296b620b1aeb6f6d26150bcf7aee65feef54f87f9cab1cc91ca8e61bfd6"
+    },
+    "js/audio-sources.js": {
+      "bytes": 14383,
+      "sha256": "a75dd624b08c0b14872b433c28bd231535615994b00872ba6c1ee10020bb6957"
+    },
+    "js/audio-synthesis.js": {
+      "bytes": 28846,
+      "sha256": "e08d3856a070940e3ae5afdcd1c7909743140f7e32701a3a1edecb0cf86c3628"
+    },
+    "js/audio-system.js": {
+      "bytes": 37973,
+      "sha256": "888c978f76fba0fa12ffb24e59640edca9f05686409dfc03c5392d7c06738b30"
+    },
+    "js/audio-vehicles.js": {
+      "bytes": 34765,
+      "sha256": "fde7e9cbe76cfee4098eb1c924c83c1c4617fa912f5390a5136264af2d615005"
+    },
+    "js/audio-worker.js": {
+      "bytes": 1144,
+      "sha256": "cbd9ff11fe3a52683fb9becae9a734a8ec2aba002d7642484ff6444e653d06c5"
+    },
+    "js/batching.js": {
+      "bytes": 4510,
+      "sha256": "0ac81c4727c12e1b04b67a9b901a6476a114599d77906253f159d46d181ded1c"
+    },
+    "js/bicycle.js": {
+      "bytes": 10780,
+      "sha256": "2a31c16bb9088ad452ff29c08466455518e42365915cafb5f2e1fedfd681897c"
+    },
+    "js/billboard-ads.js": {
+      "bytes": 38381,
+      "sha256": "e47cda40f19c726e30df474366e16b8f2b4f58cef5008d89a9863441236cc57f"
+    },
+    "js/billboards.js": {
+      "bytes": 18157,
+      "sha256": "ab02500321cd1ae92819be1ffcddc9fae8049799eb7083a8d1162be70fceb94c"
+    },
+    "js/boroughs.js": {
+      "bytes": 167003,
+      "sha256": "c1ec4948f4fdd950fdac018d85511f5121c72df09e9b415dac25d7783b363197"
+    },
+    "js/building-collision.js": {
+      "bytes": 9230,
+      "sha256": "f64e687e536afab382df17d8aa271ed9937e4533b2cd574ce106b93a09a104e6"
+    },
+    "js/building-details.js": {
+      "bytes": 8007,
+      "sha256": "84c00ef20dd7cfc5e81baed615dc4ab76bd33d2477eb5aa20d02b2eab1193fd8"
+    },
+    "js/building-footprints.js": {
+      "bytes": 9481,
+      "sha256": "7960eaefc9625c79ad0c389d215401b9ad26b7831b542ff64ed257ad7deb2e03"
+    },
+    "js/building-geodata.bin": {
+      "bytes": 306251,
+      "sha256": "aa3cd89f4094390c71e68170bf0b1c35879f1fc8aa445daa47ed4811e95135d2"
+    },
+    "js/building-geodata.js": {
+      "bytes": 1099,
+      "sha256": "517416b637c42a12f613263d76758c32467a236983e87e17b12906b7d69d9a93"
+    },
+    "js/building-reflections.js": {
+      "bytes": 9091,
+      "sha256": "b2221059d783b703446a45eebb80b69115b31f59c3cd01ebbbab72f22a23b53a"
+    },
+    "js/buildings.js": {
+      "bytes": 32888,
+      "sha256": "71153628fd5953936f873f5c0f48789527ddac6718735dd8b27a5a54bc8e1ad0"
+    },
+    "js/bus.js": {
+      "bytes": 14240,
+      "sha256": "192e2d028dc6db720a9f56c18856b4ab2ff4ec55a604bf93195e6b3988439eb0"
+    },
+    "js/cameras.js": {
+      "bytes": 18095,
+      "sha256": "ef8a94dd312b9b567bfee4e169c6d743ac71095fafe9a4bcb8d29c572fbe57dd"
+    },
+    "js/car-body.js": {
+      "bytes": 20488,
+      "sha256": "542dbaaeaba4e5bd99fb0528ae4ad6ad6863326595bd35571e8701409d9c454a"
+    },
+    "js/car-decals.js": {
+      "bytes": 3856,
+      "sha256": "b471c6eeb3b65f096347125c70cacfc26f1d832dcdc2ad8e05467ffb66289a8e"
+    },
+    "js/car-models.js": {
+      "bytes": 8695,
+      "sha256": "f7ed24f782cbb7b593a4a005af536de2f7ff2680dd6409e0478321776f30150f"
+    },
+    "js/car-parts.js": {
+      "bytes": 30498,
+      "sha256": "cb62e3043d272e574fb496bdb33aac46ea712557cbf214b811828ddd53fc8fbb"
+    },
+    "js/car-specs.js": {
+      "bytes": 17451,
+      "sha256": "e778a08a7eb0af7fef2b34239b98a4397bc8cc277e8308f33e96f04eab22990f"
+    },
+    "js/car-worker.js": {
+      "bytes": 708,
+      "sha256": "994f9dc50926083e5ce66c3ced82d66e820ef59ee5fa14b9ba4c3bac27d2b3a4"
+    },
+    "js/cars.js": {
+      "bytes": 15305,
+      "sha256": "4bc29186bb52a30aa549cd35414ddb615a76de52a722e1854391baab5ac3a3e8"
+    },
+    "js/central-park.js": {
+      "bytes": 31531,
+      "sha256": "439aff867af73548e1ee57201f69c2080a9baa1f66940b5fd68a507b2402fcb3"
+    },
+    "js/city-config.js": {
+      "bytes": 39256,
+      "sha256": "4c3105ff63528d97ffc08e59ea0dbf6f955e9ba33abd04e05c0cb465041fcc78"
+    },
+    "js/city-data.js": {
+      "bytes": 957,
+      "sha256": "428e51fea6c20bfa166061b1bc8f3a57f3ff2294a5030a0f3c91a5449bc6ab37"
+    },
+    "js/city-grid.js": {
+      "bytes": 171283,
+      "sha256": "f9525d27313421dd4b13b37a55dc77a80d1279e546fec9ddc5f1f9f05342de19"
+    },
+    "js/city-light.js": {
+      "bytes": 15668,
+      "sha256": "6a3190162761352ec8db6e40da3bc52033b9695f2f362c1a2ef625f038844d55"
+    },
+    "js/compass.js": {
+      "bytes": 6439,
+      "sha256": "6f30d59725f09d3c8a3bafd864f192aa4a48b1533a40af53f46bc3b08ed250d0"
+    },
+    "js/controllers.js": {
+      "bytes": 75846,
+      "sha256": "74cec00c52790085868f77ec0feae8fa5ed17ead8d430307d6c1171d4a1b0f80"
+    },
+    "js/deferred.js": {
+      "bytes": 20025,
+      "sha256": "98a6ee7a3a8042ea6e858ab638265ec77e13e533b33a154348589ac3a0529fa1"
+    },
+    "js/fire-escapes.js": {
+      "bytes": 22908,
+      "sha256": "3d669d42dfbebf2efffd163afe4f477ba1b2e3c6b6ead511fd7f4662cc6526e6"
+    },
+    "js/gait.js": {
+      "bytes": 8713,
+      "sha256": "596fdf51c5303b323c270575c86eee02532252070f1363c3e6cd8866d231e9a1"
+    },
+    "js/gamepad-controls.js": {
+      "bytes": 7056,
+      "sha256": "461eb53d9cccc244b6cac893c00a27fc9281c24db14764042fc0a8d15a1e9e88"
+    },
+    "js/ground-textures.js": {
+      "bytes": 12028,
+      "sha256": "1de85703feb66d7cc500d752b499ec8062a5f380824356f6d7a017c26d2f68ab"
+    },
+    "js/helicopter.js": {
+      "bytes": 52206,
+      "sha256": "bd7e470b18ef739d39db94c1235f455f96d44a2b3c9e8a071d8ec7b64b6d8c11"
+    },
+    "js/interface.js": {
+      "bytes": 19474,
+      "sha256": "e922e6841ef08db3f811acf780b0725df0c651f671135a816301ec6e6ad9d362"
+    },
+    "js/landmarks.js": {
+      "bytes": 30312,
+      "sha256": "40179f16174c0a421b72eced149558ca9e87c2ec73f7bb1542d5221eb045472f"
+    },
+    "js/lighting.js": {
+      "bytes": 20040,
+      "sha256": "f23f9dc8d2be4235a124e2c83cef3416313af75a013cd1cb90cb3d9d1ead1703"
+    },
+    "js/loading.js": {
+      "bytes": 3534,
+      "sha256": "a4f83fc088580e1227df3174a9ed69c0229e18fb848089ece70f2637e8cd45f1"
+    },
+    "js/main.js": {
+      "bytes": 13389,
+      "sha256": "4c22025f65c99bae14998b5ea38cbfae423a896896e303674786b3449605aff3"
+    },
+    "js/modelling.js": {
+      "bytes": 27626,
+      "sha256": "82c29c25168428185e125d65bed9ee6047d9e83da010874791b3990406ecddc4"
+    },
+    "js/nyc-geodata.bin": {
+      "bytes": 232915,
+      "sha256": "fbe49f5ddbb6fec63b6f0f743b92227ebdd17c5951e6a6fa639c29546f11fe94"
+    },
+    "js/nyc-geodata.js": {
+      "bytes": 691,
+      "sha256": "e78e4f2c881f57169ee65aa5ceaa9594f1ca191d1acb821387308b9df30f126d"
+    },
+    "js/nyc-map.js": {
+      "bytes": 39704,
+      "sha256": "746908b69e945629e96b46e185913bc7e4eb7c0483e83784620eda2a36bca8b4"
+    },
+    "js/occlusion-culling.js": {
+      "bytes": 5250,
+      "sha256": "bae217b02cabb2002c0af1762cda962f989902893a44210af6452e04984b56e9"
+    },
+    "js/park-fields.js": {
+      "bytes": 7406,
+      "sha256": "3b4d6ea1e8511534ca0c3bf16377816940197127a65b22d3391c8d3609772336"
+    },
+    "js/park-geodata.bin": {
+      "bytes": 132288,
+      "sha256": "d9325f48b30b2bd18a8c62e08a86e8e982b8182adf796cdbc4b17f578bb69150"
+    },
+    "js/park-geodata.js": {
+      "bytes": 2798,
+      "sha256": "91f4423dcf8ea4f81a675bf6c8461a1dd3d087dac2a0f87ba8876a5bf7042c9f"
+    },
+    "js/park-ground.js": {
+      "bytes": 6888,
+      "sha256": "af28cc275e434530e7e735df87f9bb6b664fc11948a3953fea75a862c8d35cc0"
+    },
+    "js/park-landmarks.js": {
+      "bytes": 38941,
+      "sha256": "539fe7a1fd2eccf7d04ec25956bcb0823ecf3c326d9335db54d18c89c68ce742"
+    },
+    "js/park-mesher.js": {
+      "bytes": 4987,
+      "sha256": "c5452bdee0d3e6d6b0fc52e0072ed0c2754d8514230d01eea4d5bae833b45a88"
+    },
+    "js/park-trees.js": {
+      "bytes": 4477,
+      "sha256": "a903dfaab11ffb240b9e3169f86fbb138ad8495fbdf3e8d1f086dbdf460cae2f"
+    },
+    "js/pedestrian-routes.js": {
+      "bytes": 16153,
+      "sha256": "11ca784d4dc2d12b9e4718d172c2c365b41505f2a9589f2ab5dc0197741b6f3e"
+    },
+    "js/pedestrian-steering.js": {
+      "bytes": 4761,
+      "sha256": "45770ff7f1345827a779a248fa24e588e07a06962120841c670de761f09d88ef"
+    },
+    "js/pedestrian-system.js": {
+      "bytes": 60179,
+      "sha256": "34ef22a6e2c8f888d0ee764b56171cc18aa2f4c06c15ebe844a61b226c9b3261"
+    },
+    "js/pedestrians.js": {
+      "bytes": 107418,
+      "sha256": "61425b47523813c48e5478c061880462e03d36dbcaa35d1e273eca678cb8ee62"
+    },
+    "js/people-data.js": {
+      "bytes": 2725,
+      "sha256": "0de284b5a292ca74979a213b7a22d64d5dcd30c6e5565d44eb4c15279ba2632e"
+    },
+    "js/people-LICENSE.txt": {
+      "bytes": 2531,
+      "sha256": "fe37353638a0c31b403d7dfe8adaf86c7ef6d95b6158c8ab09cbad404c2b15a7"
+    },
+    "js/people.bin.gz": {
+      "bytes": 3668421,
+      "sha256": "038cc4542aadafc457f3243c01103110b518123f74a94b8642c588def6b005a5"
+    },
+    "js/people.webp": {
+      "bytes": 1655222,
+      "sha256": "e577cdf91219415ca3ac5c60589e1b3e3fd0856d3c89121ae146d3df245c83be"
+    },
+    "js/polygon.js": {
+      "bytes": 1552,
+      "sha256": "d49fcc7e1a5ca594f50439a732a5e4c71106a4636dff3ce6bc1bcfbbc7170418"
+    },
+    "js/post-processing.js": {
+      "bytes": 8148,
+      "sha256": "fd8ae40975c1c539a2d8e78f48102fe89315d2ab65f5b79779d39190fd0e1b19"
+    },
+    "js/ragdoll.js": {
+      "bytes": 49029,
+      "sha256": "e3b469d2fc336709b4b06e4871ea22286b9b9e33a674e7bcb522883830681f26"
+    },
+    "js/random.js": {
+      "bytes": 1110,
+      "sha256": "110dab0041e75f4e57cfbd08da258415c571b3642abf4a403146a02d2465a0a5"
+    },
+    "js/rendering.js": {
+      "bytes": 9200,
+      "sha256": "b62ce64c6e5c92f886f81fa2d08595a9307a018c2e94660b50f61c70b066d85f"
+    },
+    "js/road-network.js": {
+      "bytes": 54330,
+      "sha256": "806fdc52d419b6d6e28e020d6ddd5f19f990edac39c73a97b62932ff059febd2"
+    },
+    "js/road-paint.js": {
+      "bytes": 12899,
+      "sha256": "1f965146b0b582194de5db88159ad1f6f043bdeb4b7cec4fc2836ffb045c6904"
+    },
+    "js/scene-culling.js": {
+      "bytes": 21962,
+      "sha256": "4ab8712bed3d96e25418685665f0e834a34b1a9a17e288f352db5b22cfdf5ef4"
+    },
+    "js/shader-warmup.js": {
+      "bytes": 5271,
+      "sha256": "791497bea2adffeae3ad32cb077edc164c2938b40562271bf193f4369bd23192"
+    },
+    "js/shop-interiors.js": {
+      "bytes": 36874,
+      "sha256": "1cd668fc378dd973b2045cfa3df5af62f9d8660f949a31659c425aadb9d79276"
+    },
+    "js/soft-shadows.js": {
+      "bytes": 5166,
+      "sha256": "dd5d1cd76dd1520dba7f80d068b93bb5baaf783fcd4275da7f0a7404220f94e1"
+    },
+    "js/storefront-details.js": {
+      "bytes": 13662,
+      "sha256": "3d3f46c61e961ef82a53959eb6731ba0d27a67140cc64e75b570e1738b8d1645"
+    },
+    "js/street-details.js": {
+      "bytes": 48198,
+      "sha256": "05c75d27d35c5aff1e35be597bcc499869bc873a5d316c1ce1009028b6166831"
+    },
+    "js/street-light.js": {
+      "bytes": 8264,
+      "sha256": "16122aeae0b687f39ce3c487d57faad0451c696fb4b5a9a11db98d416eeb6f71"
+    },
+    "js/street-props.js": {
+      "bytes": 9787,
+      "sha256": "6e9c9558499072a733aeb3b3ab5c8ff81ae85a166e977b799acf4cbe65344c04"
+    },
+    "js/subway-entrances.js": {
+      "bytes": 5383,
+      "sha256": "e6492ea338474080f1e0c7a142eaa7e7b88da60b60c5a50382220d0057c161be"
+    },
+    "js/subway-geodata.js": {
+      "bytes": 12223,
+      "sha256": "99a6639c098cc01d722834cb4997d909cf56f2f1c04e97f57b66abe2856fe02f"
+    },
+    "js/touch-controls.js": {
+      "bytes": 7585,
+      "sha256": "24c012dc4ae64354f350a30a08123aa3aa0e91fa165b213c1751554cde4d6fe1"
+    },
+    "js/tower-geodata.bin": {
+      "bytes": 91634,
+      "sha256": "47bde70bcf81be49b6c6964982ccbe2a92f9fd8df92b4ebe80ba3ce3b6caf238"
+    },
+    "js/tower-geodata.js": {
+      "bytes": 1550,
+      "sha256": "c8318199c88f91ee06aa7903dcc9acc71ce4f179e967deef494615dc5e38c9a7"
+    },
+    "js/towers.js": {
+      "bytes": 7022,
+      "sha256": "2f3e779678b97d5c095955af4317575602bfff7a33b46137de1e1b92bdc3651d"
+    },
+    "js/traffic.js": {
+      "bytes": 122768,
+      "sha256": "22936cdd765ae291409ef3a5eefb3bcc067510a3fabaeadaa3376349351d3be8"
+    },
+    "js/tree-geodata.bin": {
+      "bytes": 93397,
+      "sha256": "b0868b578adcb23ce58625df8f17c86a08fea8c0750c6270e2eabcf57c0c6829"
+    },
+    "js/tree-geodata.js": {
+      "bytes": 428,
+      "sha256": "60d2034a97e4cc61b01204e0819912c4fb24bfd5593cdd3890a1aac7082ceda9"
+    },
+    "js/tree-impostors.js": {
+      "bytes": 6071,
+      "sha256": "15da4148016bef081abe789d3eec99f76581539d516f581d38642a03248a88b3"
+    },
+    "js/tree-placements.js": {
+      "bytes": 3533,
+      "sha256": "176892b17c3d5ac60ae7ef77c209944012c68fc379f5acb6b44a93d66fc45f08"
+    },
+    "js/trees.js": {
+      "bytes": 57458,
+      "sha256": "e291b77bbd9b67e02635f0c1eed28d832315dd9ed94d1a5be1174c28b981af87"
+    },
+    "js/tsl-materials.js": {
+      "bytes": 226403,
+      "sha256": "7eccc7ab65bc0d37cbb12e0897a4667a44f299beae836506e258ad1a12641cf6"
+    },
+    "js/unpack.js": {
+      "bytes": 29001,
+      "sha256": "f280aebc444da5f182cfdb62a17911ced0c9f5b021855c6add80770953394769"
+    },
+    "js/vehicle-lights.js": {
+      "bytes": 2722,
+      "sha256": "dcc7bb9da0be89c115a92595191f593b179f013ce5efd76d195a99db4ebb91b4"
+    },
+    "js/vehicle-physics.js": {
+      "bytes": 7878,
+      "sha256": "1d4d1a8196cfe4bd547c09becd56491b654b99e28b2946d5de01b7c67696d65c"
+    },
+    "js/walk-map.js": {
+      "bytes": 12394,
+      "sha256": "dddafd71c4d9cd62115f1c420c31ce375b716c5f9d0d2a8c8e2e5d4fc9b0f80a"
+    },
+    "css/style.css": {
+      "bytes": 17084,
+      "sha256": "133c644bce7c1934c8fd8dc0b86a7d7d6ea5ddb6566947f0ba7af5f637110bb1"
+    },
+    "index.html": {
+      "bytes": 18119,
+      "sha256": "20f54f4261edbfd0c15fb7eb4f34a8b1185ae8440b1b955d01b5fdfbe59aa15d"
+    }
+  },
+  "outputs": [
+    {
+      "file": "assets/nyc/v2/geo-v2.binz",
+      "kind": "bdf1-zlib",
+      "bytes": 438293,
+      "rawBytes": 1310277,
+      "sha256": "a7d80172a553515750c06d18d3d49bcef4d75dfdaf28758b424f318504358a60",
+      "rawSha256": "e0eafed9f52a89608d0ca5b53f55abc3a15add1d43df2c6f3cf5b3319dcf5326",
+      "note": "Full GEO object from nyc-geodata.bin (17+ top-level keys, verbatim)."
+    },
+    {
+      "file": "assets/nyc/v2/buildings-v2.binz",
+      "kind": "bdf1-zlib",
+      "bytes": 1360403,
+      "rawBytes": 5193641,
+      "sha256": "1a6a2d4ec966828c7d85c65b3297089afb9d1dd462b09f3452c245e581bfc659",
+      "rawSha256": "ccd37bdeaf65f534b237950f210b60e68f513288f95b0fc711ad9d2b818c6e3b",
+      "note": "Array of {h:roofH, y:year, b:[minX,minZ,maxX,maxZ,cx,cz], p:[[outerFlat, holeFlat...], ...]}; 37,353 buildings."
+    },
+    {
+      "file": "assets/nyc/v2/towers-v2.binz",
+      "kind": "bdf1-zlib",
+      "bytes": 178017,
+      "rawBytes": 949763,
+      "sha256": "f1a0682c90eedd7f73b09a535a21acd82846faabcdc7e71d34ac23fe1b139c51",
+      "rawSha256": "6bfdc15930ca7fdab2ed256f0efaab57dac4b02177074fb89dddf255481f57ce",
+      "note": "Array of {x,z,material,slabs:[{f,t,o,p:[ringFlat...]}], roofs:[{shape,f,rise,d,a,color,p:ringFlat}]}; 613 towers."
+    },
+    {
+      "file": "assets/nyc/v2/trees-v2.binz",
+      "kind": "bdf1-zlib",
+      "bytes": 267997,
+      "rawBytes": 565449,
+      "sha256": "096026fc222d6bd6b7e10a1591a4eaa0c623bddfec3a1f8d01d83e5b56da3133",
+      "rawSha256": "212fa16b4fc830fcfea28ebf266f35a5c7e1963fe4d6b2db19543e62eb4f9ae6",
+      "note": "Vector.<Number> length 141,360 = 70,680 trees (x,z pairs in metres)."
+    },
+    {
+      "file": "assets/nyc/v2/park-v2.binz",
+      "kind": "bdf1-zlib",
+      "bytes": 724920,
+      "rawBytes": 2179684,
+      "sha256": "3c85f8fe7d04390ff37b3cdc77777f7a1ccc241ae56cd015ff42c1b1ad15cde7",
+      "rawSha256": "f8efe5978fb4acdf4e1abc9d09f5b8c18d2f0bfe4f93bdc7d9891c95901316e9",
+      "note": "Central Park LiDAR terrain (terrainPositions float Vector + terrainIndex int Vector), survey layers, passages, decks, trees stride 3, furniture."
+    },
+    {
+      "file": "assets/nyc/v2/config-v2.binz",
+      "kind": "bdf1-zlib",
+      "bytes": 555986,
+      "rawBytes": 2762551,
+      "sha256": "c966e37ee5e123cd95efec06452af1f7823a5a0301a0ad1a3d33706c34cf47b3",
+      "rawSha256": "cae91c08b5bf2719ad9bb542e541c3a0f448d11764b552cfeaa2d64c4884cd1b",
+      "note": "city-config data exports + TIME_PRESETS (golden/midday/twilight/midnight) + LOOKS + CAMERA_PRESETS."
+    },
+    {
+      "file": "assets/nyc/v2/people-nyp1.binz",
+      "kind": "nyp1-zlib-little-endian",
+      "bytes": 3668409,
+      "rawBytes": 8083716,
+      "sha256": "a1fc19ff3b5ad3a9f83832dfcbab21f23d2712cc9a8a504fa898b0a6d672bbb4",
+      "rawSha256": "e8423fd890f7e6426675d89f431dce262e4863b923c2e4f9c3d68efef1c9ccfb",
+      "note": "NYP1 container after ByteArray.uncompress(); ByteArray.endian must be LITTLE_ENDIAN. people.webp decoded in bake step."
+    },
+    {
+      "file": "assets/nyc/v2/fonts/BarlowSemiCondensed-Medium.ttf",
+      "kind": "font-ttf",
+      "bytes": 105560,
+      "sha256": "4998b693a190b76f2b11315844345a8546c1e2e6a320905507a9eed04edf8b48",
+      "note": "Barlow Semi Condensed (SIL Open Font License 1.1, Google Fonts)."
+    },
+    {
+      "file": "assets/nyc/v2/fonts/BarlowSemiCondensed-MediumItalic.ttf",
+      "kind": "font-ttf",
+      "bytes": 111772,
+      "sha256": "cd6f53bf873fd5501b2582805d0bf1a9b46aca40f4cf8e01c6186f51881c1d9a",
+      "note": "Barlow Semi Condensed (SIL Open Font License 1.1, Google Fonts)."
+    },
+    {
+      "file": "assets/nyc/v2/fonts/BarlowSemiCondensed-SemiBold.ttf",
+      "kind": "font-ttf",
+      "bytes": 109772,
+      "sha256": "bd299f4bc5b44d30be8d42e9bad3a5df7d66af1cd55d0ed72a8b8916360a1424",
+      "note": "Barlow Semi Condensed (SIL Open Font License 1.1, Google Fonts)."
+    },
+    {
+      "file": "assets/nyc/v2/fonts/BarlowSemiCondensed-Bold.ttf",
+      "kind": "font-ttf",
+      "bytes": 111772,
+      "sha256": "5bd6757e459a110da81b44532f0f43058e2dab2401688abca84f2fdbde193cbb",
+      "note": "Barlow Semi Condensed (SIL Open Font License 1.1, Google Fonts)."
+    },
+    {
+      "file": "assets/nyc/v2/fonts/OFL.txt",
+      "kind": "license",
+      "bytes": 4377,
+      "sha256": "186d750eb496a4c17a76385f82be6aea2ac1cf2de074a811d63786cf374ea73f",
+      "note": "Barlow Semi Condensed (SIL Open Font License 1.1, Google Fonts)."
+    },
+    {
+      "file": "assets/nyc/v2/people-LICENSE.txt",
+      "kind": "license",
+      "bytes": 2531,
+      "sha256": "fe37353638a0c31b403d7dfe8adaf86c7ef6d95b6158c8ab09cbad404c2b15a7",
+      "note": "Microsoft Rocketbox + rocketbox-threejs MIT license (dual notice)."
+    }
+  ]
+}

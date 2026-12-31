@@ -1,0 +1,435 @@
+{
+  "refCommit": "3c90d3d6d80a60a15c422c9c4e77b3a3501fdad2",
+  "resolution": [
+    1440,
+    900
+  ],
+  "dpr": 1,
+  "frames": 90,
+  "elapsed": 0,
+  "primary": {
+    "msaa": 0,
+    "hud": "off",
+    "dynamic": false,
+    "note": "隐藏移动车辆/行人/直升机模型但保留信号灯/街具与灯光组；samples<=1 参考原生非 MSAA 分支"
+  },
+  "msaa4Ids": [
+    "A01",
+    "A02",
+    "A03",
+    "A05",
+    "A07",
+    "A10",
+    "A11",
+    "A13"
+  ],
+  "shots": [
+    {
+      "id": "A01",
+      "name": "第五大道南向街谷（5th & 42nd 望 ESB）",
+      "sourceKey": "preset:fifthAve",
+      "pos": [
+        0,
+        6.5,
+        -20
+      ],
+      "lookPos": [
+        -60,
+        150,
+        686
+      ],
+      "fov": 48,
+      "near": 0.35,
+      "look": "golden",
+      "hud": "off",
+      "dynamic": false,
+      "entity": null
+    },
+    {
+      "id": "A02",
+      "name": "时代广场十字路（Duffy Sq 望 One Times Sq）",
+      "sourceKey": "preset:timesSquare",
+      "pos": [
+        -603,
+        5.5,
+        -290
+      ],
+      "lookPos": [
+        -566,
+        40,
+        -40
+      ],
+      "fov": 58,
+      "near": 0.35,
+      "look": "golden",
+      "hud": "off",
+      "dynamic": false,
+      "entity": null
+    },
+    {
+      "id": "A03",
+      "name": "时代广场夜景",
+      "sourceKey": "preset:timesSquare",
+      "pos": [
+        -603,
+        5.5,
+        -290
+      ],
+      "lookPos": [
+        -566,
+        40,
+        -40
+      ],
+      "fov": 58,
+      "near": 0.35,
+      "look": "midnight",
+      "hud": "off",
+      "dynamic": false,
+      "entity": null
+    },
+    {
+      "id": "A04",
+      "name": "时代广场 Blue hour",
+      "sourceKey": "preset:timesSquare",
+      "pos": [
+        -603,
+        5.5,
+        -290
+      ],
+      "lookPos": [
+        -566,
+        40,
+        -40
+      ],
+      "fov": 58,
+      "near": 0.35,
+      "look": "twilight",
+      "hud": "off",
+      "dynamic": false,
+      "entity": null
+    },
+    {
+      "id": "A05",
+      "name": "克莱斯勒 + GCT 街角（Park & 42nd）",
+      "sourceKey": "preset:chryslerGCT",
+      "pos": [
+        302.5,
+        9.5,
+        95
+      ],
+      "lookPos": [
+        470,
+        120,
+        -50
+      ],
+      "fov": 50,
+      "near": 0.35,
+      "look": "golden",
+      "hud": "off",
+      "dynamic": false,
+      "entity": null
+    },
+    {
+      "id": "A06",
+      "name": "ESB 86 层观景台俯瞰",
+      "sourceKey": "preset:observatory",
+      "pos": [
+        -58,
+        322,
+        660
+      ],
+      "lookPos": [
+        420,
+        150,
+        -200
+      ],
+      "fov": 52,
+      "near": 0.35,
+      "look": "midday",
+      "hud": "off",
+      "dynamic": false,
+      "entity": null
+    },
+    {
+      "id": "A07",
+      "name": "Bryant Park 草坪望 NYPL",
+      "sourceKey": "preset:bryantPark",
+      "pos": [
+        -259.54285714285714,
+        3.003800000733137,
+        83.5
+      ],
+      "lookPos": [
+        125.77142857142854,
+        70,
+        23.5
+      ],
+      "fov": 52,
+      "near": 0.35,
+      "look": "golden",
+      "hud": "off",
+      "dynamic": false,
+      "entity": null
+    },
+    {
+      "id": "A08",
+      "name": "中央公园南端树冠望 Pond",
+      "sourceKey": "preset:centralPark",
+      "pos": [
+        -70,
+        26,
+        -1425
+      ],
+      "lookPos": [
+        -250,
+        6.5,
+        -1690
+      ],
+      "fov": 52,
+      "near": 0.35,
+      "look": "golden",
+      "hud": "off",
+      "dynamic": false,
+      "entity": null
+    },
+    {
+      "id": "A09",
+      "name": "东河上空望 FDR / Queensboro / 天际线",
+      "sourceKey": "preset:waterfront",
+      "pos": [
+        1640,
+        60,
+        60
+      ],
+      "lookPos": [
+        150,
+        150,
+        -150
+      ],
+      "fov": 46,
+      "near": 0.35,
+      "look": "golden",
+      "hud": "off",
+      "dynamic": false,
+      "entity": null
+    },
+    {
+      "id": "A10",
+      "name": "高空无人机鸟瞰 Midtown",
+      "sourceKey": "preset:drone",
+      "pos": [
+        633.1803349553202,
+        420,
+        685.7342121299484
+      ],
+      "lookPos": [
+        60,
+        160,
+        250
+      ],
+      "fov": 50,
+      "near": 0.35,
+      "look": "midday",
+      "hud": "off",
+      "dynamic": false,
+      "entity": null
+    },
+    {
+      "id": "A11",
+      "name": "默认开局追尾玩家出租车（empire）",
+      "sourceKey": "land:empire-chase",
+      "pos": [
+        3.6999999999999997,
+        2.704218661000842,
+        470.42671196212086
+      ],
+      "lookPos": [
+        3.6999999999999997,
+        1.48,
+        482.2
+      ],
+      "fov": 56,
+      "near": 0.35,
+      "look": "golden",
+      "hud": "off",
+      "dynamic": false,
+      "entity": {
+        "pos": [
+          3.6999999999999997,
+          0,
+          477
+        ],
+        "heading": 0,
+        "type": "car"
+      }
+    },
+    {
+      "id": "A12",
+      "name": "Times Square 落点追尾广角",
+      "sourceKey": "land:timessq-chase",
+      "pos": [
+        -581.5,
+        2.704218661000842,
+        -330.67328803787916
+      ],
+      "lookPos": [
+        -581.5,
+        1.48,
+        -318.90000000000003
+      ],
+      "fov": 56,
+      "near": 0.35,
+      "look": "golden",
+      "hud": "off",
+      "dynamic": false,
+      "entity": {
+        "pos": [
+          -581.5,
+          0,
+          -324.1
+        ],
+        "heading": 0,
+        "type": "car"
+      }
+    },
+    {
+      "id": "A13",
+      "name": "Manhattanhenge 34 街正对落日",
+      "sourceKey": "land:henge-chase",
+      "pos": [
+        239.67328803787916,
+        2.704218661000842,
+        636.9
+      ],
+      "lookPos": [
+        227.9,
+        1.48,
+        636.9
+      ],
+      "fov": 56,
+      "near": 0.35,
+      "look": "golden",
+      "hud": "off",
+      "dynamic": false,
+      "entity": {
+        "pos": [
+          233.1,
+          0,
+          636.9
+        ],
+        "heading": -1.5707963267948966,
+        "type": "car"
+      }
+    },
+    {
+      "id": "A14",
+      "name": "One World Trade Center 仰望",
+      "sourceKey": "land:owtc-chase",
+      "pos": [
+        -311.70674652142134,
+        2.704218661000842,
+        5207.330334879368
+      ],
+      "lookPos": [
+        -300.94817994717465,
+        1.48,
+        5212.111920023478
+      ],
+      "fov": 56,
+      "near": 0.35,
+      "look": "midday",
+      "hud": "off",
+      "dynamic": false,
+      "entity": {
+        "pos": [
+          -305.7,
+          0,
+          5210
+        ],
+        "heading": 1.152571997215669,
+        "type": "car"
+      }
+    },
+    {
+      "id": "A15",
+      "name": "直升机驾驶舱视角悬停 (0,120,200)",
+      "sourceKey": "land:heli-pov",
+      "pos": [
+        0.5505093393464523,
+        121.65675027325194,
+        201.25415939935817
+      ],
+      "lookPos": [
+        0.5389037315662943,
+        115.24253399086291,
+        240.736531349288
+      ],
+      "fov": 68,
+      "near": 0.14,
+      "look": "golden",
+      "hud": "off",
+      "dynamic": false,
+      "entity": {
+        "pos": [
+          0,
+          120,
+          200
+        ],
+        "heading": 0,
+        "type": "helicopter"
+      }
+    },
+    {
+      "id": "A16",
+      "name": "twilight 第五大道南向",
+      "sourceKey": "preset:fifthAve",
+      "pos": [
+        0,
+        6.5,
+        -20
+      ],
+      "lookPos": [
+        -60,
+        150,
+        686
+      ],
+      "fov": 48,
+      "near": 0.35,
+      "look": "twilight",
+      "hud": "off",
+      "dynamic": false,
+      "entity": null
+    }
+  ],
+  "extraVariants": [
+    {
+      "id": "A12-action",
+      "name": "Times Square 低机位 action 视角",
+      "sourceKey": "land:timessq-action",
+      "pos": [
+        -578.55,
+        0.92,
+        -328.5
+      ],
+      "lookPos": [
+        -581.5,
+        1.05,
+        -320.90000000000003
+      ],
+      "fov": 60,
+      "near": 0.35,
+      "look": "golden",
+      "hud": "off",
+      "dynamic": false,
+      "entity": {
+        "pos": [
+          -581.5,
+          0,
+          -324.1
+        ],
+        "heading": 0,
+        "type": "car"
+      }
+    }
+  ]
+}

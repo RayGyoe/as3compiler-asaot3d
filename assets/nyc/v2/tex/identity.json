@@ -1,0 +1,464 @@
+{
+  "textures": [
+    {
+      "uuid": "0b997550-3356-4bff-b38f-09258d5e8443",
+      "hash": "4096x4096-people",
+      "name": "",
+      "kind": "Bitmap",
+      "w": 4096,
+      "h": 4096,
+      "colorSpace": "srgb",
+      "flipY": false,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "owners": [
+        "MeshStandardNodeMaterial@PeopleClose.opacityNode.bNode.node._value",
+        "MeshStandardNodeMaterial@PeopleNear.opacityNode.bNode.node._value",
+        "MeshStandardNodeMaterial@PeopleFar.opacityNode.bNode.node._value"
+      ],
+      "texId": "tex0"
+    },
+    {
+      "uuid": "1599af91-378f-4d1a-8b8d-e3ff064e1f49",
+      "hash": "4cde0325-1024x1664",
+      "name": "",
+      "kind": "Data",
+      "w": 1024,
+      "h": 1664,
+      "colorSpace": "",
+      "flipY": false,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "owners": [
+        "MeshStandardNodeMaterial@Mesh.colorNode.aNode.aNode.aNode.aNode.aNode.aNode.bNode.bNode.cNode.aNode.aNode.bNode.aNode.node.node._value"
+      ],
+      "texId": "tex1"
+    },
+    {
+      "uuid": "d3507024-3b29-40b9-860f-6d3fa84f6b73",
+      "hash": "58d9bc00-2048x1536",
+      "name": "",
+      "kind": "Canvas",
+      "w": 2048,
+      "h": 1536,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "owners": [
+        "MeshStandardNodeMaterial@Mesh.colorNode.aNode.aNode.node._value"
+      ],
+      "texId": "tex2"
+    },
+    {
+      "uuid": "6f11b476-6a08-4147-83ee-3ba8f90a1bfa",
+      "hash": "65656c0e-1024x256",
+      "name": "",
+      "kind": "Canvas",
+      "w": 1024,
+      "h": 256,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "owners": [
+        "MeshStandardNodeMaterial@Mesh.colorNode.node._value"
+      ],
+      "texId": "tex3"
+    },
+    {
+      "uuid": "939ef9e7-9c45-4dd8-91f7-b795dc964d6c",
+      "hash": "746ea948-1024x1024",
+      "name": "TreeLeafAtlas",
+      "kind": "Data",
+      "w": 1024,
+      "h": 1024,
+      "colorSpace": "",
+      "flipY": false,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "owners": [
+        "TreeNodeMaterial@Trees_plane_v0_lod0_-2,0.roughnessNode.bNode.bNode.aNode.node._value"
+      ],
+      "texId": "tex4"
+    },
+    {
+      "uuid": "bb09f14b-4dc0-44c3-814f-f9a19f9d0677",
+      "hash": "7bcd3ec6-256x256",
+      "name": "",
+      "kind": "Data",
+      "w": 256,
+      "h": 256,
+      "colorSpace": "",
+      "flipY": false,
+      "wrapS": 1000,
+      "wrapT": 1000,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "owners": [
+        "MeshPhysicalNodeMaterial@Mesh.metalnessNode.aNode.bNode.aNode.node.nodes.0.cNode.aNode.aNode.bNode.aNode.node.rawInputs.2._value",
+        "MeshPhysicalNodeMaterial@Mesh.metalnessNode.aNode.bNode.aNode.node.nodes.0.cNode.aNode.aNode.bNode.aNode.node.rawInputs.2.referenceNode._value",
+        "MeshPhysicalNodeMaterial@Mesh.metalnessNode.aNode.bNode.aNode.node.nodes.0.cNode.aNode.aNode.bNode.aNode.node.rawInputs.3._value",
+        "MeshPhysicalNodeMaterial@Mesh.metalnessNode.aNode.bNode.aNode.node.nodes.0.cNode.aNode.aNode.bNode.aNode.node.rawInputs.3.referenceNode._value"
+      ],
+      "texId": "tex5"
+    },
+    {
+      "uuid": "bfef5b7d-ffb4-4883-a873-7e2585a28622",
+      "hash": "80f3ae87-256x64",
+      "name": "",
+      "kind": "Canvas",
+      "w": 256,
+      "h": 64,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "owners": [
+        "MeshStandardNodeMaterial@Mesh.map"
+      ],
+      "texId": "tex6"
+    },
+    {
+      "uuid": "04f237e9-8639-4c7e-b21b-8c8e3ba52549",
+      "hash": "8197f4a2-1024x1024",
+      "name": "",
+      "kind": "Canvas",
+      "w": 1024,
+      "h": 1024,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "owners": [
+        "MeshStandardNodeMaterial@Mesh.map"
+      ],
+      "texId": "tex7"
+    },
+    {
+      "uuid": "c085b76d-70dd-432d-8d03-4460f5b6ccba",
+      "hash": "8b156cf0-1024x256",
+      "name": "",
+      "kind": "Canvas",
+      "w": 1024,
+      "h": 256,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "owners": [
+        "MeshStandardNodeMaterial@Mesh.colorNode.node._value"
+      ],
+      "texId": "tex8"
+    },
+    {
+      "uuid": "0e296a53-9292-4aa3-90d3-78d7c1916c59",
+      "hash": "906c5226-1024x512",
+      "name": "",
+      "kind": "Canvas",
+      "w": 1024,
+      "h": 512,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "owners": [
+        "waterfrontPier.sign@Mesh.colorNode.aNode.node._value",
+        "waterfrontPier.sign@Mesh.colorNode.aNode.node.referenceNode._value"
+      ],
+      "texId": "tex9"
+    },
+    {
+      "uuid": "841f19c5-9778-4d61-802d-4cdfe18634b2",
+      "hash": "ad2db674-512x256",
+      "name": "",
+      "kind": "Canvas",
+      "w": 512,
+      "h": 256,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "owners": [
+        "MeshStandardNodeMaterial@Mesh.map"
+      ],
+      "texId": "tex10"
+    },
+    {
+      "uuid": "8685d999-2092-4453-910c-456e9ae10a29",
+      "hash": "d22e57a1-512x128",
+      "name": "",
+      "kind": "Canvas",
+      "w": 512,
+      "h": 128,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "owners": [
+        "MeshBasicNodeMaterial@Mesh.map"
+      ],
+      "texId": "tex11"
+    },
+    {
+      "uuid": "a38a1fe2-d598-4eb7-848d-950350e91eb9",
+      "hash": "dbdb6ee0-512x1024",
+      "name": "",
+      "kind": "Canvas",
+      "w": 512,
+      "h": 1024,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "owners": [
+        "MeshStandardNodeMaterial@Cars-taxi-0.colorNode.bNode.node._value",
+        "MeshStandardNodeMaterial@Mesh.colorNode.bNode.node._value"
+      ],
+      "texId": "tex12"
+    }
+  ],
+  "moduleHints": {
+    "billboard-ads.js": {
+      "exports": [
+        "SPOTS",
+        "SPOT_SECONDS",
+        "createSpotMaterials"
+      ],
+      "tables": {
+        "SPOT_SECONDS": 9
+      }
+    },
+    "ground-textures.js": {
+      "exports": [
+        "ASPHALT_TILE",
+        "CONCRETE_TILE",
+        "CRACK_RANGE",
+        "CRACK_TILE",
+        "SLOPE_RANGE",
+        "getAsphaltTexture",
+        "getConcreteTexture",
+        "getCrackTexture"
+      ],
+      "tables": {
+        "ASPHALT_TILE": 1.5,
+        "CONCRETE_TILE": 1.5,
+        "CRACK_RANGE": 0.03,
+        "CRACK_TILE": 3,
+        "SLOPE_RANGE": 1.5
+      }
+    },
+    "tsl-materials.js": {
+      "exports": [
+        "SHOP_NIGHT",
+        "STOREFRONTS",
+        "TREE_CENTER",
+        "WALL_KINDS",
+        "bumpNormal",
+        "canyonSkyAONode",
+        "cityUniforms",
+        "createCarFlareMaterial",
+        "createCarPaintMaterial",
+        "createChryslerCrownMaterial",
+        "createContactShadowMaterial",
+        "createCurbMaterial",
+        "createCurtainWallMaterial",
+        "createFacadeBoxes",
+        "createGodRayMaterial",
+        "createIronFenceMaterial",
+        "createLaneWearMaterial",
+        "createMarbleAshlarMaterial",
+        "createParkGroundMaterial",
+        "createParkLampGlobeMaterial",
+        "createParkLampPoolMaterial",
+        "createParkLawnMaterial",
+        "createParkPathMaterial",
+        "createParkPavingMaterial",
+        "createParkWallMaterial",
+        "createPreWarBuildingMaterial",
+        "createRoadPaintMaterial",
+        "createRoadSurfaceMaterial",
+        "createSidewalkMaterial",
+        "createSteamMaterial",
+        "createStorefrontMaterial",
+        "createTktsStepMaterial",
+        "createTreeGrateMaterial",
+        "createTreeImpostorMaterial",
+        "createTreeMaterial",
+        "createTunnelShadeMaterial",
+        "createWaterMaterial",
+        "createWeatheredStoneMaterial",
+        "filteredPulse",
+        "pickNode",
+        "shopNightFactor",
+        "storefrontLabel",
+        "treeView",
+        "withPreviousPosition"
+      ],
+      "tables": {
+        "SHOP_NIGHT": {
+          "length": 2,
+          "sample": [
+            0.5,
+            1.4
+          ]
+        },
+        "STOREFRONTS": {
+          "length": 32,
+          "sample": [
+            {
+              "name": "CORNER MARKET",
+              "blade": "DELI",
+              "line": "GROCERIES · SANDWICHES · COLD BEER"
+            },
+            {
+              "name": "COFFEE & BAKERY",
+              "blade": "CAFE",
+              "line": "ESPRESSO · PASTRIES · BREAKFAST ALL DAY"
+            },
+            {
+              "name": "BOOKS & RECORDS",
+              "blade": "BOOKS",
+              "line": "NEW · USED · OUT OF PRINT"
+            }
+          ]
+        },
+        "TREE_CENTER": 6,
+        "WALL_KINDS": {
+          "shop": 0,
+          "front": 1,
+          "rear": 2,
+          "lotLine": 3
+        }
+      }
+    }
+  }
+}

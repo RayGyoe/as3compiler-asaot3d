@@ -1,0 +1,2203 @@
+{
+  "generatedAt": "2026-12-31T16:59:28.773Z",
+  "env": {
+    "golden": {
+      "file": "assets/nyc/v2/env/ibl-golden.rgba16f.z",
+      "kind": "rgba16f-ibl-atlas-zlib",
+      "bytes": 1629010,
+      "sha256": "050834124dc1aacfdacc1767ec7acd12d576e7c1eb4f92762653e102d1296282",
+      "stage": "baked",
+      "preset": "golden",
+      "width": 1024,
+      "height": 512,
+      "tileW": 256,
+      "tileH": 128,
+      "cols": 4,
+      "rows": 4,
+      "slices": 16,
+      "mapping": "u=atan(d.z,d.x)/(2PI)+0.5; t=acos(clamp(d.y,-1,1))/PI (t=0 zenith=top row of tile)"
+    },
+    "midday": {
+      "file": "assets/nyc/v2/env/ibl-midday.rgba16f.z",
+      "kind": "rgba16f-ibl-atlas-zlib",
+      "bytes": 1616932,
+      "sha256": "779cd4c3cf52ace1f38f2bd37fe12621dde5b639263a14f0ee0a6f6c6faeaafa",
+      "stage": "baked",
+      "preset": "midday",
+      "width": 1024,
+      "height": 512,
+      "tileW": 256,
+      "tileH": 128,
+      "cols": 4,
+      "rows": 4,
+      "slices": 16,
+      "mapping": "u=atan(d.z,d.x)/(2PI)+0.5; t=acos(clamp(d.y,-1,1))/PI (t=0 zenith=top row of tile)"
+    },
+    "twilight": {
+      "file": "assets/nyc/v2/env/ibl-twilight.rgba16f.z",
+      "kind": "rgba16f-ibl-atlas-zlib",
+      "bytes": 1415380,
+      "sha256": "57b33818882e43722c0d305d7842dbc3f551687b78a41539581ba9b1ae89ce67",
+      "stage": "baked",
+      "preset": "twilight",
+      "width": 1024,
+      "height": 512,
+      "tileW": 256,
+      "tileH": 128,
+      "cols": 4,
+      "rows": 4,
+      "slices": 16,
+      "mapping": "u=atan(d.z,d.x)/(2PI)+0.5; t=acos(clamp(d.y,-1,1))/PI (t=0 zenith=top row of tile)"
+    },
+    "midnight": {
+      "file": "assets/nyc/v2/env/ibl-midnight.rgba16f.z",
+      "kind": "rgba16f-ibl-atlas-zlib",
+      "bytes": 201760,
+      "sha256": "b49e59aafc337727a5363512baa914af04f6c7cfe4aa6d7786cfd1970afabdf7",
+      "stage": "baked",
+      "preset": "midnight",
+      "width": 1024,
+      "height": 512,
+      "tileW": 256,
+      "tileH": 128,
+      "cols": 4,
+      "rows": 4,
+      "slices": 16,
+      "mapping": "u=atan(d.z,d.x)/(2PI)+0.5; t=acos(clamp(d.y,-1,1))/PI (t=0 zenith=top row of tile)"
+    }
+  },
+  "sky": {
+    "golden": {
+      "file": "assets/nyc/v2/env/sky-golden.rgba16f.z",
+      "width": 1024,
+      "height": 6144,
+      "faceSize": 1024,
+      "bytes": 7228582,
+      "mapping": "for face f: dir_norm; dnd=fwd.dot(d); if dnd<=0 skip face; u=0.5*dot(d,right)/dnd+0.5; vRow=0.5-0.5*dot(d,up)/dnd (vRow=0 is stored row 0 = +up)",
+      "facesMeta": [
+        {
+          "index": 0,
+          "name": "+X",
+          "fwd": [
+            1,
+            0,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            -2.220446049250313e-16,
+            0,
+            -1
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 1,
+          "name": "-X",
+          "fwd": [
+            -1,
+            0,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            -2.220446049250313e-16,
+            0,
+            1
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 2,
+          "name": "+Y",
+          "fwd": [
+            0,
+            1,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            2.220446049250313e-16,
+            1
+          ]
+        },
+        {
+          "index": 3,
+          "name": "-Y",
+          "fwd": [
+            0,
+            -1,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            2.220446049250313e-16,
+            -1
+          ]
+        },
+        {
+          "index": 4,
+          "name": "+Z",
+          "fwd": [
+            0,
+            0,
+            1
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 5,
+          "name": "-Z",
+          "fwd": [
+            0,
+            0,
+            -1
+          ],
+          "right": [
+            -1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        }
+      ]
+    },
+    "midday": {
+      "file": "assets/nyc/v2/env/sky-midday.rgba16f.z",
+      "width": 1024,
+      "height": 6144,
+      "faceSize": 1024,
+      "bytes": 8550393,
+      "mapping": "for face f: dir_norm; dnd=fwd.dot(d); if dnd<=0 skip face; u=0.5*dot(d,right)/dnd+0.5; vRow=0.5-0.5*dot(d,up)/dnd (vRow=0 is stored row 0 = +up)",
+      "facesMeta": [
+        {
+          "index": 0,
+          "name": "+X",
+          "fwd": [
+            1,
+            0,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            -2.220446049250313e-16,
+            0,
+            -1
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 1,
+          "name": "-X",
+          "fwd": [
+            -1,
+            0,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            -2.220446049250313e-16,
+            0,
+            1
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 2,
+          "name": "+Y",
+          "fwd": [
+            0,
+            1,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            2.220446049250313e-16,
+            1
+          ]
+        },
+        {
+          "index": 3,
+          "name": "-Y",
+          "fwd": [
+            0,
+            -1,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            2.220446049250313e-16,
+            -1
+          ]
+        },
+        {
+          "index": 4,
+          "name": "+Z",
+          "fwd": [
+            0,
+            0,
+            1
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 5,
+          "name": "-Z",
+          "fwd": [
+            0,
+            0,
+            -1
+          ],
+          "right": [
+            -1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        }
+      ]
+    },
+    "twilight": {
+      "file": "assets/nyc/v2/env/sky-twilight.rgba16f.z",
+      "width": 1024,
+      "height": 6144,
+      "faceSize": 1024,
+      "bytes": 5386276,
+      "mapping": "for face f: dir_norm; dnd=fwd.dot(d); if dnd<=0 skip face; u=0.5*dot(d,right)/dnd+0.5; vRow=0.5-0.5*dot(d,up)/dnd (vRow=0 is stored row 0 = +up)",
+      "facesMeta": [
+        {
+          "index": 0,
+          "name": "+X",
+          "fwd": [
+            1,
+            0,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            -2.220446049250313e-16,
+            0,
+            -1
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 1,
+          "name": "-X",
+          "fwd": [
+            -1,
+            0,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            -2.220446049250313e-16,
+            0,
+            1
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 2,
+          "name": "+Y",
+          "fwd": [
+            0,
+            1,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            2.220446049250313e-16,
+            1
+          ]
+        },
+        {
+          "index": 3,
+          "name": "-Y",
+          "fwd": [
+            0,
+            -1,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            2.220446049250313e-16,
+            -1
+          ]
+        },
+        {
+          "index": 4,
+          "name": "+Z",
+          "fwd": [
+            0,
+            0,
+            1
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 5,
+          "name": "-Z",
+          "fwd": [
+            0,
+            0,
+            -1
+          ],
+          "right": [
+            -1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        }
+      ]
+    },
+    "midnight": {
+      "file": "assets/nyc/v2/env/sky-midnight.rgba16f.z",
+      "width": 1024,
+      "height": 6144,
+      "faceSize": 1024,
+      "bytes": 2169891,
+      "mapping": "for face f: dir_norm; dnd=fwd.dot(d); if dnd<=0 skip face; u=0.5*dot(d,right)/dnd+0.5; vRow=0.5-0.5*dot(d,up)/dnd (vRow=0 is stored row 0 = +up)",
+      "facesMeta": [
+        {
+          "index": 0,
+          "name": "+X",
+          "fwd": [
+            1,
+            0,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            -2.220446049250313e-16,
+            0,
+            -1
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 1,
+          "name": "-X",
+          "fwd": [
+            -1,
+            0,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            -2.220446049250313e-16,
+            0,
+            1
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 2,
+          "name": "+Y",
+          "fwd": [
+            0,
+            1,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            2.220446049250313e-16,
+            1
+          ]
+        },
+        {
+          "index": 3,
+          "name": "-Y",
+          "fwd": [
+            0,
+            -1,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            2.220446049250313e-16,
+            -1
+          ]
+        },
+        {
+          "index": 4,
+          "name": "+Z",
+          "fwd": [
+            0,
+            0,
+            1
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 5,
+          "name": "-Z",
+          "fwd": [
+            0,
+            0,
+            -1
+          ],
+          "right": [
+            -1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        }
+      ]
+    }
+  },
+  "light": {
+    "heightMap": {
+      "width": 1248,
+      "depth": 3501,
+      "minX": -2242,
+      "minZ": -7316,
+      "cell": 4
+    },
+    "presets": {
+      "golden": {
+        "lightDir": [
+          -0.9945218347785352,
+          0.10452846326765346,
+          0.0003471536240963598
+        ],
+        "sunColor": [
+          1,
+          0.4969329950515914,
+          0.1878207722902346
+        ],
+        "sunIntensity": 5,
+        "hemiSky": [
+          0.3231432091022285,
+          0.4969329950515914,
+          0.7912979403281551
+        ],
+        "hemiGround": [
+          0.5775804404214573,
+          0.2541520943200296,
+          0.12213877222015301
+        ],
+        "hemiIntensity": 1.48,
+        "envIntensity": 0.54,
+        "fogColor": [
+          0.7156935005005721,
+          0.5583403896257968,
+          0.4232676699760063
+        ],
+        "fogDensity": 0.00024,
+        "fogHeight": 900,
+        "hazeSunColor": [
+          2.5,
+          1.2423324876289785,
+          0.46955193072558654
+        ],
+        "hazeSunDir": [
+          -0.9945218347785352,
+          0.10452846326765346,
+          0.0003471536240963598
+        ],
+        "uSkyExposure": 0.25,
+        "uNightFactor": 0,
+        "glowZenith": [
+          0.061246054224174035,
+          0.09758734713304495,
+          0.26225065751888765
+        ],
+        "glowHorizon": [
+          0.20155625378383743,
+          0.174647403645279,
+          0.2501582847191642
+        ],
+        "cityUniforms": {
+          "uSunColor": [
+            1,
+            0.4969329950515914,
+            0.1878207722902346
+          ],
+          "uSkyTopColor": [
+            0.025186859622305935,
+            0.09305896283800832,
+            0.26225065751888765
+          ],
+          "uSkyHorizonColor": [
+            0.8307698767709715,
+            0.6375968739867731,
+            0.46207699964472876
+          ],
+          "uInteriorGlow": 0.48,
+          "uRoadWetness": 0.28,
+          "uMipBias": -0.4150374992788438
+        }
+      },
+      "midday": {
+        "lightDir": [
+          0.15793795962441456,
+          0.9455185755993167,
+          0.284693210502667
+        ],
+        "sunColor": [
+          1,
+          0.913098651791473,
+          0.8069522576650873
+        ],
+        "sunIntensity": 6.6,
+        "hemiSky": [
+          0.4019777798219466,
+          0.6444796819634361,
+          1
+        ],
+        "hemiGround": [
+          0.4793201830913402,
+          0.3049873140591091,
+          0.1878207722902346
+        ],
+        "hemiIntensity": 1.58,
+        "envIntensity": 0.58,
+        "fogColor": [
+          0.5647115056965487,
+          0.7156935005005721,
+          0.8879231178794776
+        ],
+        "fogDensity": 0.00018,
+        "fogHeight": 900,
+        "hazeSunColor": [
+          3.3,
+          3.013225550911861,
+          2.662942450294788
+        ],
+        "hazeSunDir": [
+          0.15793795962441456,
+          0.9455185755993167,
+          0.284693210502667
+        ],
+        "uSkyExposure": 0.07,
+        "uNightFactor": 0,
+        "glowZenith": [
+          0,
+          0,
+          0
+        ],
+        "glowHorizon": [
+          0,
+          0,
+          0
+        ],
+        "cityUniforms": {
+          "uSunColor": [
+            1,
+            0.913098651791473,
+            0.8069522576650873
+          ],
+          "uSkyTopColor": [
+            0.015996293361446288,
+            0.11193242782769693,
+            0.3915724777393922
+          ],
+          "uSkyHorizonColor": [
+            0.5775804404214573,
+            0.7379104087672317,
+            0.913098651791473
+          ],
+          "uInteriorGlow": 0.24,
+          "uRoadWetness": 0.08,
+          "uMipBias": -0.4150374992788438
+        }
+      },
+      "twilight": {
+        "lightDir": [
+          0.9848793488715907,
+          0.13917310096006544,
+          0.10316741799342939
+        ],
+        "sunColor": [
+          0.26225065751888765,
+          0.43415363616478553,
+          0.8069522576650873
+        ],
+        "sunIntensity": 0,
+        "hemiSky": [
+          0.0722718506743852,
+          0.1499597898006365,
+          0.3915724777393922
+        ],
+        "hemiGround": [
+          0.15592646369776456,
+          0.08021982030622662,
+          0.06480326668529614
+        ],
+        "hemiIntensity": 1.3,
+        "envIntensity": 0.5,
+        "fogColor": [
+          0.035601314869097636,
+          0.04518620437910499,
+          0.09758734713304495
+        ],
+        "fogDensity": 0.00032,
+        "fogHeight": 900,
+        "hazeSunColor": [
+          0,
+          0,
+          0
+        ],
+        "hazeSunDir": [
+          0.9848793488715907,
+          0.13917310096006544,
+          0.10316741799342939
+        ],
+        "uSkyExposure": 6,
+        "uNightFactor": 0,
+        "glowZenith": [
+          0.015996293361446288,
+          0.03954623527052923,
+          0.15592646369776456
+        ],
+        "glowHorizon": [
+          0.02732089163382382,
+          0.04231141061442144,
+          0.11193242782769693
+        ],
+        "cityUniforms": {
+          "uSunColor": [
+            0,
+            0,
+            0
+          ],
+          "uSkyTopColor": [
+            0.005181516700061659,
+            0.015996293361446288,
+            0.06480326668529614
+          ],
+          "uSkyHorizonColor": [
+            0.4793201830913402,
+            0.14702726648767014,
+            0.1499597898006365
+          ],
+          "uInteriorGlow": 1.25,
+          "uRoadWetness": 0.55,
+          "uMipBias": -0.4150374992788438
+        }
+      },
+      "midnight": {
+        "lightDir": [
+          0.6443087993316108,
+          0.374606593415912,
+          0.6667353832467449
+        ],
+        "sunColor": [
+          0.26225065751888765,
+          0.43415363616478553,
+          0.8069522576650873
+        ],
+        "sunIntensity": 0.5,
+        "hemiSky": [
+          0.04373502925049377,
+          0.04231141061442144,
+          0.057805430183792694
+        ],
+        "hemiGround": [
+          0.03954623527052923,
+          0.02732089163382382,
+          0.036889450395083165
+        ],
+        "hemiIntensity": 0.72,
+        "envIntensity": 0.3,
+        "fogColor": [
+          0.010329823026364548,
+          0.009134058699157796,
+          0.008023192982520563
+        ],
+        "fogDensity": 0.0002,
+        "fogHeight": 900,
+        "hazeSunColor": [
+          0.06556266437972191,
+          0.10853840904119638,
+          0.20173806441627182
+        ],
+        "hazeSunDir": [
+          0.6443087993316108,
+          0.374606593415912,
+          0.6667353832467449
+        ],
+        "uSkyExposure": 0.022,
+        "uNightFactor": 1,
+        "glowZenith": [
+          0.007499032040460618,
+          0.008568125615105716,
+          0.012286488353353374
+        ],
+        "glowHorizon": [
+          0.08437621153575764,
+          0.06480326668529614,
+          0.05126945836711539
+        ],
+        "cityUniforms": {
+          "uSunColor": [
+            0.13112532875944383,
+            0.21707681808239276,
+            0.40347612883254363
+          ],
+          "uSkyTopColor": [
+            0.005181516700061659,
+            0.006512090790025684,
+            0.010329823026364548
+          ],
+          "uSkyHorizonColor": [
+            0.04231141061442144,
+            0.02955683443236377,
+            0.02217388478862708
+          ],
+          "uInteriorGlow": 1.55,
+          "uRoadWetness": 0.62,
+          "uMipBias": -0.4150374992788438
+        }
+      }
+    }
+  },
+  "screenCast": {
+    "cell": 4,
+    "w": 64,
+    "h": 20,
+    "d": 124,
+    "channels": 12,
+    "outW": 768,
+    "outH": 2480,
+    "min": [
+      -716.6699829101562,
+      0,
+      -449.9441909790039
+    ],
+    "size": [
+      256,
+      80,
+      496
+    ],
+    "mapping": "texel (x + c*w, y + z*h) = [dirX,dirY,dirZ,mean] for channel c (premultiplied later by channel RGB)",
+    "file": "assets/nyc/v2/light/screen-cast.rgba16f.z"
+  },
+  "textures": [
+    {
+      "file": "assets/nyc/v2/tex/tex-tex0-4096x4096-people.bytes.z",
+      "kind": "raw-texture-bytes-zlib",
+      "bytes": 22983704,
+      "sha256": "dbe15c96b8f4424ae5510d97ad953f1bc6e9909fbf7b7b60ebff44899a37dc0a",
+      "stage": "baked",
+      "texId": "tex0",
+      "width": 4096,
+      "height": 4096,
+      "colorSpace": "srgb",
+      "flipY": false,
+      "format": 1023,
+      "glType": 1009,
+      "dataCtor": null,
+      "levels": null,
+      "rowOrder": "row0-is-top-of-image",
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex1-4cde0325-1024x1664.bytes.z",
+      "kind": "raw-texture-bytes-zlib",
+      "bytes": 52500,
+      "sha256": "988a6339647ffbf2899224851780ac85046131ab0843a53f76263f1235a35bed",
+      "stage": "baked",
+      "texId": "tex1",
+      "width": 1024,
+      "height": 1664,
+      "colorSpace": "",
+      "flipY": false,
+      "format": 1023,
+      "glType": 1009,
+      "dataCtor": "Uint8Array",
+      "levels": [
+        {
+          "label": "level0",
+          "w": 1024,
+          "h": 1664,
+          "bytes": 6815744
+        }
+      ],
+      "rowOrder": "DataTexture native (flipY=false)",
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex2-58d9bc00-2048x1536.png",
+      "kind": "png-canvas-texture",
+      "bytes": 363946,
+      "sha256": "09f294663d8596566fea05ebf83396999c40c0ce613faa0f283c000d950ce8b8",
+      "stage": "baked",
+      "texId": "tex2",
+      "width": 2048,
+      "height": 1536,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex3-65656c0e-1024x256.png",
+      "kind": "png-canvas-texture",
+      "bytes": 73861,
+      "sha256": "469053fda787c92d178cf138944740050181e4e480e7410096fd72836bb1643e",
+      "stage": "baked",
+      "texId": "tex3",
+      "width": 1024,
+      "height": 256,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex4-746ea948-1024x1024.bytes.z",
+      "kind": "raw-texture-bytes-zlib",
+      "bytes": 1265819,
+      "sha256": "7b676f2ea0ef4d70c2802932f2c9428fb9bba535cd9ac69457d61bd7b7280014",
+      "stage": "baked",
+      "texId": "tex4",
+      "width": 1024,
+      "height": 1024,
+      "colorSpace": "",
+      "flipY": false,
+      "format": 1023,
+      "glType": 1009,
+      "dataCtor": "Uint8Array",
+      "levels": [
+        {
+          "label": "level0",
+          "w": 1024,
+          "h": 1024,
+          "bytes": 4194304
+        },
+        {
+          "label": "mip0",
+          "w": 1024,
+          "h": 1024,
+          "bytes": 4194304
+        },
+        {
+          "label": "mip1",
+          "w": 512,
+          "h": 512,
+          "bytes": 1048576
+        },
+        {
+          "label": "mip2",
+          "w": 256,
+          "h": 256,
+          "bytes": 262144
+        },
+        {
+          "label": "mip3",
+          "w": 128,
+          "h": 128,
+          "bytes": 65536
+        },
+        {
+          "label": "mip4",
+          "w": 64,
+          "h": 64,
+          "bytes": 16384
+        },
+        {
+          "label": "mip5",
+          "w": 32,
+          "h": 32,
+          "bytes": 4096
+        },
+        {
+          "label": "mip6",
+          "w": 16,
+          "h": 16,
+          "bytes": 1024
+        },
+        {
+          "label": "mip7",
+          "w": 8,
+          "h": 8,
+          "bytes": 256
+        },
+        {
+          "label": "mip8",
+          "w": 4,
+          "h": 4,
+          "bytes": 64
+        },
+        {
+          "label": "mip9",
+          "w": 2,
+          "h": 2,
+          "bytes": 16
+        },
+        {
+          "label": "mip10",
+          "w": 1,
+          "h": 1,
+          "bytes": 4
+        }
+      ],
+      "rowOrder": "DataTexture native (flipY=false)",
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex5-7bcd3ec6-256x256.bytes.z",
+      "kind": "raw-texture-bytes-zlib",
+      "bytes": 262232,
+      "sha256": "77ce93655a30f7c49aada6019338d770bbe8ce113da0ad7543a7a18687349260",
+      "stage": "baked",
+      "texId": "tex5",
+      "width": 256,
+      "height": 256,
+      "colorSpace": "",
+      "flipY": false,
+      "format": 1023,
+      "glType": 1009,
+      "dataCtor": "Uint8Array",
+      "levels": [
+        {
+          "label": "level0",
+          "w": 256,
+          "h": 256,
+          "bytes": 262144
+        }
+      ],
+      "rowOrder": "DataTexture native (flipY=false)",
+      "wrapS": 1000,
+      "wrapT": 1000,
+      "minFilter": 1008,
+      "magFilter": 1006
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex6-80f3ae87-256x64.png",
+      "kind": "png-canvas-texture",
+      "bytes": 4273,
+      "sha256": "280576fb960da37364231ee50769149efbf2aeb33a9702492ebd441351206d8d",
+      "stage": "baked",
+      "texId": "tex6",
+      "width": 256,
+      "height": 64,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex7-8197f4a2-1024x1024.png",
+      "kind": "png-canvas-texture",
+      "bytes": 62819,
+      "sha256": "23f646157ad9d9f20d78aceafb0b166d9e02ebabf27264d6374ec7fd0fc804f1",
+      "stage": "baked",
+      "texId": "tex7",
+      "width": 1024,
+      "height": 1024,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex8-8b156cf0-1024x256.png",
+      "kind": "png-canvas-texture",
+      "bytes": 85074,
+      "sha256": "c5a04f5e1ff26fce901e7a06be98c0cc01d9fba73c2a097ac99ad39e2cf24c59",
+      "stage": "baked",
+      "texId": "tex8",
+      "width": 1024,
+      "height": 256,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex9-906c5226-1024x512.png",
+      "kind": "png-canvas-texture",
+      "bytes": 93623,
+      "sha256": "d69c63828d969b47c316b9f72465ae28c6272be59fbd5e1fc8924d15b1e4a280",
+      "stage": "baked",
+      "texId": "tex9",
+      "width": 1024,
+      "height": 512,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex10-ad2db674-512x256.png",
+      "kind": "png-canvas-texture",
+      "bytes": 17739,
+      "sha256": "1310f8028d372743dd7fc27e1fc27056ecb04fb690700cdcd3a70dddfefa172d",
+      "stage": "baked",
+      "texId": "tex10",
+      "width": 512,
+      "height": 256,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex11-d22e57a1-512x128.png",
+      "kind": "png-canvas-texture",
+      "bytes": 3918,
+      "sha256": "9bf410063d3f68425f73b0dc5e8f1c8b57c34add7c9251d03e42ac36a2397141",
+      "stage": "baked",
+      "texId": "tex11",
+      "width": 512,
+      "height": 128,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex12-dbdb6ee0-512x1024.png",
+      "kind": "png-canvas-texture",
+      "bytes": 148939,
+      "sha256": "e57c4013b444821ac8a3ca4ac5cc51ddb1f67f5b9851107396623f4db0f7bdb5",
+      "stage": "baked",
+      "texId": "tex12",
+      "width": 512,
+      "height": 1024,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    }
+  ],
+  "files": [
+    {
+      "file": "assets/nyc/v2/light/heightmap.r16f.z",
+      "kind": "r16f-heightmap-zlib",
+      "bytes": 301575,
+      "sha256": "bc30d636acb81629629393854e13812c960c24105012626c6bf00a2b1341bad2",
+      "stage": "baked",
+      "width": 1248,
+      "height": 3501,
+      "minX": -2242,
+      "minZ": -7316,
+      "cell": 4,
+      "row0IsMinZ": true
+    },
+    {
+      "file": "assets/nyc/v2/light/shade-golden.f32.z",
+      "kind": "f32-shade-zlib",
+      "bytes": 1908367,
+      "sha256": "55db287b471ba11849c79003ad42f9a689c68f734a17fd23c2a8c436b466d873",
+      "stage": "baked",
+      "preset": "golden",
+      "width": 1248,
+      "height": 3501
+    },
+    {
+      "file": "assets/nyc/v2/light/shade-midday.f32.z",
+      "kind": "f32-shade-zlib",
+      "bytes": 1017334,
+      "sha256": "99e8290c58cfbf54e36040fa890f39e8442163a2afe8a6ff95892cbe742a85d2",
+      "stage": "baked",
+      "preset": "midday",
+      "width": 1248,
+      "height": 3501
+    },
+    {
+      "file": "assets/nyc/v2/light/shade-twilight.f32.z",
+      "kind": "f32-shade-zlib",
+      "bytes": 4343446,
+      "sha256": "1ad27869ddbb535a8cf830554ae0c587f6a3ec100b8e6b367a7b5646e2d52f34",
+      "stage": "baked",
+      "preset": "twilight",
+      "width": 1248,
+      "height": 3501
+    },
+    {
+      "file": "assets/nyc/v2/light/shade-midnight.f32.z",
+      "kind": "f32-shade-zlib",
+      "bytes": 2781380,
+      "sha256": "119b5e95197fe2ca05ee2aa923119d674fe76b79189b2f98d67de7d9ee2a7fe1",
+      "stage": "baked",
+      "preset": "midnight",
+      "width": 1248,
+      "height": 3501
+    },
+    {
+      "file": "assets/nyc/v2/light/screen-cast.rgba16f.z",
+      "kind": "rgba16f-screenlight-cast-zlib",
+      "bytes": 4057248,
+      "sha256": "6e873b3a2375c084ac52ad07df64f6a899eb9fcdca789a1bc253609afdf47bd3",
+      "stage": "baked",
+      "cell": 4,
+      "w": 64,
+      "h": 20,
+      "d": 124,
+      "channels": 12,
+      "outW": 768,
+      "outH": 2480,
+      "min": [
+        -716.6699829101562,
+        0,
+        -449.9441909790039
+      ],
+      "size": [
+        256,
+        80,
+        496
+      ],
+      "mapping": "texel (x + c*w, y + z*h) = [dirX,dirY,dirZ,mean] for channel c (premultiplied later by channel RGB)"
+    },
+    {
+      "file": "assets/nyc/v2/env/ibl-golden.rgba16f.z",
+      "kind": "rgba16f-ibl-atlas-zlib",
+      "bytes": 1629010,
+      "sha256": "050834124dc1aacfdacc1767ec7acd12d576e7c1eb4f92762653e102d1296282",
+      "stage": "baked",
+      "preset": "golden",
+      "width": 1024,
+      "height": 512,
+      "tileW": 256,
+      "tileH": 128,
+      "cols": 4,
+      "rows": 4,
+      "slices": 16
+    },
+    {
+      "file": "assets/nyc/v2/env/ibl-midday.rgba16f.z",
+      "kind": "rgba16f-ibl-atlas-zlib",
+      "bytes": 1616932,
+      "sha256": "779cd4c3cf52ace1f38f2bd37fe12621dde5b639263a14f0ee0a6f6c6faeaafa",
+      "stage": "baked",
+      "preset": "midday",
+      "width": 1024,
+      "height": 512,
+      "tileW": 256,
+      "tileH": 128,
+      "cols": 4,
+      "rows": 4,
+      "slices": 16
+    },
+    {
+      "file": "assets/nyc/v2/env/ibl-twilight.rgba16f.z",
+      "kind": "rgba16f-ibl-atlas-zlib",
+      "bytes": 1415380,
+      "sha256": "57b33818882e43722c0d305d7842dbc3f551687b78a41539581ba9b1ae89ce67",
+      "stage": "baked",
+      "preset": "twilight",
+      "width": 1024,
+      "height": 512,
+      "tileW": 256,
+      "tileH": 128,
+      "cols": 4,
+      "rows": 4,
+      "slices": 16
+    },
+    {
+      "file": "assets/nyc/v2/env/ibl-midnight.rgba16f.z",
+      "kind": "rgba16f-ibl-atlas-zlib",
+      "bytes": 201760,
+      "sha256": "b49e59aafc337727a5363512baa914af04f6c7cfe4aa6d7786cfd1970afabdf7",
+      "stage": "baked",
+      "preset": "midnight",
+      "width": 1024,
+      "height": 512,
+      "tileW": 256,
+      "tileH": 128,
+      "cols": 4,
+      "rows": 4,
+      "slices": 16
+    },
+    {
+      "file": "assets/nyc/v2/env/sky-golden.rgba16f.z",
+      "kind": "rgba16f-skycube-6faces-zlib",
+      "bytes": 7228582,
+      "sha256": "889a9614c959fd89a3c0beee2d7f5dcfdc9d4959546eaed21b9f0ca1c04ae426",
+      "stage": "baked",
+      "preset": "golden",
+      "faceSize": 1024,
+      "faces": 6,
+      "facesMeta": [
+        {
+          "index": 0,
+          "name": "+X",
+          "fwd": [
+            1,
+            0,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            -2.220446049250313e-16,
+            0,
+            -1
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 1,
+          "name": "-X",
+          "fwd": [
+            -1,
+            0,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            -2.220446049250313e-16,
+            0,
+            1
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 2,
+          "name": "+Y",
+          "fwd": [
+            0,
+            1,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            2.220446049250313e-16,
+            1
+          ]
+        },
+        {
+          "index": 3,
+          "name": "-Y",
+          "fwd": [
+            0,
+            -1,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            2.220446049250313e-16,
+            -1
+          ]
+        },
+        {
+          "index": 4,
+          "name": "+Z",
+          "fwd": [
+            0,
+            0,
+            1
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 5,
+          "name": "-Z",
+          "fwd": [
+            0,
+            0,
+            -1
+          ],
+          "right": [
+            -1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/env/sky-midday.rgba16f.z",
+      "kind": "rgba16f-skycube-6faces-zlib",
+      "bytes": 8550393,
+      "sha256": "5adca88d2858c6be1720d82e6ee5104d741d3d17c7df3f8d413b5de927a21b30",
+      "stage": "baked",
+      "preset": "midday",
+      "faceSize": 1024,
+      "faces": 6,
+      "facesMeta": [
+        {
+          "index": 0,
+          "name": "+X",
+          "fwd": [
+            1,
+            0,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            -2.220446049250313e-16,
+            0,
+            -1
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 1,
+          "name": "-X",
+          "fwd": [
+            -1,
+            0,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            -2.220446049250313e-16,
+            0,
+            1
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 2,
+          "name": "+Y",
+          "fwd": [
+            0,
+            1,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            2.220446049250313e-16,
+            1
+          ]
+        },
+        {
+          "index": 3,
+          "name": "-Y",
+          "fwd": [
+            0,
+            -1,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            2.220446049250313e-16,
+            -1
+          ]
+        },
+        {
+          "index": 4,
+          "name": "+Z",
+          "fwd": [
+            0,
+            0,
+            1
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 5,
+          "name": "-Z",
+          "fwd": [
+            0,
+            0,
+            -1
+          ],
+          "right": [
+            -1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/env/sky-twilight.rgba16f.z",
+      "kind": "rgba16f-skycube-6faces-zlib",
+      "bytes": 5386276,
+      "sha256": "7ace8342b146f9dc4f5eb51ed04ff209ce4bd0a2dab317ab0c8a24abaef3fecb",
+      "stage": "baked",
+      "preset": "twilight",
+      "faceSize": 1024,
+      "faces": 6,
+      "facesMeta": [
+        {
+          "index": 0,
+          "name": "+X",
+          "fwd": [
+            1,
+            0,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            -2.220446049250313e-16,
+            0,
+            -1
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 1,
+          "name": "-X",
+          "fwd": [
+            -1,
+            0,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            -2.220446049250313e-16,
+            0,
+            1
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 2,
+          "name": "+Y",
+          "fwd": [
+            0,
+            1,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            2.220446049250313e-16,
+            1
+          ]
+        },
+        {
+          "index": 3,
+          "name": "-Y",
+          "fwd": [
+            0,
+            -1,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            2.220446049250313e-16,
+            -1
+          ]
+        },
+        {
+          "index": 4,
+          "name": "+Z",
+          "fwd": [
+            0,
+            0,
+            1
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 5,
+          "name": "-Z",
+          "fwd": [
+            0,
+            0,
+            -1
+          ],
+          "right": [
+            -1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/env/sky-midnight.rgba16f.z",
+      "kind": "rgba16f-skycube-6faces-zlib",
+      "bytes": 2169891,
+      "sha256": "de290fd80ef19b8289a342a45bc195eec00a029f750933bea07903d94f6c21bd",
+      "stage": "baked",
+      "preset": "midnight",
+      "faceSize": 1024,
+      "faces": 6,
+      "facesMeta": [
+        {
+          "index": 0,
+          "name": "+X",
+          "fwd": [
+            1,
+            0,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            -2.220446049250313e-16,
+            0,
+            -1
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 1,
+          "name": "-X",
+          "fwd": [
+            -1,
+            0,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            -2.220446049250313e-16,
+            0,
+            1
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 2,
+          "name": "+Y",
+          "fwd": [
+            0,
+            1,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            2.220446049250313e-16,
+            1
+          ]
+        },
+        {
+          "index": 3,
+          "name": "-Y",
+          "fwd": [
+            0,
+            -1,
+            -2.220446049250313e-16
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            2.220446049250313e-16,
+            -1
+          ]
+        },
+        {
+          "index": 4,
+          "name": "+Z",
+          "fwd": [
+            0,
+            0,
+            1
+          ],
+          "right": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        },
+        {
+          "index": 5,
+          "name": "-Z",
+          "fwd": [
+            0,
+            0,
+            -1
+          ],
+          "right": [
+            -1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            -1,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex0-4096x4096-people.bytes.z",
+      "kind": "raw-texture-bytes-zlib",
+      "bytes": 22983704,
+      "sha256": "dbe15c96b8f4424ae5510d97ad953f1bc6e9909fbf7b7b60ebff44899a37dc0a",
+      "stage": "baked",
+      "texId": "tex0",
+      "width": 4096,
+      "height": 4096,
+      "colorSpace": "srgb",
+      "flipY": false,
+      "format": 1023,
+      "glType": 1009,
+      "dataCtor": null,
+      "levels": null,
+      "rowOrder": "row0-is-top-of-image",
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex1-4cde0325-1024x1664.bytes.z",
+      "kind": "raw-texture-bytes-zlib",
+      "bytes": 52500,
+      "sha256": "988a6339647ffbf2899224851780ac85046131ab0843a53f76263f1235a35bed",
+      "stage": "baked",
+      "texId": "tex1",
+      "width": 1024,
+      "height": 1664,
+      "colorSpace": "",
+      "flipY": false,
+      "format": 1023,
+      "glType": 1009,
+      "dataCtor": "Uint8Array",
+      "levels": [
+        {
+          "label": "level0",
+          "w": 1024,
+          "h": 1664,
+          "bytes": 6815744
+        }
+      ],
+      "rowOrder": "DataTexture native (flipY=false)",
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex2-58d9bc00-2048x1536.png",
+      "kind": "png-canvas-texture",
+      "bytes": 363946,
+      "sha256": "09f294663d8596566fea05ebf83396999c40c0ce613faa0f283c000d950ce8b8",
+      "stage": "baked",
+      "texId": "tex2",
+      "width": 2048,
+      "height": 1536,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex3-65656c0e-1024x256.png",
+      "kind": "png-canvas-texture",
+      "bytes": 73861,
+      "sha256": "469053fda787c92d178cf138944740050181e4e480e7410096fd72836bb1643e",
+      "stage": "baked",
+      "texId": "tex3",
+      "width": 1024,
+      "height": 256,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex4-746ea948-1024x1024.bytes.z",
+      "kind": "raw-texture-bytes-zlib",
+      "bytes": 1265819,
+      "sha256": "7b676f2ea0ef4d70c2802932f2c9428fb9bba535cd9ac69457d61bd7b7280014",
+      "stage": "baked",
+      "texId": "tex4",
+      "width": 1024,
+      "height": 1024,
+      "colorSpace": "",
+      "flipY": false,
+      "format": 1023,
+      "glType": 1009,
+      "dataCtor": "Uint8Array",
+      "levels": [
+        {
+          "label": "level0",
+          "w": 1024,
+          "h": 1024,
+          "bytes": 4194304
+        },
+        {
+          "label": "mip0",
+          "w": 1024,
+          "h": 1024,
+          "bytes": 4194304
+        },
+        {
+          "label": "mip1",
+          "w": 512,
+          "h": 512,
+          "bytes": 1048576
+        },
+        {
+          "label": "mip2",
+          "w": 256,
+          "h": 256,
+          "bytes": 262144
+        },
+        {
+          "label": "mip3",
+          "w": 128,
+          "h": 128,
+          "bytes": 65536
+        },
+        {
+          "label": "mip4",
+          "w": 64,
+          "h": 64,
+          "bytes": 16384
+        },
+        {
+          "label": "mip5",
+          "w": 32,
+          "h": 32,
+          "bytes": 4096
+        },
+        {
+          "label": "mip6",
+          "w": 16,
+          "h": 16,
+          "bytes": 1024
+        },
+        {
+          "label": "mip7",
+          "w": 8,
+          "h": 8,
+          "bytes": 256
+        },
+        {
+          "label": "mip8",
+          "w": 4,
+          "h": 4,
+          "bytes": 64
+        },
+        {
+          "label": "mip9",
+          "w": 2,
+          "h": 2,
+          "bytes": 16
+        },
+        {
+          "label": "mip10",
+          "w": 1,
+          "h": 1,
+          "bytes": 4
+        }
+      ],
+      "rowOrder": "DataTexture native (flipY=false)",
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex5-7bcd3ec6-256x256.bytes.z",
+      "kind": "raw-texture-bytes-zlib",
+      "bytes": 262232,
+      "sha256": "77ce93655a30f7c49aada6019338d770bbe8ce113da0ad7543a7a18687349260",
+      "stage": "baked",
+      "texId": "tex5",
+      "width": 256,
+      "height": 256,
+      "colorSpace": "",
+      "flipY": false,
+      "format": 1023,
+      "glType": 1009,
+      "dataCtor": "Uint8Array",
+      "levels": [
+        {
+          "label": "level0",
+          "w": 256,
+          "h": 256,
+          "bytes": 262144
+        }
+      ],
+      "rowOrder": "DataTexture native (flipY=false)",
+      "wrapS": 1000,
+      "wrapT": 1000,
+      "minFilter": 1008,
+      "magFilter": 1006
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex6-80f3ae87-256x64.png",
+      "kind": "png-canvas-texture",
+      "bytes": 4273,
+      "sha256": "280576fb960da37364231ee50769149efbf2aeb33a9702492ebd441351206d8d",
+      "stage": "baked",
+      "texId": "tex6",
+      "width": 256,
+      "height": 64,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex7-8197f4a2-1024x1024.png",
+      "kind": "png-canvas-texture",
+      "bytes": 62819,
+      "sha256": "23f646157ad9d9f20d78aceafb0b166d9e02ebabf27264d6374ec7fd0fc804f1",
+      "stage": "baked",
+      "texId": "tex7",
+      "width": 1024,
+      "height": 1024,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex8-8b156cf0-1024x256.png",
+      "kind": "png-canvas-texture",
+      "bytes": 85074,
+      "sha256": "c5a04f5e1ff26fce901e7a06be98c0cc01d9fba73c2a097ac99ad39e2cf24c59",
+      "stage": "baked",
+      "texId": "tex8",
+      "width": 1024,
+      "height": 256,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex9-906c5226-1024x512.png",
+      "kind": "png-canvas-texture",
+      "bytes": 93623,
+      "sha256": "d69c63828d969b47c316b9f72465ae28c6272be59fbd5e1fc8924d15b1e4a280",
+      "stage": "baked",
+      "texId": "tex9",
+      "width": 1024,
+      "height": 512,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex10-ad2db674-512x256.png",
+      "kind": "png-canvas-texture",
+      "bytes": 17739,
+      "sha256": "1310f8028d372743dd7fc27e1fc27056ecb04fb690700cdcd3a70dddfefa172d",
+      "stage": "baked",
+      "texId": "tex10",
+      "width": 512,
+      "height": 256,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex11-d22e57a1-512x128.png",
+      "kind": "png-canvas-texture",
+      "bytes": 3918,
+      "sha256": "9bf410063d3f68425f73b0dc5e8f1c8b57c34add7c9251d03e42ac36a2397141",
+      "stage": "baked",
+      "texId": "tex11",
+      "width": 512,
+      "height": 128,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/tex-tex12-dbdb6ee0-512x1024.png",
+      "kind": "png-canvas-texture",
+      "bytes": 148939,
+      "sha256": "e57c4013b444821ac8a3ca4ac5cc51ddb1f67f5b9851107396623f4db0f7bdb5",
+      "stage": "baked",
+      "texId": "tex12",
+      "width": 512,
+      "height": 1024,
+      "colorSpace": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "channel": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/identity.json",
+      "kind": "tex-identity-json",
+      "bytes": 10730,
+      "sha256": "e4b20917b90eb5d8fc24669cd3e15590ae828c31efa4801b78ab71fe168a541b",
+      "stage": "baked"
+    },
+    {
+      "file": "assets/nyc/v2/tex/data-arrays.json",
+      "kind": "data-array-manifest-json",
+      "bytes": 3,
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+      "stage": "baked"
+    }
+  ]
+}

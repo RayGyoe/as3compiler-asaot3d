@@ -61,6 +61,9 @@
 package
 {
     import flash.display.Bitmap;
+    import flash.filesystem.File;
+    import flash.filesystem.FileMode;
+    import flash.filesystem.FileStream;
     import flash.events.MouseEvent;
     import flash.display.BitmapData;
     import flash.geom.Rectangle;
@@ -183,6 +186,10 @@ package
         private var _ctl:Controllers = null;
         private var _cam:Cameras = null;
         private var _pview:PlayerRender = null;
+        private var _abPose:Object = null;
+        private var _abBackBufferSet:Boolean = false;
+        private var _abLightDone:Boolean = false;
+        private var _abChromeDone:Boolean = false;
         private var _elapsed:Number = 0;
         private var _camDrag:Boolean = false;
         private var _camDragX:Number = 0;
@@ -251,7 +258,8 @@ package
             _sky = new SkyRig(_scene);
             _sky.setHour(_clockHour);
             buildSkyDome();
-            buildPanel();
+            loadAbPose();
+            if (_abPose == null) buildPanel();
             _sound = new CityAudio();
 
             _scene.background = new Color(_sky.skyHorizonHex);
@@ -780,7 +788,8 @@ package
                 if (_pview != null) _pview.draw(_ctl, dt, _elapsed);
             }
 
-            if (_traffic != null && _ctl != null && _cam != null)
+            if (_abPose != null) applyAbPose();
+            if (_traffic != null && _ctl != null && _cam != null && !(_abPose != null && _abPose["dynamic"] === false))
             {
                 var pe:PlayerEntity = _ctl.getActiveEntity();
                 var hw:Number = 0.86;
@@ -799,7 +808,7 @@ package
                 _traffic.setCamera(cp.x, cp.y, cp.z, _cam.lookX, _cam.lookY, _cam.lookZ, 55 * Math.PI / 180, asp);
                 _traffic.update(dt);
             }
-            if (_crowd != null) _crowd.update(dt);
+            if (_crowd != null && !(_abPose != null && _abPose["dynamic"] === false)) _crowd.update(dt);
             // The plume's whole animation lives in its vertex stage; the only
             // per-frame write is one float.
             _steamTime += dt;
@@ -898,6 +907,80 @@ package
                 if (_reflection != null)
                     _reflection.render(_scene, _camera, _native, _reflectionOn,
                                        stage.stageWidth, stage.stageHeight);
+            }
+        }
+
+        // Batch 33 (A/B harness): when <exe-dir>/NycM36Ab.json exists, pin camera pose, FOV,
+        // near plane and light preset, hide HUD chrome and moving cars/pedestrians so
+        // native captures match ab-baselines.json shot specs. Delete the file to restore normal play.
+        private function loadAbPose():void
+        {
+            try
+            {
+                var f:File = File.applicationDirectory.resolvePath("NycM36Ab.json");
+                if (f == null || !f.exists) return;
+                var fs:FileStream = new FileStream();
+                fs.open(f, FileMode.READ);
+                var txt:String = fs.readUTFBytes(f.size);
+                fs.close();
+                var spec:Object = JSON.parse(txt);
+                if (spec != null && spec["pos"] != null && spec["lookPos"] != null)
+                {
+                    _abPose = spec;
+                    logLine("NycM36 AB fixed pose: " + spec["pos"]);
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("NycM36 AB pose load error: " + err);
+            }
+        }
+
+        private function applyAbPose():void
+        {
+            var pos:Array = _abPose["pos"] as Array;
+            var look:Array = _abPose["lookPos"] as Array;
+            if (pos == null || look == null || pos.length < 3 || look.length < 3) return;
+            _camera.position.set(Number(pos[0]), Number(pos[1]), Number(pos[2]));
+            _camera.lookAt(Number(look[0]), Number(look[1]), Number(look[2]));
+            if (!_abBackBufferSet)
+            {
+                _abBackBufferSet = true;
+                stage.nativeWindow.width = 974; stage.nativeWindow.height = 637;
+            }
+            var pc:PerspectiveCamera = _camera as PerspectiveCamera;
+            if (pc != null)
+            {
+                if (_abPose["fov"] !== undefined) pc.fov = Number(_abPose["fov"]);
+                if (_abPose["near"] !== undefined && Number(_abPose["near"]) > 0) pc.near = Number(_abPose["near"]);
+                pc.aspect = 1440 / 900;
+                pc.updateProjectionMatrix();
+            }
+            if (_cam != null)
+            {
+                _cam.currentX = Number(pos[0]); _cam.currentY = Number(pos[1]); _cam.currentZ = Number(pos[2]);
+                _cam.lookX = Number(look[0]); _cam.lookY = Number(look[1]); _cam.lookZ = Number(look[2]);
+                _cam.orbitYawOffset = 0; _cam.orbitPitchOffset = 0; _cam.zoomMultiplier = 1;
+            }
+            if (_city != null && !_abLightDone)
+            {
+                _abLightDone = true;
+                var wantP:String = String(_abPose["look"]);
+                for (var pi:int = 0; pi < LightPresets.IDS.length; pi++)
+                {
+                    if (String(LightPresets.IDS[pi]) == wantP) { startLightPreset(pi, 0); break; }
+                }
+            }
+            if (_hudUI != null && !_abChromeDone)
+            {
+                _abChromeDone = true;
+                if (_hudShown) toggleHud();
+            }
+            if (_abPose["dynamic"] === false)
+            {
+                if (_traffic != null && _traffic.root != null) _traffic.root.visible = false;
+                if (_crowd != null && _crowd.root != null) _crowd.root.visible = false;
+                if (_pview != null && _pview.group != null) _pview.group.visible = false;
             }
         }
 
@@ -1094,6 +1177,7 @@ package
         // guarded so that only an actual change pays for them.
         private function applyPanel():void
         {
+            if (_panelView == null) return;
             if (_panelState == null) return;
             var s:NycPanelState = _panelState;
 

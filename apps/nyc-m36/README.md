@@ -13,6 +13,10 @@ AGAL 回退**已删除**：拿不到原生通道时 `NycM36` 直接抛错——�
 ./build.sh aot --run  # 构建后直接运行
 ```
 
+> **v2 对标路线图（2027-01-01，对标 `slop-newyork@3c90d3d`：批 33 已完成，批 34–53 连续实施中）**：
+> 参考新版为 WebGPU 延迟渲染管线（G-buffer/GTAO/SSR/高度图反射/自动曝光/AgX/Bloom/FSR1）。新版逐项对照、TSL→GLSL 公式表、引擎补丁清单、Web 全画质预算与批次 33–53 路线图见 **[docs/threejs-gap.md](docs/threejs-gap.md)**（批次 33 实测批注见其 M1 小节；旧 `c6426ce` 档案在附录 A）。
+> 批 33 已交付全量 v2 数据/贴图/字体离线包与语义别名表（`assets/nyc/v2/tex/aliases.json`）、A/B 台架与 24 张参考基准图、Web 大资源按需加载通道，以及当前旧渲染器的[对齐前起点评分报告](docs/ab-starting-score.md)。
+
 **AIR 臂已退役**：`build-demo.sh` 只在 AOT 侧读 `features`，AIR 构建拿不到原生通道，
 `NycM36` 会按设计直接抛错（见下「双后端对拍（历史）」）。旧的 `calls=50 tris=365933`
 对拍读数属于 AGAL 时代，不再可复现。

@@ -1,0 +1,3 @@
+# nyc-m36 v2 large assets are fetched on demand via URLLoader("./assets/...") on web.
+# tools/build-web.cjs mirrors them next to index.html after excluding them from .data.
+assets/nyc/v2

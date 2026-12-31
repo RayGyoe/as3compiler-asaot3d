@@ -1,15 +1,626 @@
-# nyc-m36 ← slop-newyork（three.js 原版）差距分析与复刻计划
+# nyc-m36 ← slop-newyork（three.js 原版）差距分析与复刻路线图 v2
 
-> 参考源码：`asaot3d/temp/refnew/slop`（`git clone --depth 1 https://github.com/mrdoob/slop-newyork`，
-> 2026-12-28，HEAD `c6426ce`）。方法：对参考的 JS 模块按八组通读（UI/控制/相机/地图、世界几何、
-> 建筑、TSL 材质、车辆、行人、街面物件与树、光照/后期/音频/剔除），与本应用 `apps/nyc-m36`
-> 的现有实现逐项比对。参考是 **three.js WebGPU + TSL** 的完整城市模拟；我们的载体是 asaot3d
-> （原生 GLSL ES 3.00 → HLSL/MSL/WebGL2，**无 WebGPU / 无 TSL**）。
->
-> 口径：**100% 原样复刻** = 同一份数据、同一套常量、同一种行为；TSL 节点图用 GLSL 重写语义。实在做
-> 不了的进 §4「遗留」，不静默降级。
+> **当前对照基线（pin 死，不随线上漂移）**：`mrdoob/slop-newyork` @ **`3c90d3d6d80a60a15c422c9c4e77b3a3501fdad2`**
+> （2026-12-31，PR #43 `Rework every vehicle in code, inside and out`）。
+> 2027-01-01 实测线上 `https://mrdoob.github.io/slop-newyork/` 就是该版本。
+> 本地只读工作树：`asaot3d/temp/refnew/slop-3c90d3d`（`git worktree add --detach`，勿在其中改业务源码）。
+> 旧基线 `c6426ce`（2026-12-08）距新版有 **206 个提交**，旧差距表与批次 1–31 记录完整移至文末「附录 A」归档，**不再作为对齐目标**。
+
+> **2027-01-01 用户已拍板的三条决策**
+> 1. **本轮只出详细对标路线图，批准前不动实现代码。** 本文件与 README 顶部索引为唯一改动。
+> 2. **Web 端也必须全画质**：不降 GTAO / SSR 采样数、不额外降低内部分辨率比例。若 WebGL2 掉帧，只能优化引擎与 pass 成本（合批、状态缓存、数学等价 pass 合并、参考原生自带的距离 LOD / early-out、遮挡剔除），**禁止用「降档换帧率」蒙混过关**。
+> 3. **目标：与新版几乎 100% 对齐。** 口径为「数据 / 几何 / 贴图 / 常量 / 骨骼数据 / HUD 外观与交互接近 100%，整体观感 ≥ 95%，静态同机位 A/B 达到 §1.4 的量化阈值」。不承诺虚假的「逐像素 100% 相同」，原因与残余差异全部显式列在 §1.3 与 §9，绝不静默降级。
 
 ---
+
+## 1. 目标口径、验收度量与「100%」的诚实边界
+
+### 1.1 基线钉死与对照源权威
+
+- 所有模块、常量、几何、材质、色值、按键映射一律以 `temp/refnew/slop-3c90d3d`（`3c90d3d`）文件内容为准；旧代码凭记忆写的常量一律重新核对。
+- 线上参考会继续更新，**A/B 基线只打本地 `3c90d3d` 静态服务**（不走外网 mrdoob 页面做回归），保证回归可复现。
+- three.js 版本 pin 在参考 importmap 指定的 **`three@0.188.0`**（`index.html` importmap 已核实）。其 PBR BRDF / AgX / SSR / GTAO / Denoise / Bloom / FSR1 / PMREM 源码已下载缓存在 `asaot3d/temp/refnew/three-0.188-src/`（批 33 已把所需子集复制到 `tools/vendor/three-0.188-ref/` 并附 three.js MIT LICENSE 与 LICENSE-slop-newyork，防 `temp/` 被清理后丢底本）。
+
+### 1.2 三档对齐度（Tier A / B / C）
+
+| 等级 | 含义 | 验收方式 | 目标 |
+|---|---|---|---|
+| **Tier A（精确一致）** | 离线数据记录数与数值、几何顶点/索引模板、烘焙 PNG 贴图像素、字体文件字节、常量表、骨骼 bind 数据与同一帧同一输入算出的骨骼局部变换、固定机位坐标/FOV | 离线脚本对拍（Node 直跑参考函数 vs 我们的数据产物）；AS3 单元/启动断言输出计数与抽样值 | **100% 数值一致**（浮点数组允许 < 1e-5 相对舍入差；烘焙 PNG 要求 RGBA 逐字节相等） |
+| **Tier B（同公式同参数）** | BRDF（GGX + dfgLUT + 多次散射）、PCSS 软阴影、GTAO、SSR、高度图建筑反射、`street-light`/`city-light` 体积分量、延迟光照上下文、自动曝光与 `LOOKS`、Bloom、AgX、sRGB、FSR1 | 在本地参考的 **原生 `samples=1` 单采样分支**（`deferred.js` 自带 `if (samples <= 1)` 分支）与我方单采样管线对拍；再切回默认 4×MSAA 比最终效果 | 同机位预热 90 帧后 PSNR ≥ 34 dB、MAE(0–255) ≤ 4.5 |
+| **Tier C（近似但视觉难辨）** | 子像素轮廓解析（单采样 vs 参考 4×MSAA 自定义 resolve；或 SSAA 采样格位置差）、GTAO/SSR 噪声相位与历史帧缓冲初值、HLSL vs WGSL 浮点收缩/FMA 与 `fwidth` 导数微差、音频 PCM 离线还原 | 固定机位对默认全画质线上等价参考截图比对 + 分区 ROI 复核 | PSNR ≥ 32 dB、MAE ≤ 5.5、ROI 主观并排「不放大找茬难一眼区分」 |
+
+### 1.3 为什么「字面逐像素 100% 相同」做不到（不隐瞒的 5 个根因）
+
+1. **编译链不同**：参考是 TSL → WGSL → Chrome Dawn/Tint（D3D12），我们是手写 GLSL ES 3.00 → glslang/SPIR-V → SPIRV-Cross → HLSL `d3dcompiler`（Web 端直跑 GLSL）。两边指令重排、FMA 收缩、`pow/exp/sqrt` 精度和四边形导数 `fwidth` 步进都存在驱动/编译器级微差（哪怕 C 侧有 `-ffp-contract=off`，HLSL shader 编译器的 fp contract 是另一条编译参数链，需在引擎批核查 `D3DCOMPILE_FP_CONTRACT_OFF`）。
+2. **参考默认 4×MSAA 自定义解析依赖硬件子像素采样位置**：`deferred.js` 硬编码 WebGPU 4×MSAA 位置 `[0.375,0.125], [0.875,0.375], [0.125,0.625], [0.625,0.875]` 做逐样本 `load(coord, sampleIndex)`、平面斜率延展与 `edges` 掩码。D3D12 侧我们的后端 `setRenderTargetSamples` **目前直接返回 0（只支持单采样 RT）**；WebGL2 的 GLSL ES 3.00 **规范没有 `sampler2DMS`**（ES 3.1 才有）。所以我们 P1 采用参考自身也支持的 `samples=1` 分支 + 后处理 AA + FSR1（P2 可选 SSAA），子像素轮廓混合不会与 4×MSAA 逐像素相等。
+3. **SSR 读的是「上一帧 lit scene」重投影**（`reprojectedBeauty`）：跳机位瞬间历史缓冲内容取决于过去帧，必须固定步进预热让历史与曝光收敛。就算收敛后，相机/物体移动中的重投影边缘 alpha 衰减对浮点误差敏感，逐帧动态对比不会每帧 bit 级一致。
+4. **屏幕空间噪声抖动序列**：SSR `_noiseIndex` 逐帧累加、GTAO 若有 `frameId` 旋转项、`interleavedGradientNoise(screenCoordinate)`，两边起始帧号/坐标取整差 1 像素就会换一张噪声图案。A/B 规程用「预热固定 N 帧 + 复位噪声计数器 + 固定相机像素尺寸」对齐相位，消除人为假差异；自由运行时相位差只表现为细微颗粒感差异，不改变平均画面。
+5. **音频与平台 API**：`AudioWorklet` / `PannerNode(HRTF)` / 实时滤波变调在 `flash.media` 模型里不存在（§9 给离线预烘 + 双耳卷积缓解方案，波形不逐样本一致）；`localStorage` 无内建。
+
+### 1.4 量化 A/B 指标与防假绿纪律
+
+- **主指标**：每机位 `ref.png`（本地 `3c90d3d` 固定版）、`ours.png`（native 用 `ASC_GPU_DUMP` 帧缓冲回读，**禁止用可能被遮挡/阴影污染的 Windows 窗口截图**；web 用 CDP `Page.captureScreenshot` 并核 `__ascErrors=[]`）、`diff.png`（放大 4 倍绝对差热力图）、`metrics.json`（MAE、RMSE、PSNR、简化 8×8 块 SSIM、四象限 ROI MAE）。
+- **通过线**：
+  - Tier B 诊断对拍（对参考 `samples=1` 同分支）：PSNR ≥ 34 dB、MAE ≤ 4.5，且 `gSurface`（albedo）/ `gNormal`（法线）单独缓冲对拍 MAE ≤ 2/255（**先把 G-buffer 写对，再看打光，不在最终图上瞎调颜色凑数**）。
+  - Tier C 终态对拍（对参考默认 4×MSAA 全画质）：PSNR ≥ 32 dB、MAE ≤ 5.5；车漆/水洼/橱窗/广告牌 4 个 ROI 单独 MAE ≤ 6.0。
+- **防假绿三条铁律**（吸取本仓库历史假绿教训）：
+  1. **非平坦门槛**：参考图或本图的亮度方差低于阈值、或 95% 像素等于同一 clear 色、或全黑/全白 → 直接判失败（杜绝「两台都崩成黑屏所以 PSNR ∞」）。
+  2. **后端真实断言**：每次 A/B 日志必须打印参考 `renderer.backend.isWebGPUBackend === true`、我方 native D3D12 设备名 / web `UNMASKED_RENDERER_WEBGL` 非 `SwiftShader`（除非专门注明是软件栅格对照实验）。web 测试断言 `__ascErrors.length === 0` 且 G-buffer 编译链接日志零 error。
+  3. **单批回归计数**：任何一批替换旧模块后，打印新数据记录计数（如楼数、塔退台数、车模板数、树实例数、行人骨数），与离线 `pack-nyc-v2` 输出对拍，防「夹具漏注册走降级路」。
+
+---
+
+## 2. 基线现状对照与差距全景（`3c90d3d` vs 当前 nyc-m36）
+
+### 2.1 线上实测事实与离线数据解包实测
+
+线上无头 Chrome（1440×900、DPR=1、RTX 4090 D、WebGPU 后端，`canvas.getContext('webgl2')` 返回 null 确认非 WebGL）实测：
+
+- 标题改为 `Slop New York`；启动阶段显示 `Compiling scene shaders... X / 611 batches`（611 个烘焙批次在加载时预热 shader）。
+- console 启动日志原文：
+  - `[boroughs] 117731 buildings {"signature":57,"upper":8085,"bronx":14126,"queens":12883,"queenseast":4788,"bknorth":11598,"bksouth":20244,"nj":9169,"njheights":34406,"njwest":763,"bayonne":1553,"si":11} built in 179 ms`
+  - `[streetDetails] 54863 trees (24495 street trees)`
+  - `[init] renderer 2684ms, lighting 38ms, cityGrid 660ms, boroughs 185ms, landmarks 30ms, blocks 1264ms, cityLight 461ms, streetDetails 1047ms, traffic 485ms, roadPaint 95ms, controllers 121ms, culling 737ms, ui 12ms, postFX 139ms, compile 5969ms, warmup 1353ms, firstFrame 0ms, gpu 393ms`
+- HUD 帧率读数：默认街景 60 fps、Midday 60、Walk 60、Central Park 60，Times Square Night / Drone 高空 56–60 fps（注意：它已是 `0.75` 渲染比例 + FSR1 放大出来的全画质）。
+
+新版 `.bin` 文件不是 gzip，而是 `js/unpack.js` 的**自适应算术编码 + 混合神经网络预测器**（587 行 JS）。已在 Node 中离线实跑 `unpack` 验证成功（无需在 AS3 运行时移植它）：
+
+| 参考文件 | 文件大小 | 离线 `unpack` 结果（实测耗时） |
+|---|---|---|
+| `building-geodata.bin` | 306,251 B | 数组 **37,353** 行 `[height, decade, parts]`（627 ms） |
+| `tower-geodata.bin` | 91,634 B | 数组 **613** 条 `[x, z, material, slabs, roofs]`（172 ms） |
+| `nyc-geodata.bin` | 232,915 B | GEO 对象：`manhattan` 1,374 环、`upperManhattan` 966、`streets` 132、`avenues` 22、`plazas` 2、`roads` 3,246、`blocks` 2,691、`parks` 116、`piers` 69，另有 `frame/islands/boroughs/roadGraph/centralPark/bridges/landmarks/points`（472 ms） |
+| `park-geodata.bin` | 132,288 B | `{ survey, points, index }`：USGS 1 m LiDAR 高程栅格（`survey`）+ OSM 矢量要素点/路径（`points`/`index`）（423 ms） |
+
+### 2.2 参考新版模块 → 我方 AS3 模块逐项对照表
+
+下表覆盖 `3c90d3d` 中决定视觉与完整度的模块（完整 99 个文件清单已在 `temp/refnew/slop-3c90d3d/js/` 核对）：
+
+| 域 | 参考模块（行数 / 新版状态） | 关键职责 | 我方现有模块 | 处置（批次） |
+|---|---|---|---|---|
+| 数据解码 | `unpack.js` (587 新)、`city-data.js` (20 新)、`building-geodata.js` (23)、`tower-geodata.js` (25 新)、`park-geodata.js` (54 新)、`city-config.js` (743) | 神经算术解包；塔退台/屋顶、地理全量解码；传送点/路名/大道表 | `CityData.as` (146 L，只读旧 `island.bin` 中城+岛段) | 新增离线 `tools/pack-nyc-v2.mjs` + AS3 `CityDataV2.as`；旧 `CityData` 过渡后退役（33） |
+| 塔楼/地标几何 | `towers.js` (117 新，命名地标立面归属)、`landmarks.js` (676) | 613 条退台板（含 `overhang`、洞口 `holes`）+ 8 种坡/圆/葱头/孟莎屋顶；手工地标 11+ 与 `towers` 分工 | `CityLandmarks.as` (1,159 L)、`CityBuilder.as` 内普通盒楼 | 新增 `CityTowers.as`（多边形棱柱 loft + 耳切三角化）；核对 `towers.js` 命名表避免与手工地标/调查楼壳重画（44） |
+| 外区 11.7 万楼与街网 | `boroughs.js` (3,306)、`city-grid.js` (3,187)、`building-footprints.js` (181)、`building-details.js` (158)、`buildings.js` (754)、`batching.js` (103) | 外区 12 区楼群（含 signature/upper/bronx/queens 等 11.7 万栋）、街块切割、底层店铺四边形、屋檐/水塔/设备 | `CityIsland.as` (930 L)、`CityOuter.as` (526 L)、`CityBuilder.as` (3,241 L) 部分 | 离线烘焙分桶实例流 + 材质合并；旧中城窗内固定 3,384 栋近似退役；去重 `island.bin` 旧叠加层（41/44） |
+| 立面 TSL 材质 | `tsl-materials.js` (**4,037 行 / 226 KB**)：1–1100 窗/室内/街面店/门/招牌；1053–1770 楼群 hash/地标/屋顶；1770–1970 车漆/叶透光/风；2119–3577 铺装/积水/路面/水面 IFFT/草 | 视差公寓室内、窗帘/房间灯、远景亮窗聚簇、砖石幕墙细节、canyon AO、店面招牌图集、 wet puddle 场、Grass canopy Fresnel 削弱等 | `CityNative.as` (735 L) 位图 tile 材质 + `CityTextures.as` (1,511 L) 256×512 tile | 新建 `NycShaderLib.as`（GLSL 片段库）+ 分样式 G-buffer fragment 重写；旧立面位图 tile 仅保留给超远 impostor（若参考无 impostor 立面则直接退役）（41–43） |
+| 橱窗与店面 | `shop-interiors.js` (**779 新**)、`storefront-details.js` (277)、`billboards.js` (366 新)、`billboard-ads.js` (**589 新**) | 橱窗真 3D 内景（货架/冷柜/家具/顶灯）、店外构件、时代广场广告框与灯泡框、canvas 程序化广告画（可乐/M&M's 风格等） | 无真内景；广告牌贴图简易 | 新增 `ShopInteriors.as`（实例化店型部件）；`billboard-ads` 用无头 Chrome 离线跑参考绘制函数导出 PNG，像素 1:1（33/43） |
+| 消防梯 | `fire-escapes.js` (**440 行，+26%**) | 新版消防梯几何 | 嵌在 `CityBuilder` 旧段 | 拆为 `FireEscapes.as` 按新版重做并实例化（44） |
+| 地面纹理与 PBR | `ground-textures.js` (**255 新**) + `tsl-materials.js` 路面/积水段 + `road-paint.js` (287) | 沥青/混凝土程序 canvas 纹理（albedo/normal/roughness）、积水 Fresnel `F0=0.02`、磨损补丁、标线 | `CityNative` 灰板 + 平面镜反射 + `road-paint` 近似 | 离线 Chrome 烘焙 `ground-textures` PNG；GLSL 重写积水/粗糙度/Bump 微法线；接 SSR/建筑反射/PMREM（43） |
+| 渲染管线 | `rendering.js` (147 新)、`deferred.js` (365 新)、`post-processing.js` (169，+50%)、`building-reflections.js` (138 新) | G-buffer 6 MRT、GTAO、SSR 上一帧重投影、高度图建筑反射、延迟光照上下文、forward 叠层、测光自动曝光/LOOKS/Bloom/AgX/FSR1 | 无后期链；`CityNative.FS` 内直接 ACES+sRGB；`CityReflection.as` 平面镜反射 | 新增通用 `seam/asaot/three/DeferredPipeline.as`（引擎层可复用全屏 pass / RT 池 / UboWriter）+ `src/city/NycDeferred.as`；**退役 `CityReflection` 平面镜 pass**（35–40） |
+| 光照/阴影/天光 | `lighting.js` (442)、`city-light.js` (327 新)、`street-light.js` (166 新)、`soft-shadows.js` (90 新) | `SunLight` 2 级联（4096×2048 图集，即 2×2048）、PCSS Vogel 软阴影、远景高度图 `shade` 阴影、128×16×128 街谷天光/反弹光体、Times Sq 屏幕光 3D 体、大气天空 + PMREM、高度积分 Mie 雾 | `LightPresets.as` (285)、`SkyRig.as` (503)、`CityShadow.as` (282，单 2048 R32F)、`CityProbe.as` (112) | 重写 `CityShadow`（2 张独立 2048² `depth32f` 纹理 + PCSS + 远景 `shade`）、`SkyRig`（大气天穹 + 2D PMREM）；新增 `StreetLightVolumes.as`（FS 2D 图集替 3D 体/compute）（35/38/39） |
+| 剔除与预热 | `scene-culling.js` (466，+37%)、`occlusion-culling.js` (110 新)、`shader-warmup.js` (120 新)、`loading.js` (82 新) | `G_BUFFER/FORWARD/DEFERRED/LIGHTING` 四层位标记、`shadowStandIn` 代理、按组盒 GPU occlusion query、611 批编译预热、加载文案 | 简单距离/视锥过滤；启动即渲 | `NycCulling` 模块按新版层标记与距离 LOD 重写；occlusion query 仅在需要压 draw 时加后端查询接口（纯性能零像素影响）；加载/预热 UI 照抄（37/52） |
+| 树 | `trees.js` (1,254)、`tree-impostors.js` (108 新)、`tree-geodata.bin` (93 KB 新格式)、`park-trees.js` (89 新)、`tree-placements.js` (83) | 54,863 树（24,495 行道树）位置、树种 LOD（枝干管/叶簇卡）、impostor 远景、风摆、Barré-Brisebois 叶片透光 | `CityIsland` 树 quad + `CityBuilder` 交叉叶卡（9 卡） | 新增 `CityTreesV2.as`（枝干管 + 叶簇 LOD + 离线叶图集 + 远 impostor + 风摆 + 叶片透光 forward 材质）（45） |
+| 行人数据与动画 | `people-data.js` (55 新)、`people.bin.gz` (3.67 MB)、`people.webp` (1.65 MB)、`pedestrians.js` (2,104)、`gait.js` (160 新)、`pedestrian-system.js` (1,300)、`pedestrian-routes.js` (358)、`pedestrian-steering.js` (88 新)、`ragdoll.js` (974)、`building-collision.js` (215 same) | Microsoft Rocketbox 蒙皮人物多 LOD（Int16 位置 / Int8 法线 / Uint16 UV / Uint8 skin / Int16 clip 关键帧）+ WebP 染色掩码贴图；IK 步态/clip 混合/避让/过街/17+ 骨 ragdoll/建筑碰撞 | `PedRender.as` (241)、`PedRig.as` (2,878，15 骨盒体)、`Crowd.as` (2,087)、`Ragdoll.as` (1,135)、`PedNav/PedRoutes/PedMover` | 离线转 `people-v2.bin`（保留附 MIT `people-LICENSE.txt`）；新增 `PeopleMesh.as` + `PedAnimator.as` + `PedSkinRenderer.as`（GPU LBS UBO 起步，`uploadTextureRegion` 骨骼纹理实例化收口）；旧盒体人渲染退役；行为层与 `Crowd/Ragdoll` 按新版重 diff（46） |
+| 车辆几何与材质 | `modelling.js` (571 新)、`car-body.js` (383 新)、`car-models.js` (148 新)、`car-parts.js` (472 新)、`car-specs.js` (421 新)、`car-decals.js` (72 新)、`cars.js` (319，-88%，只留车队逻辑) | 纯代码横截面 loft 圆润车身、轮拱、玻璃曲面、后视镜/灯组/格栅/轮辐/车牌 `7Y48`/出租顶灯/门贴；clearcoat 车漆；多车型模板 | `VehShape.as` (90)、`TrafficRender.as` (550)、`PlayerRender.as` (916) 盒+梯形拼装 | 新增 `Modelling.as`（loft/lathe/倒角/平滑法线组）+ `CarModels.as`（离线或一次构建共享几何模板）+ `CarRender.as`（实例化 + clearcoat PBR）；旧 `TrafficRender/PlayerRender` 车体盒替换（47） |
+| 交通/物理/公交/单车 | `traffic.js` (2,607)、`vehicle-physics.js` (163 same)、`vehicle-lights.js` (79 same)、`bus.js` (246，-69%)、`bicycle.js` (165 新) | IDM/红绿灯/转向/高速车流、车灯 SpotLight/PointLight 投射、碰撞火花、SAT 接触、公交 7 行 LED 牌、单车车架与辐条轮 | `Traffic.as` (2,353，旧版 port)、`Colliders.as` (429) | 重 diff `Traffic.as` 接入新灯池 UBO、SAT 接触、漂移/碰撞粒子、公交/单车新几何（47/48） |
+| 直升机 | `helicopter.js` (**1,094 行，+136%**) | 新版机身与内饰、主/尾旋翼扫掠模糊盘与 motion uniform、旋翼下洗气流、飞行物理、探照灯 | `PlayerRender` 盒体直升机 | 新增 `HelicopterModel.as` + 重写玩家直升机控制/材质（48） |
+| 控制器与相机 | `controllers.js` (1,676，+26%)、`cameras.js` (410)、`gamepad-controls.js` (179)、`touch-controls.js` (178) | Walk/Run/Shift Sprint/C Walk/Space Jump、手刹漂移、鸣笛、4 模式切换、3 视角 + 8 场景相机、`SPEED_FOV`、遮挡拉近 `closeness`、触屏手刹按钮 | `Controllers.as` (880)、`Cameras.as` (570) | 重写四模式状态机细节与 `CAMERA_PRESETS` 11 项；web 键盘已通（阶段 512）；触屏手刹用单点鼠标/pointer 兼容触发；Gamepad 与多点捏合进 §9（50） |
+| HUD / 菜单 / 罗盘 / 地图 | `interface.js` (448 新，取代旧 ui)、`compass.js` (154 新)、`nyc-map.js` (1,035)、`walk-map.js` (262 新)、`city-config.js` (`getLocationLabel` / `TELEPORT_LOCATIONS`) | 极简 HUD（罗盘+地标菱形与 ft/mi 距离、左下路口名、底部按键胶囊、右下大号 mph、左上 fps、右上 ☰）、`Esc` 多 tab 抽屉菜单、`Barlow Semi Condensed` 字体、新地图与步行图 | `NycHud.as` (2,215)、`NycPanelState/View.as`、`NycMap.as` (1,719)、`NycPlaces.as` (339) | 默认 HUD 全面替换为 `NycMinimalHud.as` + `NycCompass.as` + `NycMenuDrawer.as`（旧侧栏移为 Options 调试开关，默认关闭）；地图接入新 GEO 图层；内嵌 Barlow 字体（49） |
+| 音频 | `audio-system.js` (772)、`audio-vehicles.js` (640 新)、`audio-events.js` (675)、`audio-sources.js` (311)、`audio-synthesis.js` (534)、`audio-footsteps.js` (109 新)、`audio-acoustics.js` (106)、`audio-worker.js` (26 新) | AudioWorklet 实时合成、发动机 rpm/load、滑胎、旋翼、脚步地面材质、HRTF/声学遮挡 | `AudioSynth.as` (1,463)、`CityAudio.as` (1,010)（27 批 PCM 预烤 + 固定池） | 用参考合成器离线 Node 渲染高密样本网格 + 运行时双通道交叉淡化过渡；HRTF 用离线预卷积双耳样本逼近（51） |
+
+---
+
+## 3. 参考新版渲染管线逐 Pass 规格（已核对源码与 three@0.188.0 节点源）
+
+### 3.1 全流程与分辨率换算（DPR 含义必须算对）
+
+参考 `rendering.js` 关键事实（已读全文核实）：
+
+- `pixelRatio = min(window.devicePixelRatio || 1, 2)`，`renderScale = min(0.75, 1/ratio)`。
+- `RENDER_SCALE` 与 GTAO / SSR / Bloom 的 `resolutionScale` 乘的是 **drawing buffer 物理像素尺寸**：
+  - 证据：`rendering.js` 写 `aoPass.resolutionScale = 0.375 / ratio`、`ssrPass.resolutionScale = 0.75 / ratio`、`colorGrade.bloomPass.setResolutionScale(0.35 / ratio)`，源码注释明确说「GTAO/SSR 的效果在每 CSS 像素上的效果宽度按 CSS 像素定义，所以物理像素比例要除 ratio」。
+  - 因此在 **DPR = 1**（我们的 native 1440×900 窗口和当前 web 测试）时：场景内部分辨率 `0.75` 物理 = `0.75` CSS，GTAO `0.375` 物理，SSR `0.75` 物理，Bloom `0.35` 物理，最后 FSR1 放大回 `1.0` 物理输出。
+  - **这就是参考的「全画质」参数，不是我们额外降档。** 实现统一以物理像素计算尺寸：`W_scene = round(W_backbuffer * RENDER_SCALE)`（DPR=1 时即 `0.75*W`），各效果 pass 按上面物理比例写，不要再乘一次 DPR。
+- 参考 `main.js` 使用 `new THREE.WebGPURenderer({ antialias: !isFirefox, powerPreference: 'high-performance', reversedDepthBuffer: true })` → **4×MSAA + 32 位 reversed depth**。
+  - `deferred.js` **原生支持 `samples <= 1`**：`const edges = samples > 1 ? ... : null`；`separated` 里 `if (samples <= 1) { data.element(3).assign(vec4(depthAt(coord), 1, 0, 0)); return data; }`；`litScene` 中 `if (samples > 1)` 才做边缘邻域加权。
+  - **P1 方案采用参考自身的 `samples = 1` 分支**，G-buffer 单采样渲染在 `RENDER_SCALE`（0.75），与 `scenePass` 共享同一尺寸 `depth32f` 深度纹理。后 AA（FXAA/SMAA 或仅靠 FSR1 EASU）+ 参考原版 FSR1 保证放大边缘。P2 可选 SSAA 升级判据见 §3.4，绝不影响全画质采样参数。
+
+```text
+[影子] 2 级联各 2048×2048 depth32f（PCSS 采样；楼体 shadowStandIn 代理）
+[地图] 4 m 高度图纹理 heights + 增量远景阴影高度 shade（FS 写 R32F/RGBA16F）
+[体光] street-light 128×16×128 天光/反弹体 → 2D 图集 2048×128 RGBA16F（FS 按 SLABS=32 分块更新）
+       city-light 屏幕光 3D 体 → 2D 图集 RGBA16F（FS 按 SCREEN_LIGHT_PARTS=4 轮询更新）
+[G-buffer] MRT ×6 + depth32f（尺寸 Ws×Hs = RENDER_SCALE × 物理画布），只画不透明 deferred 材质（surface.a=0）
+   ├─ gOut (rgbaHalfFloat)     = (emissive.rgb, diffuseColor.a)
+   ├─ gNormal (rg16f, NEAREST) = octNormal.xy
+   ├─ gVelocity (rgbaHalfFloat)= (velUV.x, velUV.y, velocityViewZ, materialAO)
+   ├─ gSurface (RGBA8, NEAREST)= (sqrt(diffuseColor.rgb), isForward=0)
+   ├─ gGloss (RGBA8, NEAREST)  = (1 - roughness, metalness>0 ? max(metalness,1/255) : 0)   // 8bit 量化与参考一致
+   └─ gNormalSq (R8, NEAREST)  = dot(octNormal, octNormal) / 2      // 单采样分支不读此值，但为 MRT 完整性与对齐保留
+[效果] GTAO（物理分辨率 0.375，radius=2.0，samples=16，DIRECTIONS=3）→ 空间 DenoiseNode（fast 非时域 2 pass，step=1,3）
+[反射] ReprojectedBeauty（上一帧 scenePass 输出按 velUV 重投影，屏幕边缘 0.1 smoothstep 衰减）
+       → SSR（物理分辨率 0.75，quality=0.25→16 粗步，binaryRefine=true，maxDistance=42，thickness=0.85，blurQuality=1 模糊 mip 链）
+       → BuildingReflections（0.75，SSR 与 PMREM/天空之间用城市高度图 24 步 raymarch 补建筑反射，写 reflections RT）
+[延迟光] DeferredLighting 全屏三角形（物理分辨率 0.75，depthTest=false，采样上列 G-buffer + 阴影 + GTAO + 体光 + 灯 UBO + PMREM）
+         上下文：AO = gtao * streetLight.visibility；
+                 IndirectDiffuse = streetLight.bounce * gtao（+ 屏幕光体/ambient hemisphere 分量按参考 LightingContext）；
+                 IndirectSpecular = sceneReflections（已做多反弹镜面遮蔽修正）
+         输出 lit RGB（alpha=1 标记已照亮像素）
+[Forward] scenePass：同尺寸 Ws×Hs、共享 G-buffer 的 depth32f（不清深度）：
+         1) DeferredBackground 全屏 pass：直接拷贝 lighting 输出（本 P1 单采样下 litScene 与 lighting 数学等价，省掉中间 litScene 拷贝 RT）
+         2) 画 forward 对象：带 PBR 湿路面/积水（如参考留 forward）或自定义光照树叶、玻璃/透明件、unlit 自发光件、天空天穹
+            （forward 材质写深度或按参考 depthWrite 规则，不透明 forward 物如沥青写深度，透明玻璃不写深度）
+         输出 scenePassColor（RGBA16F）
+[后期] PostProcessing（物理分辨率 0.75）：
+         1) meter：1×1 ping-pong RT 存 adapted 曝光倍率（32×18 采样 log 均值，无 compute）
+         2) bloom：bloomInput = exposed * min(1, 8/peak) → bright pass（阈值 threshold、smoothWidth=0.30）+ 5 级可分离高斯 H/V（bloomFactors=[1,.8,.6,.4,.2]，resolutionScale=0.35 物理）→ bloom 合成纹理
+         3) colorGrade：exposed*adapted*balance + bloom → 阴影/高光分离 → contrast → vibrance → vignette → AgX → RICHNESS=1.4 饱和 → sRGB
+[放大] FSR1：EASU（12 tap）→ HalfFloat RT → RCAS（5 tap 抗过冲）→ 画进 Stage3D back buffer（_native.setBackBuffer()）
+[合成] Context3D.present() → 引擎既有 Skia GPU 纹理把 Stage3D 结果与 2D HUD（TextField/View）无回读合成上屏
+```
+
+> **重要架构锚点（不可破坏）**：最后 FSR1 必须渲染到 **`_native.setBackBuffer()` 的 Stage3D back buffer**，而不是绕过 Stage3D 直写窗口 swapchain。后端 `stage3d_d3d.cc` 的呈现链是 `Context3D` 离屏渲染 → `s3d_get_render_target` → `as_skia_gpu_draw_texture` → Skia 叠加 2D 显示列表。走回这条链，现有的 `TextField` / asaotui HUD 和 web canvas 呈现就能原样工作，不需要重写 2D UI 渲染。
+
+### 3.2 MRT 六通道与我方格式精确映射
+
+参考 `deferred.js` `createGBufferMRT()` 原文已核对，字段对应关系如下（我方 `setRenderTargets` 数组顺序必须与 fragment shader `layout(location = 0..5) out vec4` 严格一一对应）：
+
+| index / 名称 | 参考写入表达式 | 参考格式与采样 | 我方 `Context3DNative` 格式字符串（fid） | 我方采样要求与备注 |
+|---|---|---|---|---|
+| 0 `gOut` | `forMaterial(vec4(emissive, diffuseColor.a), forwardVal)` | HalfFloat（默认）, linear | `'rgbaHalfFloat'`（fid 4，RGBA16F） | `emissive` 可 > 1（HDR 自发光，供 Bloom 阈值）；filter 用 NEAREST 防跨物插值（全屏光照用 `texelFetch` 更稳） |
+| 1 `gNormal` | `packNormalToOctahedral(normalView)` | RGFormat HalfFloat, **Nearest**（注释：八面体法线跨折痕不能滤） | `'rg16f'`（fid 6，RG16F） | 用 `setSamplerStateAtStage(1, unit, 'clamp', 'nearest', 'nearest')` 或全部 `texelFetch`；视角空间法线 |
+| 2 `gVelocity` | `vec4(velocity, velocityViewZ, forMaterial(ao, 1))` | HalfFloat, linear | `'rgbaHalfFloat'`（fid 4，RGBA16F） | **`.a` 是材质 AO，`.b` 是 `velocityViewZ`**（不是 ao 也不在 g）。`viewZ` 上百米必须 16F 不能 8 bit。本帧 UV 速度用 `uPrevViewProj` 与当前 clip 求差（树 sway 等自身运动小，参考 `tsl-materials` 行 1819 注释也说可忽略，移动车另加 prev-pos 属性精算） |
+| 3 `gSurface` | `forMaterial(vec4(sqrt(diffuseColor.rgb), 0), vec4(0,0,0,1))` | `UnsignedByteType`, RGBA（代码里把 type 改 UnsignedByte） | `'bgra'`（fid 0，`s3d_fmt_web` 对应 `GL_RGBA8`；D3D12 `B8G8R8A8_UNORM` SRV 采样自动还原 RGBA 通道序） | **存 `sqrt(albedo)`，延迟光照里 `pow2()` 还原线性 albedo**（与参考 `colorNode = covered(albedo.rgb).clamp().pow2()` 逐字对应）；`.a` 对 deferred 写 0，对 forward 写 1 |
+| 4 `gGloss` | `vec2(roughness.oneMinus(), metalness>0 ? max(metalness,1/255):0)` | `UnsignedByteType`, RGFormat | `'bgra'`（RGBA8；本端无 RG8，RGBA8 多出的 `.ba` 忽略，**保持 8 bit 量化与参考逐位一致**） | **`.r` 存的是 `1 - roughness`**（延迟材质里 `roughness = 1.0 - gloss.r`）；`.g` 金属度最小值夹 `1/255` 规则照抄 |
+| 5 `gNormalSq` | `vec4(dot(encodedNormal, encodedNormal).div(2))` | `UnsignedByteType`, RedFormat | `'r8'`（fid 8，`GL_R8` / `DXGI_FORMAT_R8_UNORM`） | 单采样 `samples=1` 分支不读它，但保留第 6 附件使 G-buffer 结构 1:1，未来开 2×2 SSAA 时直接可用 |
+| depth | G-buffer 主深度 | `DepthTexture` 32F | `Context3DNative.DEPTH_32F`（`'depth32f'`），经 **`_native.createDepthTexture(W, H, ...)`** 创建 | 注意 `Context3DNative.createTexture` 的 `fid` 只允许 `0..8`（源码硬检查 `fid < 0 || fid > 8`），**深度纹理必须调 `createDepthTexture`** |
+
+**不透明清屏值**：`gOut` 清 `(0,0,0,0)`、`gSurface` 清 `(0,0,0,0)`（若 clear 统一色无法逐附件不同值，则在延迟光照 FS 里以「背景深度 / `gSurface` 全零标记」判定 sky：`viewZ` 等于 far 或 `depth >= 0.999999` 且 `gSurface.a < 0.5` 时不写 lit（discard 或输出 alpha=0），`DeferredBackground` 直接铺 forward 背景。**推荐做法**：G-buffer 清色统一清 `(0,0,0,0)`，延迟光照 FS 首行判断 `if (gSurfaceRaw.a == 0.0 && isSkyDepth(d)) { fragColor = vec4(0.0); return; }`，确保天空像素 alpha=0、颜色=0，后续 `scenePass` 天空全屏/天穹覆盖上去）。
+
+### 3.3 标准深度 vs 参考 reversed depth（统一换算，不全局改投影）
+
+- 参考 `reversedDepthBuffer: true`：近平面映射到 `d=1`、远平面/天空到 `d=0`，`isBackgroundDepth` 以 `d == 0` 判定。
+- 我们 `Context3D` / s3d 投影为标准深度：近平面 `d≈0`、远平面/天空 `d≈1`（D3D12 与 WebGL2 深度纹理采样出来的 `d` 均在 `[0,1]`，WebGL2 NDC z 是 `2d-1`，D3D12 经 SPIRV-Cross 转换后的深度缓冲值同样是 `[0,1]`）。
+- **方案**：不改引擎投影/裁剪，只写统一的深度与位置还原函数并在 D3D12/WebGL2 做单测钉：
+  ```glsl
+  bool isBgDepth(float d) { return d >= 0.99999; }   // 单测验证远平面 clear 值与最小深度精度
+  vec3 viewPosFromDepth(vec2 uv, float d, mat4 projInv) {
+      vec4 p = projInv * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+      return p.xyz / p.w;
+  }
+  float linearDist(float d, float nearZ, float farZ) { // 返回正的视线 Z 距离（米）
+      float zn = d * 2.0 - 1.0;
+      return (2.0 * nearZ * farZ) / (farZ + nearZ - zn * (farZ - nearZ));
+  }
+  ```
+- 参考所有以「reversed 编码下平面线性」为近似写的容差（例如 `deferred.js` 的 `tolerance = slope... * 1.5 + abs(depth)*0.002`，以及 SSR `thickness = 0.85`）都在**线性米制距离域**重新表达（`toleranceLin = abs(linNear - linFar)*... + linDist*0.002`，`thickness` 直接按米比较 `abs(sceneLinZ - rayLinZ) < 0.85`），避免把 0.002 直接套到非线性深度值上造成近处漏检/远处误检。批 34/36 先用 10 m / 100 m / 500 m 三个已知平面用 `ASC_GPU_DUMP` 断言还原 `viewZ` 误差 `< 0.05 m` 再铺全场景。
+
+### 3.4 子像素抗锯齿路线与 P2 判据（不为降画质而降参数）
+
+- **P1（默认实施）**：`samples=1` 单采样 G-buffer（`0.75` 物理分辨率）+ 共享深度 forward + `colorGrade` 后插入轻量 FXAA（或参考 FSR1 自带 EASU 边缘重建）→ FSR1。对 G-buffer 通道映射与 BRDF 的精确校准，用本地参考把 `main.js` 的 `antialias: !isFirefox` 拦截改为 `false`（原生进入 `samples=1` 分支）对拍，消除 MSAA 变量。
+- **P2（只在 A/B 达标但几何边缘仍明显逊于参考 4×MSAA 时启用，用指标触发而非拍脑袋）**：把 G-buffer 改为 **`1.5` 物理分辨率的非 MSAA 2×2 超采样**（每 CSS 像素 4 个规则子像素 texel，GLSL `texelFetch` 可读 4 个样本，D3D12/WebGL2 通用，不需要 MSAA 资源或 `sampler2DMS`）。按 `deferred.js` 同样的法线方差/深度斜率/覆盖合成规则在 4 子样本上计算覆盖 `output.a`，而 `scenePass` forward 也在 `0.75` 用共享深度则需把 G-buffer 深度 `blit`/min-downsample 到 `0.75` 深度纹理再共享 —— **这会增加一张深度拷贝 pass**，所以是否做由 P1 的 A/B 边缘 ROI MAE 决定（若 P1 的 ROI MAE 已 ≤ 6 且主观难辨，则不做 P2，把预算留给真正影响观感的材质/资产）。
+
+---
+
+## 4. TSL / three.js → GLSL ES 3.00 公式映射总表
+
+本地已缓存权威底本（实施前由批 33 转存到版本化离线参考目录，附 three.js MIT LICENSE）：
+
+- `temp/refnew/three-0.188-src/addons/tsl/display/{GTAONode,SSRNode,DenoiseNode,BloomNode,FSR1Node,ReprojectedBeautyNode}.js`
+- `temp/refnew/three-0.188-src/glsl/{lights_physical_pars_fragment.glsl.js, bsdfs.glsl.js, envmap_physical_pars_fragment.glsl.js}` 以及 `temp/refnew/three-0.188-src/ToneMappingFunctions.js`
+- `temp/refnew/three-0.188-src/nodes/pmrem/{PMREMUtils.js, PMREMNode.js}` 与 `nodes/lighting/{LightingContextNode.js, EnvironmentNode.js}`
+
+| 模块 / TSL 节点 | 精确参数与公式（已核对源码） | 我方 GLSL ES 3.00 落点 | 等级 |
+|---|---|---|---|
+| 八面体法线 `packNormalToOctahedral` / `unpack` | 标准 oct 投影：`n.xy /= (abs(n.x)+abs(n.y)+abs(n.z))`，负 z 象限折叠 `signNotZero`；存 RG16F；解码还原 z 再 `normalize` | `NycShaderLib` 公共 GLSL 函数 `packNormalOct(vec3)` / `unpackNormalOct(vec2)`，配 CPU/单测对拍 26 个方向向量误差 `< 1e-3` | A/B |
+| 直接光 BRDF `BRDF_GGX` / `BRDF_GGX_Clearcoat` | `lights_physical_pars_fragment` r188 原版：`alpha = roughness^2`（点光/聚光最小 roughness 夹 0.045）、Schlick `F = F0 + (F90-F0)*(1-dotLH)^5`、Smith correlated `V_GGX`、乘 `NdotL`；clearcoat 独立 `clearcoatRoughness`、`clearcoatF0 = 0.04`（IOR 1.5） | `NycBRDF.glsl` 片段：完整翻译 `BRDF_GGX` 与 `BRDF_GGX_Clearcoat`，延迟光照材质 flag 里支持 clearcoat 双 lobe（车漆启用） | B |
+| 间接镜面 `EnvironmentBRDF` + `computeMultiscattering` | **r188 不是旧 DFG 多项式，而是 `textureLod(dfgLUT, vec2(roughness, dotNV), 0.0).rg`**（`fab = (fab.x, fab.y)`，`Fenv = F0*fab.x + F90*fab.y`）+ Fdez-Agüera / Turquin 多次散射补偿（`singleScatter / multiScatter` 公式逐字在缓存文件行 460–480 与 671–705），`indirectSpecular = radiance * (singleScatter + multiScatter)`，clearcoat 用 `EnvironmentBRDF(clearcoat...)` | 批 35 先定位 three 内部 `dfgLUT` 的确切纹素来源并离线导出为无预乘浮点 LUT（`rg32f` 或 `rgba16f`，配 `textureLod(...,0.0)` 禁用 mip）；GLSL 逐行翻译 `computeMultiscattering`；写单测：对一组 `(roughness, NdotV, F0, metalness)` 与 Node 跑参考函数结果差 `< 1e-4` | B |
+| PMREM 环境图 `pmremTexture(tex, dir, roughness)` | 2D 预滤波环境图（不是 samplerCube），`PMREMUtils.js` 已缓存 `roughnessToMip(roughness, maxLod)`、`sphericalGaussianBlur`、`ggxConvolution`、`ggxIntegration`；`PMREMNode.js` 决定 UV 编码与 LOD 插值 | 不扩展 CubeTexture 后端：直接按 `PMREMNode.js` 的 2D 布局与 `roughnessToMip` 生成一张普通 2D `RGBA16F` 预滤波 mip 链纹理（由离线工具或 GPU 卷积 pass 生成 mip 0..N，再 `generateMipmaps` 只用于纯 box 链；非 box 的 GGX 卷积各层用 `mipLevel` 或分层写）；`fog` 取地平线色也调同一采样函数 | B |
+| GTAO `ao()` + `GTAONode.js` | `radius = 2.0`、`samples = 16`（`SAMPLES < 30` → `DIRECTIONS = 3`）、`resolutionScale = 0.375`（物理像素）；horizon-based 角积分、距离衰减、背景深度忽略；`frameId` 是否旋转见源码行 355–365 条件，按参考非时域配置固定 `_temporalDirection = 0` | 全屏 FS 在 `540×338`（1440×900×0.375）下跑 3 方向 × 每方向切片 horizon 积分，GLSL 手写 `Loop` → `for (int s=0; s<STEPS; ++s)`（固定编译期常量循环展开，WebGL2 兼容好） | B/C（噪声相位） |
+| GTAO 空间降噪 `denoise(ao, {depth, normal, camera})` | 参考注释明确写 **无 TRAA**；默认 `quality='fast'`、`temporal=false`、`iterations=2`、步长 `_step = 3^i`（i=0 → 1，i=1 → 3，跨度 9 texels），深度/法线边缘权重从缓存 `DenoiseNode.js` 抄 | 2 张 `r16f` ping-pong RT 全屏 FS；权重公式逐行翻（注意 `DenoiseNode` 的 variance/depth-normal 归一化常数不凭记忆改） | B |
+| SSR 上一帧 `reprojectedBeauty` | `ReprojectedBeautyNode`（8.5 KB 已缓存）按 `velocity`（屏 UV 位移）采上一帧 lit 场景，有效性判据算 alpha；参考 `rendering.js` 在 UV 像素中心 `floor(p*size)+0.5` 采样，alpha 乘 `min(4*a,1)*smoothstep(0,0.1, edgeDist)` | 双缓冲两张 `RGBA16F` 历史纹理（当前帧 scenePass 输出与上一帧交换）；上一帧深度另存一张 `R16F/R32F`（或直接用 `velocity.b`）做遮挡失效判断，按缓存源码 | B/C（首帧历史） |
+| SSR `ssr(...)` | `MAX_STEPS = 64`（源码第 13 行核实），`quality = 0.25`（非 stochastic 分支步数 `max(int(quality*64),1) = 16` 粗步，近密远疏 + 抖动）、`binaryRefine = true`、`maxDistance = 42`、`thickness = 0.85`、`blurQuality = 1`（1..3，整数烘焙模糊采样数）、`stochastic = false`、`resolutionScale = 0.75`。`_noiseIndex` 每帧 `(idx+1) % 0x7fffffff` | 1 个 trace FS 输出 `(hitUV, hitDistance/alpha 编码)`（与源码 `_ssrRenderTarget` 通道定义一致）+ 模糊链写 **mip 级**（用批 34 新增的 `mipLevel` 绑定）或 5 层图集备选 B；材质侧 `textureLod(uSSRBlur, screenUV, lodByRoughness)`（参考 `blurredReflections(rough)` 写法） | B/C（噪声相位） |
+| 建筑高度图反射 `building-reflections.js` | `DISTANCE=1100`、`ROUGHNESS=0.5`、`STEPS=24`、`FIRST_STEP=3` m、`STEP_GROWTH=1.2`、`REFINE=5`、`PIXEL=0.0013` 弧度、`FLOOR=3.8` m / `BAY=3` m 解析楼窗墙面；SSR 命中与未命中的过渡（`SSR_DISTANCE=360`、`SSR_ROUGHNESS=0.75`），粗糙度上限 0.5 以上转环境 | 全屏 FS 在 `0.75` 分辨率（或源码 `reflections` 自有分辨率参数，按 `createBuildingReflections` 参数表执行）对每条视线通过 `uProjInv` 重建射线，沿方向对 4 m 高度图纹理步进求交；窗外立面颜色按太阳方向着色 | B |
+| `sceneReflections` 多反弹镜面遮蔽补偿 | `rendering.js` 原式（JS 链式调用严格左结合求值）：`facing = clamp(dot(normalView, viewDir), 0, 1)`；源码 `ao - (1 - pow(facing + ao, exp2(-16*r - 1)))`（因 `(facing+ao).pow(roughness.mul(-16).sub(1).exp2()).oneMinus()` 即 `1 - (facing+ao)^exp2(-16r-1)`），化简为 `specOcc = clamp(ao + pow(facing + ao, exp2(-16.0*roughness - 1.0)) - 1.0, 0.0, 1.0)`；`a = spec*2.0404 - 0.3324`、`b = spec*(-4.7951) + 0.6417`、`c = spec*2.7552 + 0.6903`，源码 `a*v+b` 再 `*v+c` 再 `*v` 左结合展开为 `mb = (a*v + b)*v*v + c*v`（即 `a*v^3 + b*v^2 + c*v`），`multiBounce = max(specOcc, mb)`（逐分量 max）；`result.rgb = hit.rgb / max(multiBounce, vec3(0.05))`，**alpha 保持 `hit.a` 不变**（源码 `hit.mul(vec4(multiBounce.max(0.05).reciprocal(), 1))`） | 在 `NycDeferred` 间接镜面合成片段中原样翻译（G-buffer 材质的 `ao` 取延迟光照上下文传入的材质 AO 与环境 AO 合成关系严格按 `rendering.js` 上下文，实施时写 5 组 `(ao, facing, r, spec)` 数值与 Node 执行原 TSL 公式结果对拍误差 `< 1e-5`，杜绝手工化简或链式求值理解错） | B |
+| 太阳软阴影 `soft-shadows.js`（90 行） | 两级联（`SunLight` 2 cascades 共享 4096×2048，即 2×2048 瓦片，`TILE_MARGIN=2` texels 边距）；`SOFTNESS=0.009`（每米遮挡距离模糊 0.009 m）、`MAX_RADIUS=1.2` m、`SEARCH=8`、`FILTER=14`；`vogelDiskSample(i, n, turn)` + `interleavedGradientNoise(screenCoordinate)` 旋转；`shadow.camera.near=0.5`、`far=max(220, min(600, 200+altitude*1.5))`、`normalBias=0.05`、级联上游偏移 `ceil(550 / max(sin(5°), upY))`、级联分割 uniform 与 log 中点（近级联约到 far/4），texel-snap 稳定边缘 | 2 张独立 2048² `depth32f`（比单 4096×2048 atlas 更省掉跨瓦片渗色问题；UV 映射无需 `cascade/atlas` 偏移，直接 `0..1` 采样并夹 1px border，与参考效果等价或更干净）。深度比较用硬件投影到纹理的 world→light UV，`z` 标准深度直接用 `<=` 比较器逻辑手写在 GLSL（我们深度纹理 `COMPARE_MODE=NONE`，手动比较 `dRef <= texD + bias`） | B |
+| 远景阴影与天空/街光 `city-light.js` + `street-light.js` | 高度表 `CELL=4` m（外扩 200 m）；远景阴影 `SHADE_BIAS=1.5`、`FADE_START=0.85`（与 shadow far 的 85% 处开始交接）；`street-light`：`CELL=8` m、`SIZE=128`、`LEVELS=16`、`TOP=400` m（高度非线性分层 `level = sqrt(y/400)*16`）、`SLABS=32` 帧轮询、`RAYS=48`、`STEPS=14`、`FIRST_STEP=5`、`STEP_GROWTH=1.35`、`ALBEDO=[0.36,0.32,0.28]`、`REFLECTED_SKY=0.16` | **无 compute 移植法**：`heights` 用 `uploadTextureRegion` 一次性上传 `R32F` 高度纹理；`shade` 为 2D 纹理，FS 按太阳方向 raymarch 高度图写阴影高度（增量矩形更新用 ping-pong）；`street-light` 体积展开为 **2D 图集 `2048×128`（16×8 块，每块 128×16：横轴 x cell，纵轴 y level，z 层选块）**，RGB 存 bounce、A 存 visibility，FS 每帧按图集子矩形重算 32 帧轮询中的一部分 slab（ping-pong 两张 2 MB 图集防同帧读写 feedback）；采样写 `sampleStreetVol(worldPos)` 手写 8 格三线性（块内双线性采两次再按小数层插值，注意 u/v 半 texel 偏移公式） | B（分块更新瞬态近似与参考自身 SLABS 轮询一致） |
+| Times Square 屏幕光 `createScreenLight` | `SCREEN_CELL=4`、`SCREEN_REACH=110` m、`SCREEN_MARGIN=60`、`SCREEN_TOP=80` m、`SCREEN_GAIN=4`、`SCREEN_LIGHT_PARTS=4` 帧轮询、`PATCH=9` m | 同样展开为 2D 图集 `RGBA16F`（存屏幕 RGB 辐射），CPU/FS 用当前广告牌纹理缩略图（离线烘焙的广告 PNG 已作纹理，直接 `textureLod(adAtlas, patchCenterUV, highLod)` 采平均色，比 CPU 每帧读像素快得多！）作为发光源沿距离平方反比 + 法线朝向投射进体素；FS 分片更新 | B |
+| 空气透视雾 `lighting.js` `createAerialFogNode` | `dist=length(toFrag)`，`dir=toFrag/max(dist,1e-3)`，`horizonDir=normalize(vec3(dir.x,max(dir.y,0.015),dir.z))`，`skyColor=pmrem(horizonDir, 0)`，`H=uFogHeight=900`，`ya=max(worldY,0)`，`yb=max(camY,0)`，`meanDensity = abs(dy)>1 ? (exp(-ya/H)-exp(-yb/H))*H/dy : exp(-ya/H)`，`tau = uFogDensity * dist * meanDensity`，`factor = 1 - exp(-tau*tau)`；Mie Henyey-Greenstein 相函数 `k=1+g²-2g*dot(dir, hazeSunDir)`，`phase = (1-g²)/(4π*k*sqrt(k))`，`inscatter = hazeSunColor * phase * (1-exp(-tau)) * (1-factor)`，最终 `mix(rgb, skyColor, factor) + inscatter` | GLSL 函数 `applyAerialFog(vec3 radiance, vec3 worldPos)` 原样翻译（注意 TSL `mix` 与最终 `+inscatter` 顺序，别写成 `mix(rgb+inscatter, skyColor, factor)`）；接入位置严格按缓存 `LightingContextNode.js` / `NodeMaterial` 雾节点混入时机核对（deferred 物体在延迟光照末尾混、forward 物体在各自 FS 末尾混） | B |
+| 自动曝光 `post-processing.js` meter | `METER_ROWS=18, METER_COLUMNS=32`（576 点），采样 `lastFrame.load(ivec2(uv*size))`；`L = luminance(max(c,0))*exposure`；`weight = 1 - length(uv-0.5)*0.9`；`sum += vec2(log(clamp(L,0.002,1)), 1)*weight`；`target = clamp(pow(key/exp(sum.x/sum.y), 0.45), 0.6, 1.8)`；`adaptation` 前 3 帧 settling：第 1 帧 `0`、第 2–3 帧 `1`（源码 `settling === 3 ? 0 : settling > 0 ? 1 : 1 - exp(-dt/0.6)`），稳态 `mix(prev, target, adaptation)`，结果越界回退 1 | 两张 `1×1` `rgba32f`（或 `r16f`，建议 `rgba32f` 精确）ping-pong RT：meter FS 内循环 `for (int i=0;i<576;i++)` 做 576 次 `texelFetch`（只画 1 像素，GPU 极快）；颜色合成 FS 采样 `adaptedTex` 的 `.r`。无 compute、无 CPU readback stall | A/B（稳态像素级一致） |
+| `LOOKS` 四档调色参数 | `golden: {exposure:1.04, key:0.10, contrast:1.34, saturation:1.10, balance:[1.045,1,0.955], bloom:0.24, threshold:1.20}`；`midday: {0.42, 0.10, 1.32, 1.08, [1.015,1,0.985], 0.18, 1.35}`；`twilight: {1.06, 0.06, 1.32, 1.10, [1.025,0.995,1.015], 0.28, 1.05}`；`midnight: {1.04, 0.028, 1.30, 1.08, [0.985,1,1.035], 0.30, 1.00}`；过渡 `TIME_TRANSITION` 2 s `t*t*(3-2t)`（颜色/曝光线性插值，对 `shown` 键逐一 lerp，见源码 `update`） | `LightPresets` 同步更新为这版精确 `LOOKS`（替换批 22 旧值）+ 后处理 uniform 集 | A |
+| 曝光与 Bloom 输入限幅、Bloom 核 | `exposed = max(c,0) * exposure * adapted * balance`；bloom 输入 `peak=max(max(r,g),b)`，`bloomInput = exposed * (8 / max(peak, 8))`（HDR 峰值限制在 8 防爆色）；`bloom(bloomInput, strength, radius=0.40, threshold)`，`smoothWidth.value = 0.30`；`BloomNode.js` 为 **5 级**（`_nMips=5`）可分离高斯 H/V 各 5 对 RT，`bloomFactors=[1.0,0.8,0.6,0.4,0.2]`，半径 lerp `lerpBloomFactor` 按源码公式 | 用 11 张独立 `RGBA16F` 半分辨率起步纹理（bright + 5 级 H/V ping-pong，各自尺寸为上一级的 1/2 向下取整，按源码 `resx=floor(width*scale)` 规则；base scale 为 `0.35` 物理像素）——**不需要 mip 渲染即可 1:1 复刻 BloomNode 的 5 级模糊树**，合成时按源码权重加权相加 | B |
+| ColorGrade 细节与 AgX | `color = exposed + bloom.rgb`；阴影 `mix((0.965,1.005,1.045), 1, smoothstep(0.02,0.60,luma))`，高光 `mix(1, (1.035,1.005,0.965), smoothstep(0.60,3.0,luma))`（相乘）；`contrast` 乘 `pow(max(luma,0.0001)/0.18, contrast-1)`；vibrance：`chroma = maxc-minc`，`vib = 0.10*(1 - chroma/max(maxc,0.0001))`，`mix(vec3(luma), color, saturation+vib)` 夹 ≥0；vignette `radius = length((uv-0.5)*vec2(aspect,1)) / length(vec2(aspect,1)*0.5)`，`1 - smoothstep(0.35,1,radius)*0.12`；AgX（矩阵/多项式见下方代码块）后 `vivid = clamp(mix(vec3(luminance(toned)), toned, 1.4), 0, 1)`；最后 `renderOutput(..., NoToneMapping, SRGBColorSpace)`（sRGB OETF：`c <= 0.0031308 ? 12.92*c : 1.055*pow(c, 1/2.4) - 0.055`） | 一个全屏 FS 完成 colorGrade + AgX + sRGB，输出到 `rgba16f`（给 FSR1 EASU/RCAS 采样 display-linear? **注意参考**：`colorGrade` 输出已含 sRGB OETF（`renderOutput`），FSR1 采的就是 sRGB 编码后的值做锐化，FSR1 最终输出直写 back buffer 且 `renderPipeline.outputColorTransform = false` —— **严禁引擎再叠一次 sRGB 或 ACES**！我们 Stage3D back buffer 为 `BGRA8`（UNORM 非 SRGB），写入值不被硬件二次编码，天然等价） | B |
+
+AgX 参考 GLSL 实现（从 `three@0.188.0` `ToneMappingFunctions.js` 逐字转写，列主序矩阵）：
+
+```glsl
+vec3 agxDefaultContrastApprox(vec3 x) {
+    vec3 x2 = x * x;
+    vec3 x4 = x2 * x2;
+    return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+}
+vec3 agxToneMapping(vec3 color, float exposure) {
+    // TSL mat3(vec3,vec3,vec3) 与 GLSL mat3(vec3,vec3,vec3) 都把三个 vec3 当作三个列向量：
+    // 下面三个 vec3 与 three@0.188.0 ToneMappingFunctions.js 里的写法逐字相同，直接照抄，不做任何转置。
+    const mat3 AgXInsetMatrix = mat3(
+        vec3(0.856627153315983, 0.137318972929847, 0.11189821299995),
+        vec3(0.0951212405381588, 0.761241990602591, 0.0767994186031903),
+        vec3(0.0482516061458583, 0.101439036467562, 0.811302368396859));
+    const mat3 AgXOutsetMatrix = mat3(
+        vec3(1.1271005818144368, -0.1413297634984383, -0.14132976349843826),
+        vec3(-0.11060664309660323, 1.157823702216272, -0.11060664309660294),
+        vec3(-0.016493938717834573, -0.016493938717834257, 1.2519364065950405));
+    const mat3 SRGB_TO_2020 = mat3(
+        vec3(0.6274, 0.0691, 0.0164), vec3(0.3293, 0.9195, 0.0880), vec3(0.0433, 0.0113, 0.8956));
+    const mat3 REC2020_TO_SRGB = mat3(
+        vec3(1.6605, -0.1246, -0.0182), vec3(-0.5876, 1.1329, -0.1006), vec3(-0.0728, -0.0083, 1.1187));
+    vec3 c = color * exposure;
+    c = SRGB_TO_2020 * c;
+    c = AgXInsetMatrix * c;
+    c = max(c, vec3(1e-10));
+    c = log2(c);
+    c = (c - (-12.47393)) / (4.026069 - (-12.47393));
+    c = clamp(c, 0.0, 1.0);
+    c = agxDefaultContrastApprox(c);
+    c = AgXOutsetMatrix * c;
+    c = pow(max(vec3(0.0), c), vec3(2.2));
+    c = REC2020_TO_SRGB * c;
+    return clamp(c, 0.0, 1.0);
+}
+```
+
+> **矩阵核对注释（防假绿 / 防转置错）**：上面 4 个矩阵的三个 `vec3` 参数已与本地 `temp/refnew/three-0.188-src/ToneMappingFunctions.js` 逐字核对一致。为防万一后端 TSL `mat3` 构造器与 GLSL 对参数行列解释有差，批 36 用 Node 直接调用 `three@0.188.0` 的 `agxToneMapping` 函数求值一组输入色作**真值基准**（不靠我们自己重写的 JS 公式自证）：断言 `agxToneMapping(vec3(0.18), 1.0)` 三通道两两差 `< 1e-4`（纯中性灰必须出纯中性灰），再断言 8 个饱和色（出租黄 `(1,0.65,0)`、尾灯红 `(1,0.05,0.02)` 等）与 three 真值误差 `< 1e-4`。
+
+FSR1 映射说明：已核实 `FSR1Node.js`（481 行）不是内嵌 GLSL 字符串，而是 **2 个 TSL `Fn` 表达式树**（EASU 与 RCAS，注释确认 EASU 12 采样十字方向 Lanczos2 椭圆核、RCAS 5 采样对比度自适应锐化 + 抗过冲 `min/max` 夹逼）。节点只用 `floor/fract/abs/max/min/clamp/saturate/sqrt/select/exp2/textureLoad` 等基础算子，可机械逐行翻译为两段 GLSL `vec3 fsrEasu(...)` / `vec3 fsrRcas(...)`（无黑盒、无近似替换）。LUT/采样器固定 `texelFetch`（整数像素坐标）即可与 `textureLoad` 完全一致。
+
+---
+
+## 5. 引擎原生通道基建核查（批 34 先行补丁清单）
+
+以下均已在 `as3compiler/src/emit.ts`、`vendor/stage3d_d3d.cc`、`vendor/stage3d_webgl.cc` 逐行读源码或在本机 Chrome 实机探针验证，**不是猜测**：
+
+### 5.1 已经具备、可直接用的能力
+
+- `Context3DNative.fromContext(ctx)`、`uploadProgram(glslVS, glslFS)`（GLSL ES 3.00）、`useProgram`、`drawTriangles`、`drawTrianglesInstanced`、`setVertexDivisor`、`setSamplerStateAtStage(stage, unit, wrap, filter, mipfilter)`（stage 0 顶点 / 1 片元，支持每 stage 最多 16+ 纹理槽，`stage3d_webgl.cc` 注释已支持到 32 unit）。
+- `setRenderTargets(colors: Array, depth: TextureBase)`：D3D12 与 WebGL2 均实现，最多 **8** 个颜色附件（WebGL2 端 `glDrawBuffers` 8 路、`COLORS[8]` 数组）。
+- `createTexture(w, h, fmt, renderable, mipmapped)` 支持格式字符串与 fid：
+  - `'bgra'` (0 → D3D `B8G8R8A8_UNORM` / Web `GL_RGBA8`)、`'rgba32f'` (1)、`'r32f'` (2)、`'rg32f'` (3)、`'rgbaHalfFloat'` (4 → RGBA16F)、`'r16f'` (5 → R16F)、`'rg16f'` (6 → RG16F)、`'r11g11b10f'` (7)、`'r8'` (8 → R8)。
+- `createDepthTexture(w, h, Context3DNative.DEPTH_32F)`（`'depth32f'`，fid 9）：可采样深度（WebGL2 已设 `TEXTURE_COMPARE_MODE = NONE`，手动比较深度）；D3D12 端正确跳过 RTV 创建（源码注释专门修过这个 device removed 坑）。
+- `setUniformBlock(program, name, data: ByteArray)`：**std140 UBO 上传在 D3D12（`s3d_native_block`）与 WebGL2 都已实现**（经 glslang 反射 block slot 与字节大小，带大小不匹配显式报错，绝不静默错位）。旧 §4「原生通道无数组 uniform、不能做 240 灯 / GPU 蒙皮」的理由**已被 UBO 通道消除**。
+- `NativeShaderRenderer`（NSR）具备 `_uploadBlocks`、`drawNative(mesh, material)`（免场景遍历的全屏/RT pass 绘制入口，专门为多 pass GPU 渲染设计）、`NativeUniformPlan`（批 NSR 优化的 uniform 计划）。`material.samplers` 支持按名字设 wrap/filter（若默认值不符合，用 `_native.setSamplerStateAtStage` 显式设 NEAREST）。
+- 本机 Chrome WebGL2 实测探针（`temp/glprobe.cjs`）：`MAX_DRAW_BUFFERS=8`、`MAX_COLOR_ATTACHMENTS=8`、`MAX_TEXTURE_SIZE=16384`、`MAX_SAMPLES=8`、`MAX_UNIFORM_BLOCK_SIZE=65536`、`MAX_FRAGMENT_UNIFORM_VECTORS=1024`、`MAX_TEXTURE_IMAGE_UNITS=16`、`EXT_color_buffer_float=true`、`EXT_color_buffer_half_float=true`、`OES_texture_float_linear=true`、`EXT_texture_filter_anisotropic=true`（`OES_texture_half_float_linear` 返回 false 是因为半浮点线性过滤在 WebGL2 属于核心内建，不需扩展）。
+
+### 5.2 必须补的后端缺口与明确设计约束（批 34 一次做完）
+
+| 编号 | 源码实证的问题 | 后果（不修会怎样） | 补丁设计（as3compiler 内闭环） | 验收钉 |
+|---|---|---|---|---|
+| **E-G1** | `stage3d_webgl.cc` `S3D_MAX_NATIVE_TARGETS` 只有 **8**，且池满时 `s3d_native_target_create` 直接拿 `nativeTargets[0]` 并 **`glDeleteFramebuffers` 删掉它的 FBO** 再复用槽位 | 我们同时存活 > 20 组不同 (colors[], depth) 组合，每帧反复回收删建 FBO，掉帧且可能删到仍在用的 FBO | 把 `S3D_MAX_NATIVE_TARGETS` 提到 **64**；满池时按「本帧未使用的 LRU」淘汰（或动态扩表），严禁盲删 slot 0 | 单测建 32 组不同颜色/深度组合交替 setRenderTargets 32 帧，FBO 创建计数不持续增长、无黑帧 |
+| **E-G2** | `setRenderTargets` 只绑 mip 0（`stage3d_webgl.cc` `glFramebufferTexture2D(..., 0, ...)` 写死 level 0；D3D RTV `MipSlice` 同理为 0） | SSR 粗糙度模糊链要写 mip 级时无法只写某一 mip；写 mip 0 会覆盖全图 | 给 `setRenderTargets(colors:Array, depth:TextureBase=null, mipLevel:int=0)` 加默认参数（默认 0 完全兼容现有调用）：Web FBO 缓存 key 增加 mipLevel，`glFramebufferTexture2D` 传 mipLevel；D3D RTV 描述符按 `(texture, mip)` 缓存并设 `MipSlice=mipLevel`。**D3D12 资源状态跟踪坑**：现有 `S3DTexture` 若按整资源跟踪 `PIXEL_SHADER_RESOURCE ↔ RENDER_TARGET` 状态，写 mip k 时其他 mip 已经是 PSR 会触发 barrier 不匹配——给 `S3DTexture` 增 per-mip `state` 数组（或仅在 `setRenderTargets` 对目标 subresource 发 barrier，结束 pass 只把该 subresource 转回 PSR；其余 subresource 状态独立记录），同时保证采样 `textureLod` 时所有已生成 mip 都处于 `PIXEL_SHADER_RESOURCE` | 构造 64×64 mipmapped `rgbaHalfFloat` 纹理，写 mip 0..4 不同颜色后 `textureLod` 各层读回（dump 到 byte RT）断言颜色值正确、无 D3D12 debug layer barrier 报错（测试时开 debug layer 或日志计数） |
+| **E-G3** | `Texture.uploadFromByteArray` 对 `rgbaHalfFloat` 分支会 **`as_s3d_destroy_texture(o->gpu)` 销毁并重建为非 RT 普通纹理**，且 `rgba32f` 无此分支 | 若拿它每帧上传骨骼矩阵，会每帧销毁/分配 GPU 纹理并丢掉 renderable/DSV 关联，性能崩坏；`createTexture` 造的 RT 纹理也不能用它上传静态图 | 新增 `Context3DNative.uploadTextureRegion(tex:TextureBase, x:int, y:int, w:int, h:int, data:ByteArray, offset:uint=0):void` 做**原位 subresource 更新**（`rgba32f/rgba16f/bgra`）：D3D12 走上传堆 ring buffer（每行 256 B 对齐 pitch）`CopyTextureRegion` + 子资源 barrier 回 PSR（复用 `s3d_batch` 机制避免额外阻塞 fence）；WebGL2 `glBindTexture` + `glPixelStorei(UNPACK_ALIGNMENT,1)` + `glTexSubImage2D` + `sk_gr_reset_context()` | 上传一张 4×4 `rgba32f` 再改中间 2×2 区域，用全屏 pass `texelFetch` 写进 RGBA8 RT dump，逐像素断言只有 2×2 变且 `tex->gpu` 指针未变 |
+| **E-G4** | `Context3DNative.drawTriangles` 要求非空 `IndexBuffer3D`（源码 `if (indexBuffer == NULL || indexBuffer->data == NULL) throw #2004`） | 想用无 IBO 的 `gl_VertexID` 全屏三角形会抛错 | **不改后端 API**：全屏 pass 统一用一个共享的 3 顶点 `Mesh`（position `(-1,-1,0),(3,-1,0),(-1,3,0)`，索引 `[0,1,2]`）走 **`nsr.drawNative(fsTriMesh, material)`**（内部 `_drawShaderMaterial` 走 `_bindAttributes` + `drawTriangles` 标准路径，同时享用 `NativeUniformPlan` 和 `_uploadBlocks`） | 全屏 pass 封装 `FullscreenPass.draw(mat, colors, depth, clear)`，单测输出纯色和 UV 渐变图，左下/右上像素值精确断言 |
+| **E-G5** | `stage3d_d3d.cc` 明确要求共享 `depth` 与 `colors[0]` 同尺寸（不同尺寸只打 stderr 警告并关闭深度！）；WebGL2 若 MRT FBO incomplete 也只打 stderr | 一旦某个 pass 忘了建同尺寸深度，深度测试被静默关掉，画面错乱难查 | 我们封装 `DeferredPipeline` 在创建 pass 时**强断言尺寸匹配与所有附件尺寸一致**；`DeferredPipeline` 每次切 pass 后检查/校验目标非空；`setRenderTargets` 后主动设置 viewport（或核实 s3d 自动设 viewport 规则——批 34 写 2 个不同尺寸 RT 交替画的单测确认 viewport 行为，不靠猜） | 单测：故意传异尺寸 depth 触发我们的 AS3 断言而非静默错画；交替渲染 64² 与 128² RT 各采样验证不串尺寸 |
+| **E-G6** | D3D12 `setRenderTargetSamples` 返回 0（源码注释 `targets stay single-sampled`）；WebGL2 GLSL ES 3.00 无 `sampler2DMS`；`Context3DNative` 无 compute/3D 纹理写入/occlusion query API | 参考的 4×MSAA load、compute 写 `texture3D`、GPU occlusion query 无法照搬 API | P1 用 `samples=1` 单采样分支（参考原生支持）；3D 体用 2D 图集 FS 替 compute；遮挡查询仅在批 52 性能需要时再议（纯性能优化，不做不影响像素） | 架构评审在 §3 已固定，无临时降级开关 |
+
+**并行会话安全提醒（硬约束）**：当前 `as3compiler` 工作区存在其他会话的未提交修改（`test/unit/display.ts`、`vendor/skia_text_glue.cc`），引擎批只改本表列明的 `src/symbols.ts`、`src/emit.ts`、`vendor/stage3d_d3d.cc`、`vendor/stage3d_webgl.cc`、`test/unit/...` 新增独立文件、`docs/zh-cn|en/native-shader.md` 与版本号；**不碰 `skia_text_glue.cc` 除非先核对那处改动已提交**。所有提交前先 `git status` 与 `git diff --stat`，只 `git add` 明确属于本批的文件路径（不用 `git add -A`）。
+
+---
+
+## 6. 数据、贴图、模型与第三方授权方案（批 33 / 35 落地）
+
+### 6.1 离线解包与烘焙管线（全部确定性、像素/数值级一致）
+
+新建 Node 离线工具 **`asaot3d/apps/nyc-m36/tools/pack-nyc-v2.mjs`**（纯 Node `.mjs` 可直接 `import`，运行时接 `--ref <path-to-slop-3c90d3d>` 或默认 `../../../temp/refnew/slop-3c90d3d`）：
+
+1. **`.bin` 解包**：直接 `import` 固定副本的 `unpack`（从参考 `js/unpack.js` 复制到 `tools/vendor/unpack-3c90d3d.mjs` 并附 MIT 版权头），已在 Node 实测 0.2–0.6 s/文件。
+   - 输出四个我们自己的紧凑小端二进制到 `apps/nyc-m36/assets/v2/`：
+     - `geo-v2.bin`：全量 `GEO`（`manhattan`/`upperManhattan`/`islands`/`boroughs` 陆海轮廓、`streets`/`avenues`/`roads`/`roadGraph`/`blocks`/`parks`/`plazas`/`piers`/`bridges`/`landmarks`/`centralPark`/`points`）。每个 section 有 `[tag4][byteLen][count]` 头；点坐标量化精度按参考数据原生精度（几何多边形 0.5 m 或 0.1 m，看原数据精度，若原值 `z: 398.6` 为 0.1 m 精度则存 `Int32 × 0.1` 或 Float32——**直接存 Float32 不二次量化，保证数值与解包 JSON 完全相等**）。
+     - `buildings-v2.bin`：37,353 楼 + 外区 117,731 楼合成规则按 `boroughs.js`/`buildings.js` 读取方式输出（注意：`boroughs.js` 的 117,731 栋包含哪些由 `boroughs` GEO 生成、哪些来自 `building-geodata`，离线工具先跑通参考构建链路或逐函数调用它的纯几何生成器，导出与参考一致的楼列表记录 `{height, year, styleSeed, outer, holes}`；**若某些几何在外区运行时才生成，则在离线工具里直接 import 参考纯函数生成几何/多边形后导出**，避免 AS3 端重写 3,306 行 borough 生成器时产生细微偏差）。
+     - `towers-v2.bin`：613 条 `TOWERS`，离线把 delta ring 展开成绝对 `x,z` Float32 数组，把 `slabs` 与 `roofs`（含已映射的 `material`/`shape` 字符串枚举索引、`from/to/rise/overhang/direction/across/color`）扁平化写入，AS3 端无需做 JS 解构映射。
+     - `park-v2.bin`：LiDAR `survey` 高程栅格（Float32 + 网格 bounds/cellSize 元数据）+ `points` 各类型要素表（按 `park-geodata.js` 与 `park-mesher.js` 解析格式离线展开）。
+2. **行人资产**（Rocketbox，MIT）：
+   - Node `zlib.gunzipSync` 解 `people.bin.gz`（判首两字节 `0x1f 0x8b`），按 `people-data.js` 的 `NYP1` 结构（`'NYP1'` magic `0x3150594e` LE + `uint32 headerLen` + JSON header + 对齐数组）解析，把 `levels`（position Int16 / normal Int8 / uv Uint16 / skin Uint8 / index Uint32）和 `clips`（Int16）原字节切片拼进 `people-v2.bin`，**前面的索引/偏移表直接写成定长小端二进制表**（不用运行时 `JSON.parse` 大字符串；字段描述头压成固定偏移表，skin 的关节/权重排布在批 33 从 `header` 字段打印确认后写进格式注释）。bind 尺度与 bone 列表从 header 读取。
+   - `people.webp` 原文件复制到 `assets/v2/`。Skia 解码 WebP 必须拿到**非预乘（unpremultiplied）RGBA**（参考特意 `premultiplyAlpha:'none'` 并注释「alpha says what may be dyed, so the colours must not be multiplied by it」）。批 33 加一个测试钉：找 alpha=0 的 texel，断言其 RGB 仍保留衣服原色而不是变黑；若 `BitmapData` 载入会预乘丢色，则用 Skia `SkCodec` 直解到 RGBA_8888 unpremul 内存 ByteArray 上传。
+   - 把参考 `js/people-LICENSE.txt` **原样复制**到 `apps/nyc-m36/assets/v2/people-LICENSE.txt`，并在 `README.md` 的授权小节列出 Microsoft (2020) 与 bassem chagra (2026) 双 MIT。
+3. **canvas 程序化贴图 → 无头 Chrome 离线烘焙 PNG（像素级 100% 对齐）**：
+   - 参考中 `billboard-ads.js`（589 行）、`ground-textures.js`（255 行）以及 `tsl-materials.js` 的招牌 `label atlas`、树叶图集（若在 canvas 绘制，批 33 先确认图集绘制函数）都是浏览器 canvas 2D API 绘制。
+   - 与其在 AS3 里重写一遍 2D 绘图（文字抗锯齿/Skia 版本差异会导致像素偏差），不如写 `tools/bake-canvas-textures.cjs`：本地静态服务把参考模块加载进无头 Chrome，调用其导出的绘制/创建函数（或遍历创建后的 `CanvasTexture.image` canvas），`canvas.toDataURL('image/png')` 导出原始像素 PNG 存进 `assets/v2/textures/`。运行时直接加载 PNG（Skia 原生解码），贴图像素与参考**逐字节一致（Tier A）**，还大幅缩短启动时程序化绘图画布的时间。低 mips 用引擎 `generateMipmaps` 或离线 box mip（按参考 `LinearMipmapLinear` 规则）。
+   - 导出的 PNG 在构建清单里的预加载/web 打包方式核对 `tools/build-web.cjs` 的资源预加载机制（当前 `island.bin` 等已有加载路径，沿用同一 `FileLoader` / 资源目录机制，避免 CORS 或相对路径踩坑——回归 harness 以仓库根为 cwd 的教训）。
+4. **Barlow Semi Condensed 字体**：
+   - 参考 `index.html` 第 122 行加载 Google Fonts `Barlow+Semi+Condensed:ital,wght@0,500;0,600;0,700;1,500`（SIL OFL 1.1）。4 个字重 TTF + `OFL.txt` 已下载验证于 `temp/refnew/fonts/`（Medium 500 / SemiBold 600 / Bold 700 / MediumItalic 500），批 33 移入 `assets/v2/fonts/` 并带 `OFL.txt`。
+   - 运行时 `Font.registerFont` 当前 **不存在**（已查 `symbols.ts`）。两条路：
+     - **首选 A**：在 Skia 文本胶水面加「从 ByteArray 内存 TTF 注册命名 typeface 供 `TextFormat.font` 使用」的小增强（native 与 web Skia 均已链接 `freetype2`，`SkTypeface::MakeFromData` 即可）。**但注意 `vendor/skia_text_glue.cc` 当前有外部会话未提交改动**，必须等那处改动入库或协调后基于最新文件改，绝不覆盖。
+     - **备选 B（零引擎字体改动、确定性高）**：离线 Chrome 用 `FontFace` API 把 4 个 TTF 加载进页面，在 canvas 用 `600 24px "Barlow Semi Condensed"` 等精确字号把 HUD 所需字符集（ASCII 全字符 + `°` 符号 + 全部固定店名/地标名/路口名中出现的字符集，可枚举收集 `TELEPORT_LOCATIONS`/`NYC_LANDMARKS`/路名表，共几百个字符 × 4 字重）烘成 **BitmapFont 图集 PNG + JSON/二进制度量表（advance、xOff、yOff、w、h）**，HUD 标签用按字距排布的 TextField 替代方案（或直接走我们 `UiApp` 的位图精灵标签）绘制。像素字形与网页 canvas 同源一致，缺点仅是长动态串需拼 glyph——HUD 场景非常适合。
+
+### 6.2 Web 包体积与加载预算
+
+- 当前 `nyc-m36` web 包约 **17.36 MB**。新增静态资产预估：
+  - 新几何/地理紧凑二进制：原始未压缩可能 15–40 MB（外区 11.7 万楼多边形占大头）。**策略**：native 目录直接放未压缩二进制（本地磁盘读取 + `ByteArray` 直接 `uploadFromByteArray` 建 GPU VB，启动零解压）；**web 目录放 zlib wrapper 压缩版**（离线 Node `zlib.deflateSync(level=9)`，运行时 `ByteArray.uncompress()` 原生 zlib 解压一次，避免 `gunzip` 头兼容问题——批 33 用一个小文件实测 `ByteArray.uncompress` 解压 `deflateSync` 字节通过再铺量；若运行时 `uncompress` 要求 `CompressionAlgorithm.ZLIB` 参数则显式传）。
+  - 离线烘焙 PNG 图集（广告、地面、店招、叶片、Barlow 字库）：PNG 本身已压缩，估 3–8 MB；`people.webp` 1.65 MB；`people-v2.bin` 的 zlib 压缩版估 3–5 MB（接近原 `.gz` 3.67 MB 量级）；TTF 或字体图集 0.4–3 MB。
+  - 合计 web 下载量目标控制在 **45 MB 以内**（若超，对外区静态楼多边形做外环共线点抽稀？——**不允许抽稀几何导致不 1:1**！改为更好的实例/模板共享编码：外区大量重复矩形盒楼用「宽×深×高 + 位置 + 朝向 + 材质 ID」实例记录代替重复 4 点多边形，同样的楼外轮廓 100% 一致、字节量骤降；复杂多边形楼再存轮廓索引流——这是无损编码压缩，不是简化几何）。
+  - 加载界面按参考 `loading.js` 显示分阶段进度与 `Compiling scene shaders... X / N batches` 进度，首帧 GPU fence 完成后再揭 loading 幕布（避免先露黑屏/半编译状态）。
+
+### 6.3 授权合规清单（写进 README「数据与第三方授权」小节）
+
+| 资产/代码 | 许可证 | 义务与我们的动作 |
+|---|---|---|
+| `slop-newyork` 参考代码、TSL 公式与几何算法 | MIT（mrdoob） | 移植的算法模块注释注明出处与 commit `3c90d3d`；仓库保留 LICENSE 说明引用 |
+| `three.js` r188 的 TSL 节点算法（GTAO/SSR/Bloom/FSR1/AgX/BRDF/PMREM） | MIT（three.js authors） | 在参考底本目录与 GLSL 片段头附 three.js MIT 许可声明（FSR1 算法本体 AMD 以 MIT 授权） |
+| Rocketbox 行人模型/动画（`people.bin.gz` / `people.webp`） | **双 MIT**：Copyright (c) 2020 Microsoft；Copyright (c) 2026 bassem chagra | `people-LICENSE.txt` 随 native 包与 web 包分发，README 注明来源与修改（离线格式转换） |
+| `Barlow Semi Condensed` 字体 | SIL Open Font License 1.1（Jeremy Tribby / Barlow 项目） | 附 `OFL.txt`；不单独销售字体；字体名保留 |
+| 地理数据：NYC Open Data 建筑与树点、MTA 地铁口、© OpenStreetMap contributors（ODbL，经 Overture Maps `2026-12-16.0`）、USGS 3DEP 1 m LiDAR | NYC Open Data 条款 / MTA 开放数据 / ODbL / Public Domain | README 照参考声明署名：© OpenStreetMap contributors (ODbL)、NYC Open Data、MTA、USGS 3DEP (public domain)，并注明 Overture Maps 快照版本与 SHA-256（参考文件头已给 SHA-256：`building` `796136eb...`，`tower` `bdf30a76...`） |
+
+---
+
+## 7. 性能预算与「Web 必须全画质」攻坚路径
+
+### 7.1 画质锁参数（红线）与等价优化白名单
+
+**红线（任何机器、任何后端都不许偷偷改，除非用户在评审 profiling 报告后显式同意改需求）**：
+- `RENDER_SCALE`（物理像素 `min(0.75, 1/ratio)`）、GTAO `0.375` 与 `samples=16, radius=2.0, DIRECTIONS=3`、GTAO Denoise 的 2 pass（step 1/3）与权重公式；
+- SSR `0.75`、`quality=0.25`（16 粗步）、`binaryRefine`、粗糙度模糊链层数与核、`building-reflections` 的 `STEPS=24 / REFINE=5` 等；
+- 两级联阴影 `2048²×2` 与 PCSS `SEARCH=8 / FILTER=14`；`street-light` 体积分辨率 `128×16×128` 与 `RAYS=48 / STEPS=14` 原射线公式；
+- `LOOKS`、AgX、Bloom 5 级核、FSR1 EASU+RCAS；模型几何精度、LiDAR 高程网格、Rocketbox LOD0 近景模型、商店内景模型。
+
+**允许且鼓励的等价/原生优化白名单**：
+1. **数学等价 pass 合并/消除**：单采样分支 `litScene` 是恒等拷贝 → 不建 `litScene` 中间 RT，forward 背景直接采样 `lighting` 输出（省一次全屏写 + 一次全屏读，像素 bit 级相同）。G-buffer 的 `gNormalSq` 若永不读可在单采样分支把该输出写常量 0（片元器硬件 early-Z 下仍写最小带宽；或直接保留，字节才 1 B/px）。
+2. **完整移植参考自带的 LOD 与 early-out 分支**（这是参考全画质设计的一部分，不是降级）：`tsl-materials` 的远景窗格聚簇 `distantWindowLight`、bump 足迹大于阈值自动淡出（行 3100 `px<0.05`）、GTAO 超出 radius 的样本早退、SSR 非金属像素跳过追踪（`metalnessNode` 门控——参考专门写了非金属不追 SSR！）、PCSS 纯影区跳过 14 次 filter、延迟光照点光按距离平方早退、材质按相机距离分支。这些分支一定要翻进 GLSL，否则「朴素全算」会把 GPU 时间放大几倍。
+3. **实例化与合批**：外区/内城橱窗内景、车辆部件、消防梯、灯杆、树冠统一实例化或静态合并；同材质 G-buffer draw 连续提交减少 `useProgram` / PSO 切换；`scene-culling.js` 的桶划分照参考。
+4. **NSR 提交通道 CPU 开销优化**：profile `_drawShaderMaterial` 每次 draw 的 6 次动态闭包调用（`_fnUseProgram` 等，`NativeShaderRenderer.as` 第 197–204 行）与字典查找。在保持 AGAL/无 native-shader feature 编译面隔离前提下做计划缓存/批内状态缓存（已绑 program 不重复 `useProgram`，同 uniform block 值未变不重复上传 `setUniformBlock`），减少 AS3 每帧 GC 小对象分配（UBO ByteArray、Vector 全部预分配复用）。
+5. **像素读取零回读**：主画面走 Stage3D → Skia GPU 纹理合成；`ASC_GPU_DUMP` 只在测试/截图时调，正式运行每帧绝不 readback。自动曝光用 GPU 1×1 ping-pong 而非 CPU 回读。
+6. **PSO 与着色器预热**：移植 `shader-warmup.js` 在 loading 阶段把用到的 program 在一个 1×1 临时 RT 上各画一次并等待 fence，避免驾驶/转向时首次触发某材质 D3D12 PSO 编译造成 50–300 ms 卡顿（批 32 修好的 D3D12 fence 等待机制保证上传缓冲安全，这里预热的是管线对象编译）。
+7. **遮挡剔除（可选引擎小扩展，纯性能零像素差）**：`occlusion-culling.js` 在参考里是「G-buffer 画完后对每组画一个放大的不可见 bbox 做 GPU occlusion query，`HIDE_AFTER=3` 连续 3 次不可见才隐藏，任何一次可见立即显示，镜头跳变（位移 >15 m 或方向夹角 >0.35 rad）强制全部显示」。若批 52 实测 draw/vertex 负载超预算，再给 `Context3DNative` 补 `beginOcclusionQuery/endOcclusionQuery/pollOcclusionQuery`（D3D12 `D3D12_QUERY_TYPE_OCCLUSION`、WebGL2 `ANY_SAMPLES_PASSED` 都可异步无 stall 实现），常数 `CELL=300` m、`MARGIN=2` m、`HIDE_AFTER=3`、`CUT_DISTANCE=15`、`CUT_COS=cos(0.35)` 原样照抄。因为隐藏只发生在「盒体确实 0 像素可见」时，**像素结果完全不变**（差异仅为 1–3 帧结果延迟造成的轻微多画，不会漏画可见物——除非实现 bug，所以配「隐藏后仍可见」差分监控）。
+
+### 7.2 每 Pass 预算与 RT 显存估算（以 1440×900 窗口、DPR=1 为例）
+
+内部 scene 分辨率：`1080×675`（729k px）；GTAO：`540×338`（182k px）；SSR：`1080×675`；Bloom base `0.35`：`504×315`。
+
+| 阶段 | 目标 GPU 时间（D3D12 / WebGL2，ms） | 主要优化点 |
+|---|---|---|
+| 阴影 2×2048 | 1.2 / 1.8 | `shadowStandIn` 代理楼盒、实例化 casters、近级联外剔除 |
+| G-buffer 6 MRT（1080×675） | 3.0 / 5.0 | 立面 GLSL 距离 early-out、合批实例化、RT 带宽已优化（非全 32F） |
+| GTAO + 2 pass Denoise（540×338） | 0.6 / 1.0 | 0.375 低像素量、`texelFetch` |
+| SSR + 模糊链 + BuildingReflections | 1.5 / 2.6 | 非金属早退（大部分像素非金属直接跳过 SSR trace）、`quality=0.25` 只 16 粗步 |
+| DeferredLighting 全屏 | 1.8 / 3.0 | 点/聚光灯 UBO 距离早退、BRDF 复用局部变量、体光一次三线性查 |
+| Forward `scenePass`（树/水/透明/天穹） | 2.2 / 3.5 | 树叶实例化 + 叶图集 alphaTest（不用高 overdraw 透明排序混大量卡片） |
+| Bloom 5 级 + ColorGrade/AgX + FSR1（EASU+RCAS） | 1.4 / 2.4 | Bloom base 0.35 很小；FSR1 两次全屏半精度 pass |
+| HUD 2D Skia 合成 | 0.8 / 1.5 | 静态图层缓存 BitmapData、地图不整图重绘（沿用批 26 缓存位图机制） |
+| **GPU 合计目标** | **≈ 12.5 / ≈ 20.8**（Web 初值超 16.7 的部分用白名单压：非金属 SSR 早退 + 立面 LOD + NSR 合批/状态缓存把 Web 压到 ≤ 16.7） | CPU 每帧提交 + 模拟预算：D3D12 ≤ 6 ms，Web ≤ 9 ms（p50） |
+
+**显存估算**：G-buffer 六附件 + 深度 = `(8+4+8+4+4+1+4) B/px = 33 B/px × 729k ≈ 24 MB`；lighting RT + scenePass RT + bloomInput/输出等 4 张 RGBA16F ≈ 23 MB；SSR 主 + 模糊链（mip 链合计约 4/3 倍）+ SSR 历史双缓冲 ≈ 35 MB；reflections RT ≈ 6 MB；GTAO + denoise ping-pong ≈ 1.5 MB；Bloom 5 级 H/V 合计 ≈ 5 MB；阴影 2×2048²×4 B = 32 MB；街光/屏幕光图集 ping-pong 4 张 ≈ 8 MB；PMREM + LUT + 噪声/高度/水波表 ≈ 15 MB。**全套离屏 RT 合计约 150 MB**，RTX 4090 D 与桌面浏览器 WebGL2 显存都完全无压力。
+
+**帧率验收门**：native D3D12 与 web（本机 Chrome WebGL2、1440×900、DPR=1）目标 p50 ≤ 16.7 ms（60 fps）、p95 ≤ 20 ms（native）/ ≤ 24 ms（web 攻坚期后收敛到 20 ms）。若某阶段批内 Web 未达 60，**不允许降画质参数过关**，必须把 profiler 分解（各 pass GPU timestamp 或禁用单 pass A/B 差分计时）写进批次记录；若最终证实某平台存在非我们代码可解的 WebGL2 驱动瓶颈（例如浏览器单进程 ANGLE 翻译开销硬上限），出具硬边界证据按 §1.5 交用户裁决，**绝不静默降档冒充达标**。
+
+---
+
+## 8. 批次路线图（批次 33–53，共 21 个大批次 / 6 个里程碑）
+
+执行纪律（沿用并强化仓库规范）：
+- 每批完成三件事：① native `build.sh aot` 编译 + 运行验证 + 本批指定机位 A/B 截图与指标落 `temp/ab/b<批次>/`；② README 追加该批实测记录（计数、p50/p95、A/B PSNR/MAE、剩余差异根因）；③ `threejs-gap.md` 对应批次状态打 ✅ 并同步实际偏差。
+- 引擎改动与 demo 改动**分仓分提交**：as3compiler 引擎改动升阶段与 patch 版本号（严格 CRLF），配 `test/unit` 新单元组与必要 `examples/`，**收尾跑一次全量 `node test.ts` 并把完整输出存 `temp/node-test-full-<批>.log`**（不重复重跑过滤）；`asaot3d` 跑 `apps/nyc-m36/build.sh`、全量旧示例/相关测试与 web 验证。
+- Web 验证节奏：里程碑 M1 结束后每批若改了材质/G-buffer 资源加载，都跑 `EMSDK_HOME=... node tools/build-web.cjs --only nyc-m36 --jobs 1` + `node tools/verify-web.cjs --only nyc-m36 --shots --wait 45000`（注意本机 bash PATH 缺 `ls/cat` 等，调用 emcc 用 `emcc.bat` / `EMSDK_HOME` 路径规则；web 包增大后首帧编译时间变长，验证等待时间按实测调到 90–120 s）。
+- 每批产出同机位 `ref.png | ours.png` 并排对照图供用户审阅；失败或指标退步不隐瞒。
+
+### M1 地基：基线、离线资产、A/B 台架、引擎补丁（批次 33–35）
+
+- **批次 33（✅ 已完成，2027-01-01）：基线 pin 死 + `pack-nyc-v2` 离线数据管线 + 全量贴图烘焙/字体 + A/B 台架 + Web 按需资产通道（编译器阶段 515 / v0.4.497）**
+  - 路线图与离线底本：本路线图 v2 已落到本文件（旧 `c6426ce` 档案在附录 A，旧稿备份 `temp/threejs-gap-c6426ce-backup.md`），README 已加索引；`three@0.188.0` 的 14 个 TSL/GLSL 参考底本 + 三个 LICENSE 已转存版本化目录 `tools/vendor/three-0.188-ref/`（`BloomNode`/`GTAONode`/`SSRNode`/`FSR1Node`/`ReprojectedBeautyNode`/`DenoiseNode`、BRDF/lights/envmap/PMREM GLSL 等），防 `temp/` 清理丢底本。参考 checkout 只读 pin 在 `3c90d3d6d80a60a15c422c9c4e77b3a3501fdad2`，pin 记录 `apps/nyc-m36/ref-pin.json`。
+  - 离线打包器实际路径 `tools/nyc-v2/pack-nyc-v2.mjs` + `tools/nyc-v2/bdf.cjs`：采用自描述大端 **BDF1** 容器（magic `BDF1` + tag 0–10：null/bool/int32/f64/UTF/Array/Object/Vector.int/f32 精确 Vector.Number/f64 Vector.Number）+ zlib `.binz`；Node `decodeBDF` 全量回读 6 个 BDF 容器零尾随字节；AS3 读取器 `src/city/BdfReader.as` 原生端到端冒烟 `SMOKE_BDF_PASS`（本批同时用 `byteOrder` 与只读方式核验）。产物含 `geo-v2.binz`、`towers-v2.binz`、`buildings-v2.binz`（37,353）、`trees-v2.binz`（70,680 棵 `[x,z]` 扁平坐标共 141,360 数）、`park-v2`（LiDAR 46,690 顶点/92,608 三角形等）、`config-v2.binz`、`people-nyp1.binz`（NYP1 小端容器 8,083,716 B，32 模型 × 3 LOD，男女各 9 clips，Rocketbox + rocketbox-threejs MIT）、Barlow 4 TTF + `OFL.txt` + `people-LICENSE`。`manifest-v2.json` **75 个文件** sha256 与 `apps/nyc-m36/assets/nyc/v2/`（gitignored staging）**75/75 完全一致**。
+  - 贴图全集烘焙实际路径 `tools/nyc-v2/bake-all-textures.cjs`：关键修正——**不能只看材质浅属性**（TSL `Fn` 闭包内的 `texture()` 贴图会漏掉），必须枚举 `renderer._textures._tracked` 的 `WeakRef.deref()` 并与全材质遍历取并集；跳过运行时 RT/depth/已单独无损导出的 2 张高度阴影 R16F 图与 1 个 3D 光体后得到 **31 张**（`tex/catalog.json`）：14 张 Canvas PNG（除 `t13` 码头牌 4 行文字抗锯齿 `maxDiff=1` 外全部 `maxDiff=0`）、DataTexture `.bytes.z`（含 `DFG_LUT` 16×16 RG16F `fmt=1030/type=1016`、水波 IFFT 256² RGBA16F 带 9 级自定义 mip、地面 asphalt/concrete/crack 斜率色调图、树图集/法线、landUse/zone、公园 cover 双图）与橱窗 `DataArrayTexture` **512×256×40** sRGB。导出分块用 **1 MB 原始字节/块** CDP 拉取（3 MB 块会触发 CDP 返回超时）。`t23` 水波贴图 `image.data` 与 `mipmap[0]` 重复，GPU mip0 必须从 `mipChain[0].byteOffset = 524288` 读取。
+  - 语义别名表 `tools/nyc-v2/build-tex-aliases.cjs` → `tex/aliases.json`（28 个稳定语义名，并登记进 manifest）：用内容 **FNV-1a** 对拍精确区分同尺寸纹理（`asphalt=t16`、`concrete=t18`、`crack=t29`、公园 cover 层 0 `t25`（road/path/dirt/rock）/ 层 1 `t26`（plaza/meadow/wood/court）），公园 UV 给出数值线性式（`u=0.8211287753+0.0009647853*x`、`v=1.3384952996+0.0002434867*z`）并注明其通道为 **SDF 有符号距离编码**（`d=(texel-0.5)*6` m、阈值 0.5、非简单覆盖率）；橱窗 40 层布局（walls 0..15、window 16..31、floor 32..39 每层上下半各装一对 trade）与 `STOREFRONTS`（`tex/module-data.json`）已写明；早期 13 张预览清单 `tex/identity.json`、`data-arrays.json` 在 manifest 标 `deprecatedSupersededBy` 防误读。
+  - **Web 大资源按需加载（编译器阶段 515 / `as3compiler` v0.4.497）**：`app:/assets/...` 保持 MEMFS 不变；显式 `"./assets/..."` 在 `__EMSCRIPTEN__` 下走浏览器 `fetch()`（`URLLoader` C 分支守卫，`native` 生成 C 条件逐字不变）；`air-app.ts` 支持描述符旁 `preload-excludes.txt` 展开宿主+虚拟 `/**` 排除进 `preload-excludes`；`tools/build-web.cjs` 同步 staging 复制与构建后镜像到 `index.html` 旁目录。顺带根修 Web `as_app_dir()` 返回 `"."` 导致 `new File("app:/...")` 抛 `#2004`（Web 现返回 `"/"`）。浏览器真实冒烟（`as3compiler/temp/b33-web-smoke/run-web-smoke.cjs`）：2,000,123 B 资源排除后 `.data` 仅 51 B，`app:/assets/keep/keep.bin` 正常，`./assets/big/payload.bin` HTTP fetch 长度与校验和精确一致（`WEB_ASSET_SMOKE_PASS`）。nyc-m36 已加 `preload-excludes.txt` 排除 `assets/nyc/v2`。
+  - A/B 台架与基线：`tools/nyc-v2/ab-server.cjs`（磁盘零修改，内存 hook 注入 `window.__ab` 并指向本地 `three-cdn-cache`；`applyShot` 支持固定 `pos/lookPos/fov/near/look/entity`、`setDynamic(false)` 隐藏移动车人但保留信号灯/街具/灯光组）+ `ab-shot.cjs`（`--side ref` 与新增 `--side ours`，逐机位日志与最多 3 次非纯色重试）+ `ab-metrics.cjs`（纯 Node PNG/BMP、MAE/RMSE/PSNR（MAE=0 时编码 99 避免 Infinity）/8×8 luma SSIM/四象限 ROI/非纯色检查、并排图）。参考 24 张基准图已生成并核验：`temp/nyc-v2/ref-baselines/` 下 **16 张 `?msaa=0`（参考原生 `samples=0` 分支）+ 8 张默认 4×MSAA（`samples=4`）**，全部 1440×900、DPR=1、`nonFlatOk=true`；机位固化于 `tools/nyc-v2/ab-baselines.json`（A01–A16 + `msaa4Ids` 8 个）。
+  - 我方 native A/B 入口：`NycM36.as` 启动读 `<exe目录>/NycM36Ab.json`（存在时启用）→ 钉死 `pos/lookPos/fov/near`、`LightPresets` 同名预设，隐藏 HUD、不建右侧 `NycPanelView`，隐藏移动车人并冻结更新，app 内 `stage.nativeWindow.width/height=974/637` 精确产生物理 1440×900 客户区（960×600 逻辑 @1.5× DPI），第 `ASC_GPU_DUMP_AT` 帧回读。**Web 端我方 `LoaderInfo.parameters.ab` 入口尚未接**（M2/M3 首跑 Web A/B 前在批 36/47 补上，不静默记成已完成）。
+  - 起点评分报告已入库 [`docs/ab-starting-score.md`](ab-starting-score.md)：16 机位当前旧前向渲染器对参考 `msaa=0` 基线，起点均值 **MAE 56.727、PSNR 11.429 dB、SSIM 0.3210**（旧材质/旧光照/无延迟管线下的预期起点，午夜机位因旧 `applyLightState` 不刷新天空穹顶贴图等差异显著）。批 33 总自验 `node tools/nyc-v2/selftest.cjs --require-ours` **472 项断言全过**。编译器全量回归（`as3compiler`）示例 366 绿 / 2 环境红（`video-headless` 为并行测试 `.exe` 被锁 `permission denied`、`move-to-trash` 宿主状态）、单元 432 绿 / 3 红（`Yuv420HostManifest`/`StringAccumulator` 既有环境红 + 并行会话未提交 `test/examples.ts` 改动引起的 `AudioPlayer` 钉红；`test/unit/build.ts` `build/` 组唯一红为已知 `Yuv420HostManifest`，`WebAssetDelivery` 通过）。
+- **批次 34：引擎原生通道补丁 E-G1/E-G2/E-G3 + MRT 大数组与 texelFetch 工具链验证（as3compiler 阶段递增）**
+  - 完成 §5.2 的 `mipLevel`、`S3D_MAX_NATIVE_TARGETS` 64 与 LRU 淘汰、`uploadTextureRegion` 原位更新，以及三个后端小改的单测（含 D3D12 mip barrier 与 WebGL2 FBO complete 验证）。
+  - 写一个最小 native 探针示例（`examples/native/` 或复用现有 native-shader 示例目录风格）：验证 ① 6 个 `layout(location=0..5) out vec4` MRT 经 GLSL ES 3.00 → SPIRV-Cross → HLSL 在 D3D12 编译链接并能被 `setRenderTargets` 绑齐；② `uniform` 块内大数组（如 `mat4 m[64]` 或 `vec4 v[256]`）经 `setUniformBlock` 上传后索引正确（std140 步长验证！mat4 每行 16 B 连续、vec4 数组步长 16 B，但 `float`/`vec2` 数组步长也是 16 B 的坑要在注释写明并测试）；③ 顶点着色器内 `texelFetch`（采样 `rgba32f` 纹理不依赖 filter）在 D3D12 与 WebGL2 都能跑通（骨骼纹理路线可行性的最终实证）；④ `D3DCOMPILE_FP_CONTRACT_OFF` 是否传给了 `d3dcompiler`（查 `stage3d_d3d.cc` `s3d_compile_stage`，若未传，评估是否作为 native shader 语义保真旗标补上——与 C 侧 `-ffp-contract=off` 一致）。
+  - 全量 `node test.ts` 一次存日志，升 patch 版本与文档（`docs/zh-cn|en/native-shader.md` 同步 `setRenderTargets` mip 参数与新方法）。
+
+- **批次 35：公共 GLSL 函数库 + 高度表 / 噪声表 / 水波 IFFT 贴图 / PMREM 环境链**
+  - `src/city/NycShaderLib.as`（LF/CRLF 按目录规范定好，保持一致）：包含 `mulberry32`/`prand`（含 `Math.sin(x*12.9898 + ...)*43758.5453` 精度行为说明——GLSL `sin` 对大数参数与 JS 双精度差很大！参考 `tsl-materials.js` 行 100 专门用「wrap 到 `[0,1024)` + Dave Hoskins hash 无 sin」规避 GPU `sin` 精度差，**务必移植它自己的 `hash` 函数而不是拿 AS3 的 `Math.sin` 近似**）、256×256 四通道随机晶格噪声表（用参考同一 PRNG 种子离线生成并导出 RGBA8/RGBA16F PNG/二进制，采样规则按行 108–160 的 texture table 插值写法）、`tableNoiseFine` / `bumpNormal` / GGX 微斜率方差扩粗糙度（行 193 公式）、`packNormalOct/unpackNormalOct`、深度还原与线性化（§3.3，单测钉 3 个平面距离误差）。
+  - 城市高度图：按 `city-light.js` `createHeightMap` 规则（`CELL=4` m，过滤 `maxY>4 && !open && minY<=1` 的 colliders，bounds 外扩 200 m，多边形 ring 点包含扫描栅格化取最高 y——离线 Node 或运行时 CPU 一次性算好，用批 34 `uploadTextureRegion` 上传到 `R32F` 纹理；把栅格化后的 Float32 数组与 Node 参考 `createHeightMap` 输出抽样比对相等）。
+  - 水波 IFFT 贴图（`tsl-materials.js` 行 3107–3190，`fft2DInverse`）：在离线 Node 里直接复用参考同段 JS 跑 `fft2DInverse` 生成 RGBA 半浮点高度/斜率/斜率方差贴图，导出二进制或 float16 raw 文件，上传 RGBA16F 并用 GPU/离线 float box filter 生成完整 mip 链（均值斜率与均方斜率都要正确，LEAN 映射防远景水面闪烁）。
+  - PMREM 环境图管线：按 `PMREMUtils.js`（`roughnessToMip`、`ggxIntegration` 等）与 `PMREMNode.js` 生成 2D 预滤波环境图（`RGBA16F` + mip 链，`mipmapped=true`），输入为批 37 大气天空全屏 pass 渲染的天穹环境图（本批先用固定 `TIME_PRESETS` 天顶/地平线渐变占位测试 PMREM 采样 LOD 正确性，批 37 换正式大气天空，标注中间状态不算降级交付）。
+  - **里程碑 M1 硬门**：离线资产包在 native 和 web 都能加载解析（打印各 section 记录数与 manifest 完全一致）；E-G1..G3 单元测试全过；Web 包重编 `verify-web.cjs` PASS。
+
+### M2 延迟渲染与光影管线（批次 36–40）
+
+- **批次 36：G-buffer 6 MRT + 延迟光照（参考 `samples=1` 分支等价）+ 共享深度 Forward**
+  - 建通用层 `seam/asaot/three/DeferredPipeline.as`（RT 池、`FullscreenPass`、`UboWriter`（预分配 ByteArray 复用、`position` 复位、按 std140 偏移写 `writeFloat`/`writeBytes`，带 endian 处理 `endian = Endian.LITTLE_ENDIAN`））+ 业务层 `src/city/NycDeferred.as`。
+  - 写 3 个标准 G-buffer 测试材质（墙面 PBR、幕墙 PBR、自发光）验证 MRT 输出布局、oct 法线、`sqrt(albedo)`、`gloss.r = 1-roughness` 与 `1/255` 金属度下限、`velocity.a = AO`；把建筑主体（`CityBuilder` 楼壳与屋顶）切换为 G-buffer 材质，车/树/地面/玻璃暂留 forward 叠层（用现有材质改线性 HDR 输出，临时状态在批 41–47 逐域替换，批内 README 明确哪些已进 G-buffer 哪些还在 forward）。
+  - `DeferredLighting` 全屏 FS：按 §3.2 还原 `color/roughness/metalness/normal/ao/emissive/viewPos/viewDir/worldPos`，实现 GGX `BRDF_GGX` + `EnvironmentBRDF`（`dfgLUT` + `computeMultiscattering`）+ `HemisphereLight` + 天光/太阳（本批太阳阴影先接现有 2048 阴影或 PCF 2×2 过渡，批 38 换两级联 PCSS——属管线内替换步骤，不算永久遗留）+ 空气透视雾公式（§4）。天空像素 `alpha=0` 输出 0，背景 pass 全屏拷贝到 `scenePass` 颜色 RT（不 clear depth、共享 `depthTex` 做 depthTest），画 forward 物体。
+  - 最终后期本批先用**简化直通显示（仅 tonemap 预览）**确认 deferred 光路通，批 37 立刻换正式 PostProcessing + FSR1（正式交付在每批末以可运行截图为准，不让简化预览跨两批留存）。
+  - **验收**：6 个 G-buffer 附件各 dump 一张伪彩图人工核对；对参考 `samples=1` 在 S2 `fifthAve` 机位对拍 BRDF/材质基础数值（灰卡材质测试场景）；检查无 feedback loop 警告与 D3D12 debug error。
+
+- **批次 37：大气天空 + PMREM 接入 + 完整 PostProcessing（自动曝光/LOOKS/Bloom/AgX/sRGB）+ FSR1 + Shader 预热**
+  - 移植 `lighting.js` 大气天空着色与 `TIME_PRESETS`（以 `3c90d3d` 源码重新逐值核对替换批 22 旧 `LightPresets`）：天穹作为 forward 最后背景或 `DeferredBackground` 采样 `skyRadiance(dir)` 函数（世界方向由相机逆旋转矩阵与 NDC 计算，含太阳盘/光晕、日月切换与 `skyExposure`）；每次时段或相机大幅变化时更新 PMREM 预滤波环境图（参考 PMREM 更新频率按 `lighting.js` 源码照抄，不自行改低频率）。
+  - 完成 §4 的自动曝光 1×1 ping-pong、`LOOKS` 四档与 2 s `t²(3-2t)` 过渡、5 级 Bloom（base scale `0.35` 物理像素，半径 `0.40`、`smoothWidth=0.30`、5 级 `bloomFactors` 精确核——核权重从 `BloomNode.js` `_separableBlurMaterials` 构造代码逐行提取）、ColorGrade 全链 + AgX + sRGB + FSR1 EASU/RCAS，输出 `setBackBuffer()`。
+  - 实现 `shader-warmup.js` 等价预热与 `loading.js` 界面：加载页显示阶段文案与 `Compiling scene shaders... done / total batches`（先按我们的 program 列表计数，后续可对应参考批次口径），预热画完等 fence 再 `finish()`；`P` 键与时段按钮映射到新 `interface.js` 规则（面板暂时还能切时段，批 49 换正式菜单）。
+  - **验收**：四时段同机位截图并排（`golden/midday/twilight/midnight`），固定机位第 90 帧我方 `adapted` 值与参考值差 `< 3%`；AgX 中性灰单测与饱和色单测 PASS；FSR1 输出边缘无过冲黑边/白边（`RCAS` 限幅断言测试）。
+
+- **批次 38：两级联 PCSS 软阴影 + 远景高度图阴影 `shade` + shadowStandIn 代理**
+  - 按 §4 参数实现 2×2048² `depth32f` 两级联：级联矩阵每帧按 `lighting.js` `SunLight` 分割规则（log/uniform 中点）与相机 near/far 计算、texel-snap 防游动、`extra` 光轴上游偏移防高楼顶部切出、法线偏移 `normalBias=0.05`；`soft-shadows.js` 的 8 样本 blocker search + 14 样本 Vogel filter + IGN 旋转 + `SOFTNESS=0.009` / `MAX_RADIUS=1.2` 完整移植。
+  - 实现 `city-light.js` `shade`（高度图沿 sunDir 步进求「在该高度以下被楼影遮住」的高度阈值，`SHADE_BIAS=1.5`，用 ping-pong FS 分帧 sweep），在延迟光照和 forward 太阳项里按 `FADE_START=0.85` 把级联 far 外阴影无缝切到 `shade`（`CitySunLightNode` 与 `city-light.js` 的相关片段先读全再翻）。
+  - 阴影 caster 按 `scene-culling.js` 的 `shadowStandIn` 代理体规则：大楼/塔用简化盒体代理进远级联，车辆/行人/路灯等近处小件进近级联，替代批 32 粗暴按名字隐藏小件的做法（批 32 那条平面镜 `_skipInReflection` 已随批 40 平面镜退役而永久关闭）。
+  - **验收**：黄昏低太阳角（golden 6° / henge 机位）下高楼长影方向、清晰度与近处灯杆脚下锐利接触影对比参考；测阴影 pass GPU 耗时。
+
+- **批次 39：GTAO + 空间降噪 + 街谷天光/反弹光体 `street-light` + Times Sq 屏幕光体**
+  - 移植 GTAO（`radius=2.0`、`samples=16`、`DIRECTIONS=3`、`0.375` 物理分辨率）与空间 `DenoiseNode`（fast 非时域 2 pass，step 1/3，边缘权重公式逐行按缓存 `DenoiseNode.js`）。
+  - 实现 §4 的 `street-light` 体积图集（`2048×128` RGBA16F ping-pong 两张，`level = sqrt(y/400)*16` 非线性分层、48 射线预生成单位方向表常量数组写进 GLSL/UBO、14 步高度图步进求天空可见度与周围墙/地反弹光，`ALBEDO=[0.36,0.32,0.28]`、`REFLECTED_SKY=0.16`），按 `SLABS=32` 帧轮询更新（相机移动卷绕 toroidal 重映射——参考 wrap-around volume 逻辑按源码实现，保证绕卷边界 texel 重算正确）。延迟光照按 `rendering.js` 原式组合：`AO = contactGTAO * streetLight.visibility`，`IndirectDiffuse` 叠加 `streetLight.bounce * contactGTAO`（同时确认 `lighting.js` 的 `hemiLight` 与 streetLight 是相加还是替代关系——读 `city-light.js` `CitySunLightNode` / `Lighting` 源码核对，不凭感觉叠加双倍环境光导致过曝！写进批次注意项）。
+  - 实现 `createScreenLight` 图集（屏幕彩光，`SCREEN_GAIN=4`、`PATCH=9` m、`SCREEN_REACH=110` m、`SCREEN_LIGHT_PARTS=4` 轮询），广告牌屏幕用批 33 烘焙的图集 LOD 采样算各 patch 平均发光色并投射到周边体素，加入间接漫反射。
+  - **验收**：Times Square 夜景机位（S3 + midnight/twilight）地面与建筑下部染上屏幕彩色光；Bryant Park / 5th Ave 街谷墙面下部与街角的 contact AO 与参考对拍；街谷楼脚不发灰死黑也不泛白。
+
+- **批次 40：SSR（上一帧重投影 + 16 粗步二分精修 + 模糊链）+ 高度图建筑反射 + 多反弹修正**
+  - 实现 `ReprojectedBeauty`（双缓冲上一帧 scenePass 颜色与 velocity 重投影，按源码 `edge` 0.1 衰减与中心像素取整采样）→ `SSR`（16 粗步、`binaryRefine`、`maxDistance=42`、`thickness=0.85`（在线性米制域比对）、`quality=0.25`、`resolutionScale=0.75`）与粗糙度模糊链（用批 34 `mipLevel` 写 mip；模糊采样核与 `lod` 映射按 `SSRNode.js` `blurQuality=1` 源码逐行）。若批 34 的 D3D12 mip subresource 状态在联调仍出问题，启用备选「5 张独立模糊纹理 + 手工粗糙度分层插值函数」（采样层数、每层模糊核不变，属数学等价存储形式，不是降画质，并在注释记录）。
+  - 实现 `building-reflections.js` 全屏 pass：SSR 有效半径内用 SSR，其余在 `DISTANCE=1100` 内沿 24 步几何级数（首步 3 m、增长 1.2）步进 4 m 城市高度图、5 次 refine，计算 `FLOOR=3.8` / `BAY=3` m 假窗墙与太阳照亮面；与 PMREM 环境按粗糙度/距离混合，写入 `reflections` RGBA16F（rgb 反射辐射，a 覆盖权重）。
+  - 在延迟光照和 forward PBR（地面、车漆、玻璃、水面）接入 `sceneReflections` 多反弹补偿公式，按参考修正「GTAO 压暗环境镜面导致水洼只剩 1/4 反射」的问题。
+  - **里程碑 M2 硬门 + 同时退役平面镜 `CityReflection`**：路面湿反射与玻璃反射完全走新反射体系，删除平面镜相机 `render` 遍历，省掉每帧一次整场景镜像绘制；A/B 对拍 5th Ave、Times Square（昼/夜）、Manhattanhenge 反射画面。此时虽然立面还没换新版材质，但整体光照、曝光、Bloom、色调、反射、软阴影、水洼反射已与旧版拉开代差，给用户做一次中期大图汇报。
+
+### M3 材质、地面、橱窗与城市建筑几何（批次 41–44）
+
+- **批次 41：立面公共材质底座与按材质 G-buffer 编译缓存 + 水塔/屋顶细节底座**
+  - 把 §4 `NycShaderLib` 扩展为完整的 `tsl-materials` 工具层（行 1–330：hash42 Dave Hoskins、晶格表 noise 与足迹过滤、bumpNormal、GGX slope variance、楼层/开间几何测量 `fract` 区间覆盖函数 `intervalCoverage`（行 250 `Share of [x-s,x+s] covered by [a,b]`——解析盒滤波抗锯齿函数！这是立面在远景不闪烁的核心工具，务必原样移植，它的公式就是平滑阶跃积分，约 6 行 GLSL！）、`litRooms` 冷暖色分配与 `distantWindowLight` 邻域尺度 cross-fade 聚簇亮窗（行 269–318））。
+  - 打通 `Material` 到 G-buffer 输出的通用材质入口：在 `NativeShaderRenderer` 既有 program 缓存基础上，保证每个立面变体（5 样式 × 若干 seed 特征 —— 参考用 per-vertex 楼 seed 属性，不在片元为每栋楼编一个 program！**这点极其关键**：参考 `tsl-materials` 行 1053 注释「Four hashes that tell one building from the next, worked out per vertex」，楼的随机色/亮度/年代细节由**每顶点属性或 instance 属性传入**，材质 program 每样式只需 1 个，总共十几个 program 而不是上千个！）设计统一的 G-buffer 楼体顶点属性布局（position, normal, uv/wallCoords, `aBldInfo0..3`（楼 hash4 / 开间数 / 楼层高 / 样式 id）—— 可打包进 2–3 个 vec4 attribute，per-vertex 不随实例变）。写单测钉 program 总数上限（如静态立面 program ≤ 24 个），杜绝 program 爆炸触发 D3D12 池上限。
+
+- **批次 42：五种立面逐像素 GLSL 材质重写（视差公寓室内、砖石幕墙、窗框窗台、转角石垛、canyon AO、门洞）**
+  - 按 `tsl-materials.js` 立面段（行 318–1666 以新版实际分函数边界为准）逐函数翻译五个样式与地标 box 立面变体（行 1667 `Axis-aligned landmark boxes`）：玻璃内视差射线在墙面局部空间计算室内盒子（后墙/侧墙/天花/地板的 ray-box 交点）+ 家具/隔板/窗帘轮廓 + 房间灯色温 `warm/cool` 与 `interiorGlow` 时段点亮逻辑 + 窗框/玻璃反光层（Fresnel 混合室内透射与 PMREM/SSR 反射）+ 石材窗台/过梁/腰线凹凸 bump 与自阴影 AO + 转角 1.2 m 石垛与 0.32 m 女儿墙压顶 + 底层入口门洞。
+  - 立面写入 G-buffer 六通道（albedo `sqrt`、normal bump 后法线、roughness/metalness、gOut emissive 夜间亮窗、material AO `velocity.a`），接收两级联 PCSS、GTAO、延迟 SSR/建筑反射与多灯照明（窗后房间的灯作为自发光，不直接当外部点光）。
+  - **验收**：关闭本批对应旧 §4 项（canyon AO、视差室内、远景聚簇亮窗、转角石垛/压顶、地标专属立面材质差异）；对拍 Times Square、5th Ave 仰视（Low-Angle 机位）白天与夜晚，检查立面窗户纵深感与砖缝近景清晰度；若全分辨率复杂视差室内在近景很耗时，按参考源码里自带的距离简化分支（有就逐行移植）优化。
+
+- **批次 43：地面 PBR / 积水 / 铺装草地 + 橱窗内景 `shop-interiors` + 店面构件 + 广告牌与图集材质**
+  - 地面接入离线烘焙 `ground-textures` PNG（albedo/normal/roughness）+ `tsl-materials.js` 行 2119–3577 的铺装六角/方砖缝 mask、人行道板缝与磨损、**积水场（puddle 噪声场、`roadWetness` 整体湿润度、积水处 metalness=水镜面金属度（参考行 3096 `waterMirror().mul(wetFilm())...mul(0.6)` 与 Fresnel F0=0.02 原式）与 roughness≈0、干沥青 GGX roughness、微 bump 法线、`0.05` 像素足迹淡出）**、车道标线磨损纹理（`road-paint.js` 287 行对照重核）；路面 PBR 按参考归属（若参考 `createAsphaltMaterial` 是 MeshPhysical 放 forward 并在 context 里取 `reflections`，就照搬 forward 采样 `reflections` RT + PMREM + GTAO 的公式，与延迟光照结果保持一致）。
+  - 草地按参考 `grass` 材质（双向草叶晶格 canopy + clover/枯黄补丁 + grazing 弱 Fresnel 防草坪偏青公式）。
+  - `shop-interiors.js`（779 行）店堂几何与材质移植：先统计源码里的店型清单与构件 primitive 数，离线或启动生成共享构件几何库（货架、冰柜、桌椅、柜台、吊灯带、橱窗框、门），按 `building-footprints.js` 切出的店面四边形与 `shop` 种子匹配店型，用实例化 `iXform`/`iSize` 或模板合批生成店内 3D 物件（店面地板/天花/背墙 + 内部陈设，深度 4–10 m 按源码）。橱窗玻璃（Fresnel 反射 + 透明透射）放 forward 叠层在店内物件之前（从外往里正确排序：店内物件先画深度测试，玻璃最后按深度测试叠在上面——标准透明画法，玻璃不写深度）。店外 `storefront-details.js`（雨棚、招牌灯箱、门框、台阶、门把手、店外桌椅/报箱等源码项）一并实例化落地。
+  - `billboards.js` + 离线烘焙 `billboard-ads` PNG 图集：时代广场与街头大屏边框、灯泡矩阵（夜里自发光 > 1 触发 Bloom，百老汇竖牌灯泡描边如参考夜景图），屏幕 UV 与发光亮度按源码；为批 39 屏幕光体提供与最终屏幕画面对应的光源（`billboards.update` 换画逻辑同步接入）。
+  - **验收**：百老汇 / Times Square 夜景与白天对拍（参考 `ref-live-times-sq.png` 与 `ref-live-night.png` 对应机位）：橱窗内能清晰看到货架/冷柜/店内灯光与玻璃反光的层次，水洼倒映霓虹，草坪颜色不发青。关闭批 19/31 对应旧商店/广告近似遗留项。
+
+- **批次 44：TOWERS 退台与屋顶、消防梯重做、全量楼群/外区 `boroughs` 与 LiDAR 中央公园地形与小径几何接入**
+  - `CityTowers.as`：读 `towers-v2.bin` 613 条，按 `slabs`（`from/to/overhang/polygon{outer,holes}`）生成精确多边形棱柱退台（上下轮廓带 `overhang` 外扩偏移多边形——多边形外扩按源码对 `overhang` 的处理公式，不是简单缩放中心点！先读 `towers.js`/`buildings.js` 对 `slab.overhang` 的消费代码逐行移植）与 `roofs` 8 种形状（`skillion` 单坡朝 `direction` 下落、`pyramidal/hipped/gabled` 四/双坡、`round` 拱圆顶、`dome` 穹顶、`onion` 洋葱头、`mansard` 孟莎折线顶，高 `rise`、颜色 `color`）三角网格化；材质按 `glass/brick/stone` 分配对应 G-buffer 立面材质并赋源码纹理参数。
+  - `towers.js`（117 行）指定的地标名与 `landmarks.js`（676 行）手工模型分工核对：参考 `landmarks.js` 中保留的手工精细部件（如特定塔尖雕塑、钟面、特殊基座）按其源码保留并换用新 G-buffer/金属材质，与 `TOWERS` 重叠的壳按源码的隐藏集合跳过；删除旧 29 批 11 个近似手工楼的残留重复壳，更新「隐藏调查楼壳」集合与数据表一致。
+  - `fire-escapes.js`（440 行新版）独立为 `FireEscapes.as` 移植并实例化；屋顶水塔三部件与 `building-details.js` 屋顶设备按新版重做并实例化（关闭批 21 旧水塔近似项）；`boroughs.js` 外区建筑与街块按离线 `pack-nyc-v2` 预处理好的分桶实例流全量铺出（11.7 万栋分块 LOD + 视锥剔除），关闭外区立面/LOD 缺失项。
+  - 中央公园 LiDAR 地形（`park-v2.bin` `survey` 高程网格）：按 `park-mesher.js` / `central-park.js` / `park-ground.js` 生成真实起伏地形三角网格、OSM 园路/步道贴合地形高度（不悬空/不穿插，按 `park-fields`/`park-mesher` 高度偏移规则）、水体（用批 35 水波 IFFT 材质）与岩石；`park-landmarks.js`（715 行手摆园内建筑/纪念碑/桥/景点）按坐标全量落地；旧 `CityPark` 手工 1.05 m 台地与 9 片假草坪矩形退役。园路具体层级细节与公园长椅/灯杆若依赖 `street-details` 实例接口，留明确接口给批 44/45 收尾（不跨里程碑欠债，本批必须完成地形+园路+水体+纪念碑主体）。
+  - **验收**：`drone` 高空机位与 `observatory` 86 层机位对拍参考 `ref-live-drone.png`：天际线退台轮廓、斜屋顶群、地标高度与中央公园真实地形水体一致性大幅收敛；统计静态 draw call、实例数、顶点数与 CPU 构建时间；native p50/p95 与 web 回归记录入库。
+
+### M4 树、行人、车辆与直升机重做（批次 45–48）
+
+- **批次 45：树木重做（`trees.js` + `tree-impostors` + 风摆 + 叶片透光 + LOD）**
+  - 按离线解包树点（54,863 棵位置及树种/尺寸属性——核对 `tree-geodata.js` 与 `tree-placements.js` 从 `tree-geodata.bin` 解析字段）生成树种几何 LOD0/1/2：树皮纹圆管主干 + 主枝分叉管（参考枝干规格）+ 叶簇卡簇（叶图集用批 33 烘焙的同源像素图），远景 `tree-impostors.js` 预烘多视角 impostor 图（运行时初始化用正交相机绕 Y 烘 N 视角到 RT 图集，或离线 Node/WebGPU 烘焙 PNG 图集随包发——离线烘焙零运行时开销，优先离线烘）。
+  - 材质：树叶放 forward（参考自定义叶片光照模型），Barré-Brisebois 叶片透光（行 1779–1816 公式）+ GGX 高光 + 阴影贴图 PCF/PCSS 接收 + `alphaTest` 深度裁剪；风摆（主风向 WNW、阵风相位 `gusts`、按高度比例弯曲与横向摆动公式行 1838–1968）写进叶片与枝干 VS；风摆树冠的 G-buffer velocity 按参考忽略自身微动，保持 G-buffer 干净。
+  - **验收**：第五大道街景树列、Bryant Park、Central Park 三机位对拍树冠饱满度与透光感；统计树实例 draw call 数（应远小于树棵数，按参考空间桶/材质实例化合并）；确认树进入两级联阴影与 SSR/反射可见（树不再从反射里被粗暴隐藏，靠 SSR 上一帧历史自然反射树叶！——顺带检查批 32 的平面镜隐藏表是否已全部清理）。
+
+- **批次 46：Rocketbox 骨骼行人 GPU 蒙皮 + 步态/动画混合 + 人群行为与骨骼 Ragdoll**
+  - 新建 `PeopleMesh.as`：解析 `people-v2.bin` LOD0/1/2 顶点与索引（按批 33 记录的真实 header/skin 布局），建 Skinned 专用 VS 输入（position、normal、uv、joints4+weights4）；`people.webp` 以非预乘 RGBA 上传到 sRGB 采样材质（着色器读入后做 sRGB→linear 或按后端纹理格式 sRGB 转换核对，色域规则与参考 `texture.colorSpace = SRGBColorSpace` 一致），alpha 通道作为**染色掩码**按 `pedestrians.js` 的染色公式与 `people` header 平均亮度参数给上衣/裤子染色（每人/每实例通过 instance 属性传衣服两色，实现千人千色穿搭）。
+  - GPU 蒙皮 LBS 公式：先按 `pedestrians.js` 中骨骼矩阵更新公式（bind 矩阵、parent FK、逆 bind 矩阵）算出每骨 `boneMatrix * boneInverse`，通过批 35/34 验证的通道传入：
+    - 阶梯 1（先跑通，1 人 1 draw）：`UboWriter` 每 draw 把可见行人骨骼矩阵写进预分配 ByteArray（`N_bones ≤ 128`，16 KB 上限内）调 `setUniformBlock`；VS 内 `mat4 skin = sum w_k * uBones[idx_k]`（显式 4 次权重乘加展开，避免 GLSL 非恒定索引数组在某些老驱动的动态循环限制）。绑定姿态单测：权重归一、把全部骨骼设为 `bindPose * invBind`（即单位矩阵）时输出顶点与原始 position 最大误差 `< 1e-4`。
+    - 阶梯 2（合批收口，同批必做以保 Web draw call 预算）：用批 34 `uploadTextureRegion` 每帧把全部可见行人的骨骼矩阵原位写进一张 `RGBA32F` 骨骼矩阵纹理（宽 `4*N_bones` 像素，高 `maxVisiblePeds`，1 行 1 像素 1 个 vec4；或用 UBO 大数组按 `instanceID` 索引，若 UBO 64 KB 能装下 `N_peds * N_bones` 矩阵优先 UBO 零纹理 fetch 延迟：64 KB 可容纳 `64 peds × 64 bones × 64B = 256 KB` 不够 64 人，所以用 `RGBA32F` 纹理 + `texelFetch` 最稳，矩阵数不限）。**用 `drawTrianglesInstanced` 一次画完同一 LOD 的所有行人**（instance attribute 传 `pedRow` 行号、衣服染色色、`modelOffset` 偏移矩阵或让骨骼矩阵已在世界/人局部空间表达后由 instance matrix 变换到世界），把可见 100–300 个行人压到 **3 次 draw（每 LOD 一次）**！
+  - `PedAnimator.as`：移植 `gait.js`（160 行）与 `pedestrians.js` 的 clip 采样（`clips` Int16 反量化比例从 header/源码读、关键帧时间插值（四元数 slerp 用归一化 lerp 若参考也是 nlerp——以源码为准）、按父骨链 FK 累乘、`clipBones` 局部偏移合成），动作状态（站立 idle、走 walk、跑 run、交谈、打电话/手势、骑车姿态、玩家第一/第三人称身体动作）与过渡混合。编写 **Node 对拍测试**：把参考 `pedestrians.js`/`gait.js` 的姿态函数提取/驱动在同一 `(clip, time, blend)` 输入下输出每骨 4×4 矩阵，与 AS3 输出（程序打印摘要 hash/矩阵值到 stdout）逐骨比对最大误差 `< 1e-3` —— 用确定性数值钉保证动画姿势与原版一模一样，不靠肉眼看小人走没走顺。
+  - 行为与碰撞升级：`pedestrian-system.js`（1,300 行）/`pedestrian-routes.js`（358 行）/`pedestrian-steering.js`（88 行）与现有 `Crowd/PedNav/PedRoutes` 做 diff 补齐新版差异；`ragdoll.js`（974 行）映射到 Rocketbox 对应骨索引（头部/脊柱/骨盆/四肢，读取参考骨名表），把 `building-collision.js` 的建筑/街具碰撞通道接回 `Ragdoll`（关闭批 24 撞墙跳过 collider 项），撞倒→布娃娃倒地→起身衔接回 `gait` 动画。
+  - 阴影：行人进两级联阴影（蒙皮 VS 同样用于阴影深度 pass 画 shadow depth，用实例化批处理写深度）。**批 24 旧 §4「积木小人、放样几何缺失、行人无影、GPU 骨骼缓冲」全部关闭。**
+  - **验收**：第五大道人行道与时代广场近景对拍：行人比例/服装染色/步态姿势自然且与参考同源；可见 150 人场景 draw call 增量 ≤ 6（3 个 LOD × 主/阴影视情况分别计）；Web 与 native 帧率实测。
+
+- **批次 47：纯代码车辆几何、内饰与车漆重做 + 交通细节与碰撞粒子 + 公交/单车**
+  - `Modelling.as`：完整移植 `modelling.js`（571 行）公共几何原语（横截面多边形 loft、曲线放样、路径扫掠 tube、lathe、倒角、光滑/硬边法线拆点、`merge` 合并与 attribute 生成），单元测试验证生成的顶点数/包围盒/法线单位长度与 JS 输出对拍一致。
+  - `CarModels.as`：按 `car-body.js`（383 行）、`car-models.js`（148）、`car-parts.js`（472）、`car-specs.js`（421）为每个车型离线或初始化构建一次**共享几何模板**（车身壳、车窗玻璃独立子网格、内饰仪表台/座椅/方向盘可见内舱（源码 #43 标题 `inside and out` 明确说车内车外都做了！必须按源码统计内饰部件并建出，第一人称/近景能看见方向盘仪表！）、4 个可独立旋转车轮、后视镜、灯组、牌照框、出租顶灯）。AI 车流按车型分组实例化（每车型静态 body+gloss 实例属性），车轮单独一组实例化（位置随轮轴转动、前轮偏转角随转向变化，每车 4 实例 → 1 个车轮 Instanced draw 画全部车轮！这是参考或等价的高效实例化方式）。
+  - 车漆材质：按 `tsl-materials.js` 行 1770 起 `Glossy vehicle paint` / `createLoftedCarMaterial` 移植 clearcoat 高光 lobe（批 38 BRDF 已支持 `BRDF_GGX_Clearcoat`）+ 金属/珍珠漆 base + 环境 `reflections` + PMREM；玻璃车窗用高 metalness/低 roughness 或 forward 透明反射；门贴/车牌 `7Y48`/`car-decals.js` 用 `assets` 或 canvas 烘焙贴图贴合曲面 UV（不再用平面薄盒贴片，关闭批 25/31 门贴/车牌旧登记项）；出租顶灯发光材质接时段开关并参与 Bloom。AI 车也有车牌/涂装（关闭批 31 无 AI 车牌项）。
+  - `Traffic.as` 对 `traffic.js`（2,607 行）重 diff：车型分配、IDM、路口转弯、红绿灯、FDR/West Side 高速车流（坐标用新 `GEO` 数据补齐）、车-车 SAT 刚体接触推挤/旋转与撞车双闪计时（关闭批 23 车-车 SAT 项）、碰撞火花/烟雾粒子（实例化加色 billboard 粒子，写 `Dynamic` 粒子池，几百实例 1 draw）、车底接触阴影（`gOut` AO 或车底 AO 片——GTAO 现在已在接触处生成阴影，车底额外接触阴影面若参考有则照建）。
+  - `bus.js`（246 行新版）公交几何 + 7 行 LED 路线牌图集与多 livery（关闭批 31 单一 `M15 CITY HALL` 项）；`bicycle.js`（165 行）单车车架管 loft、辐条轮圈、脚踏链条传动转动。
+  - **验收**：追尾默认视角与 Times Square 对拍（重点看玩家出租车比例、后窗弧面、尾灯内构、车牌 `7Y48` 与顶灯、侧面反射天空/楼宇）：用肉眼对比参考 `ref-live-20s.png`，车辆不再像积木盒。记录每帧车辆 draw 总数与 p50/p95。
+
+- **批次 48：直升机重做（含内饰与旋翼模糊）+ 载具动态灯进入延迟光照 UBO**
+  - `helicopter.js`（1,094 行）全量移植几何（机身外壳 loft、有色/透明玻璃罩、座舱仪表台/座椅/操纵杆内饰、尾梁尾桨、滑橇/起落架、机腹灯、涂装 `N360NY` 按源码 decal 位置贴合曲面）与动态部件（主旋翼桨叶转速、旋翼扫掠半透明模糊盘材质：透明度/条纹随旋翼 RPM 与视角变化、旋翼 motion uniform 使 G-buffer velocity 或 forward 不受伪影影响、尾桨同样处理、起飞地面尘雾下洗粒子效果——源码若有下洗粒子/草吹效果逐条对照移植）。直升机放 G-buffer 还是 forward 按源码 `deferMaterials` 归属执行（透明玻璃罩放 forward）。
+  - 动态点/聚光灯系统进延迟光照：从参考 `traffic.js`、`vehicle-lights.js`（79 行）、`street-details.js`、`controllers.js` 读出真实灯池上限与分配规则（车头灯 SpotLight 数量、警车红蓝 PointLight、玩家车灯、直升机探照灯、街面聚簇 Spot/Point），整理为 std140 `LightData` 数组（每灯 3–4 个 `vec4`：位置+range、颜色×intensity+type、方向+cosOuter、cosInner+参数），用 `UboWriter` 打包一次 `setUniformBlock` 上传；延迟光照 FS 循环内实现参考同款 `getPointLightInfo/getSpotLightInfo` 衰减公式（物理平方反比 + cutoff windowing 函数与 cone smoothstep 从 `lights_physical` / three TSL light 节点源码核对后照抄），循环前先按世界距离² > range² 或屏幕包围盒早退。车灯现在真正照亮前方湿沥青与水洼，警车红蓝灯染亮街面与墙，直升机探照灯扫过楼宇。
+  - 顺带处理旧街面聚簇灯（`street-details.js` 的 PointLight/SpotLight 聚簇池）：合并进同一 UBO 灯管理器按距离/重要度池化（池上限 = 参考池实际容量），关闭批 23「车灯不照路面」与旧「约 240 聚簇实灯无 uniform 数组」§4。
+  - **里程碑 M4 硬门**：车辆/行人/树木/直升机四大件全部换为新版模型；晚高峰/夜景车灯照亮湿路对拍通过；native D3D12 在复杂街景（Times Square 夜）保持 60 fps 目标（未达时给出 pass 级 profiling 并按白名单优化）；Web 全画质同步验证通过（`__ascErrors=[]`、帧率与画质参数记录）。
+
+### M5 UI、地图、操控、音频与性能收口（批次 49–52）
+
+- **批次 49：极简默认 HUD + 罗盘地标指针 + Esc 抽屉菜单 + 新版地图图层 + Barlow 字体**
+  - 先用 CDP 在参考页自动导出 UI 规格 JSON（**不靠目测像素**）：抓默认 HUD 每个元素的 `getBoundingClientRect()` 与 `getComputedStyle()`（font-family/size/weight/letter-spacing/color/text-shadow/background/border/border-radius/padding/backdrop-filter/opacity），以及点开 `Esc` 菜单后所有 tab（Map / Vehicle / Time / Camera / Options 或源码实际 tab 名——以 DOM 为准）、所有 `button.choice` 文案与快捷键后缀（`Empire State Building`…、`Golden hour`…、`Walk 1`…）、触屏手刹按钮样式。把这份 JSON 作为本批布局常量表直接生成 AS3 常量。
+  - 实现 `NycMinimalHud.as`（默认唯一显示的 HUD）：
+    - 左上 `60 fps`（字号/字色按 computed style）；
+    - 顶部 `NycCompass.as`：按 `compass.js`（154 行）原算法计算相机朝向罗盘方位字母与刻度游标（白线居中刻度）、地标菱形标记（未选中白菱形、选中/目标琥珀黄菱形如截图 `Times Square` 琥珀色），下方两行标签（名称白字 + 距离琥珀字，距离单位规则按源码：`feet` vs `miles`，如 `950 ft` / `0.4 mi`），地平线式滑入滑出/宽度按源码；
+    - 左下 `getLocationLabel` 路口名（如 `5th Ave & E 37th St`，特殊位置如 `Central Park near 60th St` 格式按参考 `getLocationLabel` 实现逐行 port）；
+    - 底部居中快捷键胶囊（黑半透明圆角背景 + 黄色键名 + 白色动作，文案随模式与菜单开合精确切换，参考 `interface.js` `controlHints` 与 `commonHints` 数组逐字抄）；
+    - 右下大号速度数字 + `mph`（Walk 模式若源码隐藏速度表则不显示）；右上 `☰` 按钮点击开菜单（同时支持 `Esc` 开合；触屏设备显示手刹/控制键——用单点鼠标或 web `TouchEvent` 若运行时有则接，没有则用鼠标 down/up 驱动触屏按钮状态）。
+  - `NycMenuDrawer.as`：按 `interface.js` 复刻 `Esc` 抽屉（标题栏、tab 栏、按钮网格、`.choice` 选中态高亮、底部通用键提示、`notify(...)` 浮动提示如切换相机/时段弹出的提示气泡——参考按键时屏幕中央或顶部短暂浮现提示文字的行为一并移植）。旧右侧大面板默认隐藏（改由调试快捷键或 URL 参数开启，保证开发调试方便且默认 1:1）。
+  - 地图 `NycMap.as` 与步行小地图 `walk-map.js`：接入批 33 `geo-v2` 的全量图层（曼哈顿海岸/上下城轮廓/外区 boroughs 陆地与街网、69 码头、桥、中央公园草坪/园路/水体、plazas、地标琥珀地块），补沿路街名标注（若新版有锚点数据从新版取；若按折线求中心线段几何生成，按 `nyc-map.js` 的算法生成，关闭批 26 地图数据图层与街名标注旧 §4），新增步行模式下的 `walk-map` 视图（按源码挂点位置绘制）。
+  - Barlow 字体按 §6.1 接入（优先内存 TTF Skia 注册小增强，落地前检查 `skia_text_glue.cc` 外部改动已合入；否则离线 Chrome 用 TTF 烘 BitmapFont 字库）。
+  - **验收**：默认画面（不碰任何键）的截图与参考 `ref-live-20s.png` 整体构图并排：大面板消失、罗盘与地标距离对、左下路口名一致、底部提示一致；按 `Esc` 菜单截图与参考菜单截图对比各 tab 与按钮文案；web 键盘 `1/2/3/4`、`5/6/7`、`9`、`V`、`L`/`R`（以新版键位为准）CDP 实测通过。
+
+- **批次 50：新版控制器与相机（Run/Sprint/Jump、手刹漂移、操控手感、相机参数与遮挡拉近）**
+  - `controllers.js`（1,676 行）重写四模式细节：
+    - 步行：默认键位提示从 `W S Run / A D Turn / Shift Sprint / C Walk / Space Jump` 按实际模式状态显示，走路/奔跑/疾跑/慢走速度常量与加速度/减速度、跳跃初速与重力、人物旋转平滑、碰撞体半径与建筑碰撞（`building-collision.js` 一致）、第一人称视角时隐藏自身头部防穿模或按源码处理；
+    - 驾驶：`Space Handbrake` 手刹漂移物理（后轮侧向抓地力下降、横摆阻尼、反打修正、漂移角上限、手刹时刹车灯亮）、`B` 鸣笛（接现有声音）、上下车交互键（按源码）、车辆碰撞对玩家速度回弹与俯仰/侧倾悬挂反馈（关闭批 24/25 悬挂与侧向冲量旧项）；
+    - 骑行：脚踏踩踏/滑行阻力/车把倾斜倾角/弹起特技键（若源码有，从 `interface.js` 提示表核对后实现）；
+    - 飞行：直升机总距/俯仰/偏航/翻滚（键盘 W/S/A/D + 源码辅助键，从 `controlHints` 与 `controllers.js` 提取完整键表），旋翼 RPM 与起飞悬停逻辑，探照灯/航灯控制键。
+  - `cameras.js`：11 个 `CAMERA_PRESETS` 精确 fov（56/60/68/52/48/58/50/52/52/46/50）与 category（`follow` vs `scenic`）；`SPEED_FOV=0.35` / `SPEED_FOV_MAX=14` 动态广角；`NEAR=0.35`、直升机座舱 `COCKPIT_NEAR=0.14`；orbit 灵敏度 `0.0065` / `0.005` 与 pitch clamp `[-0.32,0.68]`、默认 `orbitPitchOffset=0.09`、V/Shift+V 循环预设；`keepInView` 建筑遮挡拉近（`closeness` 与 `entity.position + eyeY` 公式行 179 附近）避免追尾镜头穿墙。
+  - 键位映射全面按 `3c90d3d` `interface.js` 的实际 key handler 重做（**不要沿用批 25 旧键位表**——新版加了 `C Walk`、模式数字键 `1-4`、相机数字键 `5-7`、地点快捷 `8/9/0`、手刹 `Space` 等具体映射以源码 switch 为准）。`web_glue.cc` 键盘已接（阶段 512），数字键、Space、Shift、方向键、Esc 的 preventDefault 行为已就绪，只需在 web 页确认 `Esc` 不被浏览器全屏吞掉（不在全屏则无问题）。
+  - **验收**：键盘逐项 CDP 实测 Walk/C/Shift/Space 步行与跳跃、驾驶 Space 漂移、B 鸣笛、模式 1–4 切换、相机 5–7 切换、Esc 菜单开合；断言 `__ascErrors=[]` 且车辆手刹时横摆角/横向滑移与参考同输入序列数值趋势一致。
+
+- **批次 51：音频重做（新版合成器离线 PCM 库 + 多通道交叉淡化 + 双耳 HRTF 预卷积）**
+  - 用 Node 在本地直接 import/执行参考 `audio-synthesis.js`（534 行）与 `audio-vehicles.js`（640 行）的纯 DSP 合成函数（若其中函数内用 `AudioContext`/`OfflineAudioContext` 节点图，则在无头 Chrome 页面里用 `OfflineAudioContext` 运行参考原始节点图**离线渲染导出精确 PCM Float32 样本**！**这个技巧比手抄 DSP 公式强得多**：`OfflineAudioContext` 是浏览器标准接口，原版的滤波器/增益包络/振荡器图原封不动跑，渲染输出 PCM 字节存成我们打包的音频资源——连引擎/警笛/风声的滤波器频响都与原版一致！）。把需要在连续参数（rpm、油门 load、滑移率）下平滑变化的声源，在参数网格点上用 `OfflineAudioContext` 离线渲染成无缝循环 PCM 数组（例如 rpm 24 个对数/线性档 × load 2 档正弦交叉淡化对；转速变化由两个相邻循环样本 `SoundChannel` 音量交叉淡化或SampleData 回放时连续振幅混合实现；受 `flash.media` 无 playbackRate 限制处，rpm 细档加密到 24–32 档 + 相邻交叉淡化后，人耳听感平滑度远超批 27 的 6 档硬切）。
+  - 地面材质脚步（`audio-footsteps.js`：柏油/混凝土/草地/水洼不同脚步样本集 × 轻重）、发动机启动/换挡瞬态（`load` / gear transient）、小设备池 `{6,1,5}` 与大设备池 `{8,2,8}` 规则（若运行时 SoundChannel 并发上限允许按参考池设置，实测 `flash.media` 声道池上限）接入 `CityAudio.as` / `AudioSynth.as`。
+  - `audio-acoustics.js`（106 行）距离衰减/空气截止：空气高频衰减没法对实时 stream 做滤波时，用「同一声源预烘高频衰减低通版本 PCM + 按距离交叉淡化干声与低通声」模拟 `airCutoff`（两通道音量比随距离算），比只做线性音量衰减更接近原声学效果。`PannerNode` HRTF：若参考用了 HRTF，离线用 `OfflineAudioContext` 的 `PannerNode`（`panningModel='HRTF'`）在 16 个水平方位（±22.5° 间隔）各渲染一段参考白噪/粉噪/发动机特征脉冲响应（HRIR），得到 16 组**双耳立体声 IR**；运行时对主要点声源（发动机/警笛/喇叭）预生成 16 方位卷积后的立体声循环样本，按相对相机方位在相邻 2 个方位的立体声通道间交叉淡化——**用立体声 SoundChannel 就能还原很强的双耳前后/左右方向感**（仍需 pre-check 我们的声音播放是否支持立体声双声道 PCM 不被 downmix 成单声道：批 51 先做立体声播放单测；若 `flash.media` 只放单声道混合或立体声字节解析受限，退化为纯 stereo pan + 距离音量并如实登记进 §9）。
+  - 音效开关键位按新版（默认 `N` 或菜单按钮，键名持久化仅会话内，`localStorage` 进 §9）。
+  - **验收**：各模式切换能听到对应引擎/轮胎/链条/旋翼声，声像随车辆左右移动改变，警笛/脚步/喇叭触发正确无爆音；`N` 静音切换与提示 UI 同步；记录播放声道峰值数无异常爆音。
+
+- **批次 52：场景剔除 / 遮挡查询 / LOD 收口 + Web 全画质性能攻坚**
+  - 对照 `scene-culling.js`（466 行）复核对象层归属（`G_BUFFER_LAYER` / `FORWARD_LAYER` / `DEFERRED_LAYER` / `LIGHTING_LAYER` 等价掩码）与各距离段的细节组开关（街具桶、店面桶、消防梯、空调、檐口、屋顶水塔等按源码距离表逐像素/逐桶切换），消除近处突然弹出或远处画过多小三角的浪费；`scene-culling` 的阴影代理与遮挡集合完整对齐。
+  - 若批内 Web 全画质帧率未达标，按 §7.1 白名单顺序攻坚：① profile 打印各 pass 耗时分解（全屏 pass 数、每 pass draw 数、G-buffer draw 数与三角形数）；② 实例化合批压 draw（橱窗内景/招牌/消防梯/外区小件检查是否有遗漏的非实例化逐个 draw）；③ NSR 状态/uniform block 缓存优化（同材质连续 draw 不重传未变 UBO 与 sampler 状态）；④ 若 draw/vertex 仍超标，给 `Context3DNative` 补 GPU occlusion query（D3D12 `D3D12_QUERY_TYPE_OCCLUSION` + WebGL2 `ANY_SAMPLES_PASSED`），移植 `occlusion-culling.js`（`CELL=300`、`MARGIN=2`、`HIDE_AFTER=3`、`CUT_DISTANCE=15`、`CUT_COS=cos(0.35)`），并写一个 A/B 遮挡正确性测试（先隐藏某组，再瞬移相机到能看到该组的位置，断言同帧或 1 帧内恢复显示且对拍无丢楼）。
+  - 全程画质红线锁死（§7.1），在 A/B 机上复测确认优化前后**静态图 PSNR 不下降 > 0.2 dB / MAE 不上升 > 0.2**（证明优化没有改变画面输出）。
+  - **里程碑 M5 硬门**：默认与菜单 UI 和参考并排难分辨；操控与四模式可用；新版音频可听；Web 全画质帧率数据完整呈报，若仍未到 60 附具体瓶颈与已做等价优化清单（未达标项显式标黄，绝不标 ✅）。
+
+### M6 终验收与发布（批次 53）
+
+- **批次 53：全机位矩阵终验收、旧遗留清单核销、Web 全画质发布与文档收口**
+  - 跑满 §8 的 16 个 A/B 基线用例（全部同时测 native D3D12 与 web Chrome WebGL2 两后端），每个用例记录 Tier A 数值对拍结果、对参考 `samples=1` 的 Tier B 指标、对参考默认 4×MSAA 的 Tier C 指标与 diff 热力图。全部达到 §1.4 阈值（未达标项逐个人工审查根因，若是代码缺陷继续修到达标，若是 §9 已列平台物理硬边界且指标仍达阈值则注明）。
+  - 逐项核对旧 `threejs-gap.md` §4（附录 A）中哪些已经被 33–52 批关闭、哪些仅剩 §9 中的平台项，把已关闭项从活跃差距表移除，旧表保留在附录 A 不动。
+  - 同步 `asaot3d/README.md` gallery 说明、`apps/nyc-m36/README.md`（顶部简介更新为新版本状态，移除「3384 栋中城 / 盒体车 / 480 积木人 / 平面反射 / 右侧大面板」等过时描述，换成新版真实指标与授权声明）、`tools/web-demos.json` 中 `nyc-m36` 卡片 blurb 更新。
+  - 重编并发布 web 全画质包：`build-web.cjs --only nyc-m36` + `verify-web.cjs` + CDP 键盘实测 + 线上 GitHub Pages 增量发布（用基于 `origin/gh-pages` 的增量 worktree 提交方式只推 `nyc-m36/`、`demos.json`、`index.html`，避免全量 304 MB orphan 推送超时；并把增量发布脚本固化成 `tools/publish-web-delta.cjs` 纳入仓库，修掉旧 `publish-web.sh` 的 `\r\r\n` 行尾损坏问题），线上 URL 实测通过。
+
+---
+
+## 9. 固定机位 A/B 基线集（坐标来自 `3c90d3d` 离线解包与 `cameras.js` 源码）
+
+### 9.1 A/B 对齐规程（消除人为噪声，保证比的是实现而不是随机数）
+
+1. **窗口与像素尺寸**：1440×900、DPR = 1（CDP `Emulation.setDeviceMetricsOverride({width:1440, height:900, deviceScaleFactor:1, mobile:false})`）；native 窗口客户区也设为精确 1440×900（用引擎窗口尺寸设置 API/环境变量，启动后打印 back buffer 宽高断言相等）。
+2. **冻结时间与相机**：参考端 A/B 模式接管 `cameraSystem.update` 为固定 `camera.position.copy(pos); camera.up.set(0,1,0); camera.lookAt(look); camera.fov=fov; camera.updateProjectionMatrix(); camera.updateMatrixWorld(true)`，`elapsed` 固定为 `0`（使 scenic `sway/pan/drift` 全为源码在 `elapsed=0` 的值，或者直接由覆盖矩阵忽略 sway）；我方同样直接设相机 position/look/fov 并禁用平滑跟随。
+3. **动态体与随机种子**：A/B 模式下交通车/行人有两种模式，必须注明当前用哪种：
+   - **环境定版模式（默认主指标）**：把玩家/相机放到目标 pose，交通与人群以固定 `mulberry32` 种子从初始加载状态步进固定 `K` 帧（如 `K = 90` 帧、`dt = 1/60`，即模拟 1.5 秒后的车/人位置），参考与我方各自模拟——**注意两边交通 AI 代码在批 47 前不完全一致，车辆位置会有差！** 所以 **M2 阶段（批 36–40）主指标用「清空移动车辆/行人动态体（两边都隐藏车与行人网格）」的纯建筑/地面/光照/反射 A/B**，把动态体差异完全隔离掉；**M3/M4 各模块验收用车/人单独特写机位（近处测试个体固定 spawn 在同一坐标与姿态）+ 满场景视觉对比**；**批 53 终验再跑「含车流人群但允许车辆位置差异」的全景视觉指标**（此时 PSNR 阈值对含车场景适当以背景建筑 ROI + 非车像素掩码 MAE 考核，或按车辆像素掩码剔除后算建筑/路面指标，并在 metrics.json 同时报告全图与掩码后两套数值，绝不只报一个好看的分）。
+   - 这是非常重要的一条诚实方法论：如果车停的位置两边不一样，拿全图 PSNR 评光影管线会得出假结论；**先 mask/移除动态体校准渲染管线，再校准动态体本身**。
+4. **预热与历史收敛**：每个机位切 pose 后连续以固定 `dt = 1/60` 步进 **90 帧**（1.5 秒，足够 `ADAPTATION_TIME = 0.6` s 的指数曝光收敛 99% 以上，且 SSR 上一帧历史早已是同一静态画面），在**第 90 帧之后**抓图。预热开始前把参考 `ssrPass` 噪声 index 复位到固定值（若可经句柄访问则复位，不可访问则两边固定从加载后第 0 帧起走固定步数，保证 frameId 一致）。
+5. **曝光收敛加速与锁定**：参考 `applyPreset` 后 `settling = 3`（第 1 帧 adaptation=0、第 2–3 帧 adaptation=1 直接跳到 target），我方 `LightPresets` / 后处理实现同一 `settling` 逻辑，使前 3 帧行为也一致。
+
+### 9.2 基线机位表（16 个用例）
+
+坐标系与参考完全一致（x 东向沿网格，z 南向，y 向上，单位米；heading=0 朝南 +z，π 朝北 −z）。scenic 机位值是 `cameras.js` 中 `desiredPos` / `desiredLook` 代入 `elapsed=0` 的结果（`chryslerGCT` 的 `sway = cos(0)*2.5 = 2.5` 已计入 x；`drone` 的 `angle = 0 + 0.65`、`alt = 330 + cos(0)*90 = 420` 已代入精确三角函数值，harness 也可直接用源码数值表达式计算后打印）。
+
+| ID | 名称 | pos (x, y, z) | look / 朝向 | fov | 时段 preset | 主要考核内容 | 建议启用里程碑 |
+|---|---|---|---|---|---|---|---|
+| **A01** | 第五大道南向街谷（5th & 42nd 望 ESB） | `(0, 6.5, -20)` | look `(-60, 150, 686)` | 48 | `golden` | 幕墙/砖石立面、玻璃反射、街谷 AO、PMREM 天光、远景雾 | M2 起 |
+| **A02** | 时代广场十字路（Duffy Sq 望 One Times Sq） | `(-603, 5.5, -290)` | look `(-566, 40, -40)` | 58 | `golden` | 广告牌 `billboard-ads`、橱窗内景、玻璃幕墙、红绿灯与街具 | M2/M3 |
+| **A03** | 时代广场夜景（同 A02 位置） | `(-603, 5.5, -290)` | look `(-566, 40, -40)` | 58 | `midnight` | 自发光 Bloom、屏幕彩光 3D 体染地、湿路积水 SSR/建筑反射、车灯 UBO、灯泡框 | M2–M4 |
+| **A04** | 时代广场 Blue hour（同 A02 位置） | `(-603, 5.5, -290)` | look `(-566, 40, -40)` | 58 | `twilight` | twilight `LOOKS`（exposure 1.06, key 0.06, bloom 0.28/th 1.05）与天空过渡 | M2 |
+| **A05** | 克莱斯勒 + GCT 街角（Park & 42nd） | `(302.5, 9.5, 95)` | look `(470, 120, -50)` | 50 | `golden` | 地标退台与 Chrysler 王冠材质、Park Ave 街谷透视、 taxi/车阵 | M3 |
+| **A06** | ESB 86 层观景台俯瞰 | `(-58, 322, 660)` | look `(420, 150, -200)` | 52 | `midday` | Midday `LOOKS`（exposure 0.42, th 1.35, bloom 0.18）防过曝、城市屋顶/退台 LOD、远景 aerial fog | M3 |
+| **A07** | Bryant Park 草坪望 NYPL | `(-259.5, 3.17, 83.5)`（lawn 初值推算，批 33 用参考 `__ab` 读回实际 `lawn` 后固化） | look `(125.8, 70, 23.5)`（随 lawn 同步校正） | 52 | `golden` | 草地 canopy 防青 Fresnel、长椅/树池/地铁口、人群模型、树木透光 | M3/M4 |
+| **A08** | 中央公园南端树冠望 Pond | `(-70, 26, -1425)` | look `(-250, 6.5, -1690)` | 52 | `golden` | LiDAR 地形起伏、水体 IFFT 波纹与反射、树冠层次、园路贴合 | M4 |
+| **A09** | 东河上空望 FDR / Queensboro / 天际线 | `(1640, 60, 60)` | look `(150, 150, -150)` | 46 | `golden` | 水面波纹/太阳高光、桥几何、外区建筑与树 impostor、长距雾 | M4 |
+| **A10** | 高空无人机鸟瞰 Midtown | `(633.1803, 420, 685.7342)`（精确值由脚本算 `cos(0.65)*720+60`、`sin(0.65)*720+250`） | look `(60, 160, 250)` | 50 | `midday` | 全岛天际线退台/斜屋顶/塔冠完整度（对标 `ref-live-drone.png`） | M3/M4 |
+| **A11** | 默认开局追尾玩家出租车（对标 `ref-live-20s.png`） | 由参考开局 spawn 实测后锁定（街牌实测 `5th Ave & E 37th St`；出生点 `empire` 落点 `x=3.70, z=477.00, heading=0`） | 参考 chase 相机在 `heading=0` 追尾位（`CAMERA_PRESETS.chase` fov 56 与 offset 公式，harness 落死后打印实际 pos/look 写死进配置） | 56 | `golden` | 玩家出租圆润车身、clearcoat 车漆、`7Y48` 车牌、顶灯、路面标线与沥青纹理、极简 HUD + 罗盘 | M4/M5 |
+| **A12** | Times Square 低机位广角看车与人（传送 `timessq` 落点） | 落点 `(-581.50, 0, -324.10)`，`heading = 0`（harness 落死后记录 chase/low-angle 相机精确 pos/look 并锁死） | 固定 chase 机位（Low angle `action` fov 60 对照另存） | 56（另跑 60） | `golden` | 车辆侧面轮廓与后视镜、行人 Rocketbox 比例/步态/染色、斑马线与橱窗深度 | M4/M5 |
+| **A13** | Manhattanhenge 34 街正对落日（`henge` 传送） | `(233.10, 0, 636.90)`，`heading = -π/2` | 锁定 chase 相机 pos/look（朝西落日在街尽头） | 56 | `golden` | 金色大道落日、长影穿透街谷、大气 Mie 相函数雾前向散射光晕、PCSS 远影 | M2/M3 |
+| **A14** | One World Trade Center 仰望（`owtc` 传送） | `(-305.7, 0, 5210)`，`heading = 1.152572`（`atan2(101.7, 45.2)`） | 锁定 chase 相机 pos/look | 56 | `midday` | 下城 WTC 塔冠、玻璃幕墙反射天空与周边楼、广角畸变 | M3 |
+| **A15** | 直升机驾驶舱视角（`pov` 机位） | 直升机定点悬停于 `(0, 120, 200)`（A/B 固定玩家直升机坐标，朝向正南） | 第一人称 cockpit 相机（`CAMERA_PRESETS.pov` fov 68，`COCKPIT_NEAR=0.14`） | 68 | `golden` | 座舱内饰、玻璃反射、旋翼扫掠盘与运动模糊、总距控制后的视场稳定 | M4 |
+| **A16** | 夜间平视同向 `twilight` 第五大道 | `(0, 6.5, -20)` | look `(-60, 150, 686)` | 48 | `twilight` | 傍晚路灯/招牌亮起时刻（源码 `shop signs ... come on with the evening` 阈值规则）、室内亮窗 warmth 分布 | M3 |
+
+`A11`/`A12`/`A13`/`A14` 四个追尾/落点机位的精确最终 `pos/look` 在批 33 台架搭好后从参考 `camera.position` / `cameraSystem.currentLookAt` 读取一次并**硬编码进 `ab-baselines.json`**（之后回归不再实时求参考相机，直接读固化坐标，避免参考控制器细微改动导致坐标漂移）。上表给出的是计算起点与精确的 `heading`/fov/seed 落点参数。
+
+---
+
+## 10. v2 遗留登记表（只收真正平台/物理限制项；每批关闭旧项从这里同步）
+
+以下项目在立项时就明确难以或不可能达到 bit 级一致，给出缓解方案与影响范围；**除此之外，凡因「我们还没写 / 嫌麻烦」未做的功能一律不准进本表**，只能写进批次计划未完成项或 §9 未完成状态，防借「平台限制」之名行降级之实。
+
+| 项 | 平台 / 物理原因 | 缓解措施（已纳入批次） | 残余差异 |
+|---|---|---|---|
+| 4×MSAA 子样本逐一 `load(coord, i)` 与平面斜率延展合成 | D3D12 后端 `setRenderTargetSamples` 未实现（返回 0）；WebGL2 GLSL ES 3.00 无 `sampler2DMS` | P1 用参考原生 `samples=1` 分支 + FSR1 EASU 边缘重建；P2 有指标依据时可上 1.5×（2×2）SSAA | 几何亚像素轮廓边缘与参考 4×MSAA 非逐像素相同（静态指标仍须达 §1.4 Tier C 阈值） |
+| SSR 上一帧历史重投影与噪声相位的瞬态差异 | 时域历史缓冲内容依赖过去帧轨迹；`hash`/IGN 对屏幕坐标与帧号极敏感 | 固定步进 90 帧 + 复位噪声计数器使静态 A/B 收敛一致；自由运行中保持公式一致 | 相机急转/遮挡刚露出的前 1–3 帧反射边缘过渡可能有轻微颗粒/历史差，稳定画面收敛 |
+| HLSL `d3dcompiler` / Tint WGSL 浮点收缩与导数微差 | 两家编译器指令选择、FMA 收缩、`sin/cos/pow` 近似与 `fwidth` 四边形差分不完全相同 | 核查并尽量开启 HLSL `D3DCOMPILE_FP_CONTRACT_OFF`（批 34）；噪声用参考的 256² 表晶格而非大数 `sin` | 局部像素亮度差通常在 ±1/255 量级，统计 PSNR 达 Tier B/C，但无法全图 bit=0 |
+| 跨会话 `localStorage` 玩家位置/相机/声音开关持久化（`savePlayerState` 每 5 s） | AS3 运行时无 Web `localStorage` / `SharedObject` 落盘内建 | 会话内状态保留完整；若后续补 `SharedObject` 落盘（或 web `EM_JS` 存储胶水扩展）可再接通 | 关闭重开应用不恢复上次停车位置与声音开关（不影响同一次会话任何视觉与操控） |
+| `AudioWorklet` 实时连续波形变调 / 卷积混响自动化 | `flash.media` `SoundChannel` 无 `playbackRate`、无实时滤波节点、无 worklet | `OfflineAudioContext` 离线渲染参考原节点图的 PCM 库 + 多档相邻交叉淡化 + 低通预烘版距离淡化 + 16 方位 HRTF 预卷积立体声样本（若立体声 PCM 通道验证通过） | 引擎极速拉转速时音色过渡为近似连续而非物理波形逐周期连续；混响/多普勒为预烘近似，听感接近但波形非逐样本一致 |
+| 实体手柄 `Gamepad` 输入与多点触控 `pinch` 捏合 | 当前 AS3 绑定层无 Gamepad 轴事件与多点触控 identifier 事件（web 触屏可后续接 `TouchEvent`） | 键盘鼠标全量对齐；屏幕触控手刹/按键支持鼠标点击与单点触控（若运行时有 TouchEvent 则直接接） | 实体手柄摇杆与双指捏合缩放默认不可用（列入后续可选平台增强，不阻塞视觉与键鼠 100%） |
+| 参考站未来继续更新（超过 `3c90d3d` 的新提交） | 线上仓库活跃，主分支随时会变 | 本项目钉死 `3c90d3d` 作为「几乎 100% 对齐」的固定目标并交付；之后如需追新版，另开 diff `3c90d3d..<new>` 的小批增量对齐 | 线上网站将来若更新到更新 commit，我们的目标版本仍是 `3c90d3d`，不静默跟漂 |
+
+---
+
+## 11. 风险登记与预案（实施前已知的高危点）
+
+| 风险 | 触发信号 | 预案 |
+|---|---|---|
+| **G-buffer / 延迟材质 TSL 体量巨大（4,037 行 `tsl-materials.js`）**，逐行人工翻译易漏分支或写错坐标系 | 某样式窗户朝向不对、45° 转角墙法线翻轴、砖缝比例拉伸 | 严格按 `tsl-materials.js` 的 `facadeFrame`（行 322 注释专门解决世界/视图法线往返导致 45° 主墙轴跳变）与 UV 米制坐标函数翻；每样式先过 `samples=1` G-buffer albedo/normal 单独对拍，再开光照，不跳步。可分 2 个批次内部子阶段（42a 砖石两样式、42b 幕墙三样式）在同一批次内分段验收 |
+| **WebGL2 复杂 GLSL FS 编译超时或指令数/寄存器溢出** | Chrome shader 编译失败 `getProgramInfoLog` 报错，或单 FS 编译 10 s+ | 按样式拆 program（每样式独立 program 而非一个巨型 switch uber-shader）；关闭不必要的材质宏分支排列组合（不用三.js 那种材质变体爆炸，我们 5 样式 + 少量 flag 控制在 ~24 个 program 内）；复杂循环用固定上界 `for` 方便展开 |
+| **首屏与换机位卡顿 / shader PSO 编译卡顿** | 首次看到某立面或下雨湿路时帧时间飙到 300 ms | `shader-warmup.js` 等价预热 + 加载期 1×1 离屏预热全部 program（含阴影 VS、G-buffer FS、forward FS、后期 FS 全套变体），等 fence 完成再放行（参考 611 批预热就是这么做的） |
+| **D3D12 MRT / 多附件 / 浮点深度 FBO 兼容或状态残留** | FBO incomplete 打印、画面黑、深度意外关闭 | `DeferredPipeline` 集中管理 pass 状态：每 pass 显式设 viewport/scissor、depthTest/depthWrite/blend/cull、清屏目标；`setBackBuffer` 后恢复主 pass 状态（用单测先验证后端切换目标时这些状态是否自动重置——**若后端 `s3d_native_set_targets` 不自动重置 viewport 到目标尺寸，批 34 顺手在后端 `s3d_native_set_targets` 里把 viewport 设为目标尺寸**，这是后端该做的合理职责，避免上层每次手动算）。批 34 单测覆盖此点 |
+| **UBO std140 布局手写错位** | 灯颜色全乱、骨骼位置爆炸 | `UboWriter` 提供 `mat4`/`vec4`/`vec3`（强制按 16 B 对齐，不写裸 float 连排，数组只用 `vec4`/`mat4` 元素——把 `float` 参数打包进 `vec4` 分量里传递，**彻底绕开 std140 float 数组 16 B 步长坑**），配矩阵/向量已知图案上传回读单元测试 |
+| **像素吞吐与 draw call 在 Web 端放大** | Web 帧率远低于 native 而同画质参数未变 | 按 §7 白名单逐项 profile 归因（区分是 CPU 提交瓶颈还是 GPU fragment 瓶颈：把全屏 pass 画到 1/4 大小对比耗时比例——若大幅变快是 GPU fill 瓶颈，若几乎不变是 CPU draw/uniform 瓶颈），只对对应层做等价优化 |
+| **并行会话修改冲突** | 工作区出现非本批的 `M` 文件（当前已知 `as3compiler` 的 `test/unit/display.ts` 与 `vendor/skia_text_glue.cc`） | 每批开工先 `git status` 记录现场，提交只按文件清单显式 `git add`；不跑 `git checkout .` / `git reset --hard` / `git stash` 清理他人改动；`publish-web` 前检查 `site/` 是否含其他 demo 的并行更新，增量发布只替换 `nyc-m36/` 等本 demo 文件 |
+
+---
+
+# 附录 A：旧基线 c6426ce 差距档案与批次 1–32 执行记录（历史归档，不再作为对齐目标）
+
+> 以下原样保留自 v1 版 `threejs-gap.md`（基线 `c6426ce`），其中的「1./2./3./4.」编号属于旧文档，与上文 v2 章节无关。旧 §4 表里部分「不可实现」原因已被后续引擎能力（std140 UBO `setUniformBlock`、6 通道 MRT、可采样深度、Web 键盘通道阶段 512 等）与 v2 计划推翻，请以 v2 正文 §4、§5、§8、§10 为准。
 
 ## 1. 差距总览
 

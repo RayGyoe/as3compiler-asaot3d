@@ -201,6 +201,21 @@ function stageApp(dir) {
     const r = copyAsset(ref, demo.abs, stage);
     if (r.copied) copied.push(ref);
   }
+  // Optional per-app list of asset paths that are served beside index.html over
+  // HTTP instead of being packed into the wasm FS .data image (the compiler's
+  // --air-app also reads stage/preload-excludes.txt into preload-excludes).
+  const exFile = path.join(demo.abs, 'preload-excludes.txt');
+  if (fs.existsSync(exFile)) {
+    fs.copyFileSync(exFile, path.join(stage, 'preload-excludes.txt'));
+    for (const raw of fs.readFileSync(exFile, 'utf8').split(/\r?\n/)) {
+      const item = raw.trim();
+      if (!item || item.startsWith('#') || item.includes('*')) continue;
+      const rel = item.replace(/^assets\//, '');
+      const r = copyAsset('assets/' + rel, demo.abs, stage);
+      if (r.copied) copied.push('assets/' + rel);
+      else console.log('build-web: preload-excludes entry not found for staging: ' + item);
+    }
+  }
   return { demo, stage, refs, copied };
 }
 
@@ -269,6 +284,20 @@ function buildOne(dir, meta) {
   for (const ext of ['.c', '.o']) {
     const p = outBase + ext;
     if (fs.existsSync(p)) fs.rmSync(p);
+  }
+  // Mirror preload-excluded assets beside index.html so URLLoader("./assets/...")
+  // (fetched via browser fetch() relative to the document URL) finds them.
+  const exStageFile = path.join(staged.stage, 'preload-excludes.txt');
+  if (fs.existsSync(exStageFile)) {
+    for (const raw of fs.readFileSync(exStageFile, 'utf8').split(/\r?\n/)) {
+      const item = raw.trim();
+      if (!item || item.startsWith('#')) continue;
+      const from = path.join(staged.stage, item);
+      if (!fs.existsSync(from)) throw new Error('preload-excludes entry not staged: ' + item);
+      const to = path.join(path.dirname(outBase), item);
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.cpSync(from, to, { recursive: true });
+    }
   }
   // Fonts: the page's FONT_URLS list is the one thing this tool edits in generated
   // output, and it has to. A browser has no system fonts, so every TextField (the
