@@ -283,7 +283,6 @@ FSR1 映射说明：已核实 `FSR1Node.js`（481 行）不是内嵌 GLSL 字符
 
 > **批 34 落地状态（2027-01-01，编译器阶段 516 / v0.4.498）**：**E-G1、E-G2、E-G3、E-G5 已在后端实现并在 D3D12 与浏览器 WebGL2 双端实测通过**（见批 34 路线条目）；`D3DCOMPILE_FP_CONTRACT_OFF` 已传。工具链三项验证（6 路 MRT、`layout(std140)` 的 `vec4[8]`/`mat4[4]` 经 `setUniformBlock` 步长、顶点 `texelFetch` 采样 `rgba32f` 骨骼纹理配合 `uploadTextureRegion` 部分更新）全部通过。**E-G4（全屏三角形共享 IBO/Mesh）与 E-G6（`samples=1` 延迟主路径）**按设计属于渲染器架构层、不改后端 API，随批 36/批 47 延迟管线落地；`SkeletonMatrix` 约定 UBO 仅用 `vec4`/`mat4` 数组（GLSL ES 在 `layout(std140)` 下数组步长恒为 16B，写 `float`/`vec2` 标量数组会踩步长假象）。
 
-
 | 编号 | 源码实证的问题 | 后果（不修会怎样） | 补丁设计（as3compiler 内闭环） | 验收钉 |
 |---|---|---|---|---|
 | **E-G1** | `stage3d_webgl.cc` `S3D_MAX_NATIVE_TARGETS` 只有 **8**，且池满时 `s3d_native_target_create` 直接拿 `nativeTargets[0]` 并 **`glDeleteFramebuffers` 删掉它的 FBO** 再复用槽位 | 我们同时存活 > 20 组不同 (colors[], depth) 组合，每帧反复回收删建 FBO，掉帧且可能删到仍在用的 FBO | 把 `S3D_MAX_NATIVE_TARGETS` 提到 **64**；满池时按「本帧未使用的 LRU」淘汰（或动态扩表），严禁盲删 slot 0 | 单测建 32 组不同颜色/深度组合交替 setRenderTargets 32 帧，FBO 创建计数不持续增长、无黑帧 |
@@ -437,12 +436,38 @@ FSR1 映射说明：已核实 `FSR1Node.js`（481 行）不是内嵌 GLSL 字符
 
 ### M2 延迟渲染与光影管线（批次 36–40）
 
-- **批次 36：G-buffer 6 MRT + 延迟光照（参考 `samples=1` 分支等价）+ 共享深度 Forward**
+- **批次 36（✅ 已完成，2027-01-01；引擎 `NycDeferred` + 编译器 v0.4.500 后端根修）：G-buffer 6 MRT + 延迟光照（参考 `samples<=1` 分支等价）+ 共享深度 Forward**
   - 建通用层 `seam/asaot/three/DeferredPipeline.as`（RT 池、`FullscreenPass`、`UboWriter`（预分配 ByteArray 复用、`position` 复位、按 std140 偏移写 `writeFloat`/`writeBytes`，带 endian 处理 `endian = Endian.LITTLE_ENDIAN`））+ 业务层 `src/city/NycDeferred.as`。
   - 写 3 个标准 G-buffer 测试材质（墙面 PBR、幕墙 PBR、自发光）验证 MRT 输出布局、oct 法线、`sqrt(albedo)`、`gloss.r = 1-roughness` 与 `1/255` 金属度下限、`velocity.a = AO`；把建筑主体（`CityBuilder` 楼壳与屋顶）切换为 G-buffer 材质，车/树/地面/玻璃暂留 forward 叠层（用现有材质改线性 HDR 输出，临时状态在批 41–47 逐域替换，批内 README 明确哪些已进 G-buffer 哪些还在 forward）。
   - `DeferredLighting` 全屏 FS：按 §3.2 还原 `color/roughness/metalness/normal/ao/emissive/viewPos/viewDir/worldPos`，实现 GGX `BRDF_GGX` + `EnvironmentBRDF`（`dfgLUT` + `computeMultiscattering`）+ `HemisphereLight` + 天光/太阳（本批太阳阴影先接现有 2048 阴影或 PCF 2×2 过渡，批 38 换两级联 PCSS——属管线内替换步骤，不算永久遗留）+ 空气透视雾公式（§4）。天空像素 `alpha=0` 输出 0，背景 pass 全屏拷贝到 `scenePass` 颜色 RT（不 clear depth、共享 `depthTex` 做 depthTest），画 forward 物体。
   - 最终后期本批先用**简化直通显示（仅 tonemap 预览）**确认 deferred 光路通，批 37 立刻换正式 PostProcessing + FSR1（正式交付在每批末以可运行截图为准，不让简化预览跨两批留存）。
   - **验收**：6 个 G-buffer 附件各 dump 一张伪彩图人工核对；对参考 `samples=1` 在 S2 `fifthAve` 机位对拍 BRDF/材质基础数值（灰卡材质测试场景）；检查无 feedback loop 警告与 D3D12 debug error。
+  - **批次 36 完成记录与实测证据**（实际落地结构与原规划的一处显式调整：只新增一个消费方时不做投机抽象，RT/全屏 pass/材质/G-buffer/光照/Forward 全部收敛在 `src/city/NycDeferred.as` 内聚实现，未单独拆 `seam/.../DeferredPipeline.as`；引擎侧公共增量只有 `NativeShaderRenderer.setDrawCamera(camera)`，供离屏 `drawNative` 的 auto uniform `modelViewMatrix` 等使用调用方相机而非主相机）：
+    - **G-buffer 6 MRT 与参考 `createGBufferMRT` 逐字段一致**（`NycDeferred.GBUFFER_FS` + `FS_GB_CLEAR`）：0 `gOut`=`(emissive, 1)`（`rgbaHalfFloat`），1 `gNormal`=`oct(normalView)`（`rg16f`），2 `gVelocity`=`(0, 0, -vViewPos.z, AO=1)`（`rgbaHalfFloat`，`.z` 存正的米制视深），3 `gSurface`=`(sqrt(albedo), 0)`（`bgra`，清屏全附件 `a=1` 且首附件清 0，故覆盖 `coverage = 1 - surface.a`，与参考 `forMaterial` 的「alpha=1 处无需打光」注释完全对应），4 `gGloss`=`(1-rough, metal>0?max(metal,1/255):0)`（`bgra` 保持 RGBA8 8bit 量化），5 `gNormalSq`=`dot(oct,oct)*0.5`（`r8`）。光照端从共享 `depth32f` 经 `viewPosFromDepthZ(vUV, d, uProjInv, uNdcZ)` 还原米制视深与 `viewDir`，实现 r188 GGX + `sampleDfgLut`/`computeMultiscattering` 多次散射 + `NycShaderLib.PMREM_ATLAS` IBL + 半球光 + 太阳直射与高度气雾/HG `g=0.7` + 现有阴影 PCF；`gNormal`/`gGloss`/`gSurface` 用 `NEAREST` 采样防跨物插值。
+    - **两后端统一像素方向与光栅口径**：① 实测 `Context3DNative` 离屏 RT 被 `textureLod` 采样时 **D3D12 与 WebGL2 都是 `v=0` 对应首行**，而全屏大三角 `vUV` 是自底向上 NDC 坐标，因此 G-buffer 光照 / Forward 拷贝 / present 统一 `suv = (vUV.x, 1-vUV.y)`（`uUVFlip` 恒 1），而深度重建 `viewPosFromDepthZ` 的 NDC `y` 仍需与纹理 UV 区分（探针重雾像素在 D3D12 与 WebGL2 都得到同一 hex `0x531c11`，证明双端位置/距离一致）；② 本引擎 Stage3D 光栅正面为 CW 而 three.js 几何为 CCW，G-buffer/Forward 的 cull 一律调用引擎权威 `AGALRenderer.cullingFor(side)`（FrontSide→`"front"`、BackSide→`"back"`、DoubleSide→`"none"`），清屏与全屏 pass 恒 `setCulling("none")` + `setDepthTest(false,"always")` 且**不写深度**（修前 `gbClearMat` 写深度把共享深度清成 z=0 导致全城被挡）。
+    - **分类与开关**：镜像 `ShaderMaterial` 且具 `uRoughness`/`uHasMap`/`uColor`、不透明且 `depthWrite` 者进 G-buffer；地面/沥青/树/水/岛层等按材质或网格名及无这些 uniform、透明、`userData.shadowProxy/occlusionQuery` 者进 Forward（Forward 按 `renderOrder`+视距排序，用源材质或 unlit 回退材质叠加在已拷 `lightingColor` 的 `sceneColor` 上、共享 `depthTex` 只测不写/按源 `depthWrite`）。开关：`F8` 键边沿切换 `deferredEnabled`；A/B 配置 `NycM36Ab.json` 支持 `"deferred":false`（`NycTables` 未加载完成前自动回退旧前向，`onCityData` 内初始化与每帧 `render` 均有 try/catch 保护，不会静默中断城市后续加载）。
+    - **顺带根修两个 D3D12 原生后端缺陷**（`as3compiler` v0.4.500，非 demo 绕行）：① `s3d_write_srv` 对深度纹理直接拿 DSV 格式（`D32_FLOAT` 等）建 SRV 报 `E_INVALIDARG` 致深度 SRV 为空，现对 `isDepth` 资源覆写为兼容的 `R32_FLOAT`/`R16_UNORM`/`R24_UNORM_X8_TYPELESS`；② native `setRenderTargets`（MRT）下 `clear()` 只清第 0 路附件（其余 5 路在天空像素残留 `surface.a` 不清为 1），现对全部 `nativeColors[0..nativeNColor-1]` 在 `drawMip` 逐一 `ClearRenderTargetView`。单测 `native-shader/depth-srv-mrt-clear` 新增，`native-shader` 组 11/11 全绿；全量 `node test.ts` 无 `native-shader` 失败（仅既有 `StringAccumulator` 等并行红项，日志 `as3compiler/temp/b36-full-test.log`）。
+    - **双端 GPU 探针与回归证据**（新探针 `probes/nyc-deferred/`，native `--air-app` D3D12 与 emcc wasm Chrome WebGL2 双端）**22/22 全过**（6 个 MRT 附件全部显式回读断言：sqrt(albedo) 还原 albedo、`oct` 法线解码、`roughness`/`gloss`、`-viewZ=10.98` vs 期望 11、AO=1、`gNormalSq≈0`、天空清屏 alpha=1 且光照=0；CPU r188 公式对照线性光照误差 <0.05；共享 `depth32f` 对被挡 Forward 绿面正确遮挡、未覆盖区青色 Forward 正常叠加；PMREM IBL 开关改变结果；重雾颜色与线性 `present` 非平坦回读）。既有探针回归：`native-mip-region` native 39/39 与 Web 全过、`nyc-tables` native 18/18 与 Web 18/18 全过。
+    - **Web 端到端实测**：`build-web.cjs --only nyc-m36` 构建 17.60 MB（`site/nyc-m36/assets/nyc/v2/tables` 与 `env` 均随包落盘），`verify-web.cjs --only nyc-m36` **PASS**（0 页面错误，日志 `[NycDeferred] NycTables ready`、`[NycDeferred] ACTIVE: 6-MRT G-buffer ...`、`first frame stats: size=944x527` = `round(1258x702*0.75)`、`driver=WebGL2 (Stage3D)`，截图 `temp/web-shots/nyc-m36.png` 延迟街景 + Forward 车辆/行人/路障 + HUD/小地图正常合成）。
+    - **Native 全城 A/B 与帧间隔实测**：8 机位 `ASC_GPU_DUMP_AT=150`、`msaa=0` 预热、隐藏移动车人（输出 `temp/nyc-v2/b36-deferred-final/`）。相对批 33 前向起点评分：
+
+| 机位 | 前向起点 MAE / SSIM / PSNR | 批 36 延迟 MAE / SSIM / PSNR | 变化说明 |
+|---|---|---|---|
+| A01 | 45.612 / 0.3207 / 13.11 | 59.618 / 0.3060 / 10.76 | 过渡色彩空间与旧楼壳材质未换，MAE 暂升 |
+| A03 | 63.444 / 0.2061 / 10.28 | 53.525 / 0.2392 / 10.69 | MAE -9.92、SSIM +0.033 |
+| A05 | 68.867 / 0.1408 / 9.91 | 83.909 / 0.1663 / 8.13 | SSIM +0.025，夜间亮窗/立面待批 41–42 |
+| A06 | 59.595 / 0.3877 / 11.35 | 75.921 / 0.3938 / 9.64 | SSIM 微升 |
+| A07 | 70.139 / 0.2212 / 9.83 | 65.756 / 0.2509 / 9.96 | MAE -4.38、SSIM +0.030 |
+| A08 | 60.318 / 0.4992 / 11.56 | 41.200 / 0.5735 / 13.92 | MAE -19.12、SSIM +0.074、PSNR +2.37 |
+| A10 | 46.360 / 0.3064 / 13.16 | 72.044 / 0.2944 / 9.97 | 过渡色彩/旧地面材质，待批 37/43 |
+| A16 | 66.242 / 0.2483 / 10.44 | 55.597 / 0.2923 / 11.70 | MAE -10.65、SSIM +0.044 |
+
+      - 稳定性与耗时：8 机位中 7 个第 1 次尝试即成功（每次约 6.9–9.8 s 到第 150 帧），A16 有 1 次 `BMP dump timeout`（>120 s）后重试 7.2 s 通过（约 1/9 的低频窗口首跑停顿，重试即过；登记到批 52 性能/启动项跟踪）。稳态帧间隔实测（`pos=[0,6.5,-20]` golden、frame 12→120 共 108 帧）：延迟开启 **16.7 ms/帧（约 60 fps，vsync 锁帧）** vs 同 exe 关延迟前向 **17.6 ms/帧（约 57 fps）**（注：每帧旧阴影/平面反射/探针与 G-buffer 并行在跑，未做 G-buffer 合并，批 38/40/52 收口）。截图中的部分白壳/黑板在旧前向基线 `temp/nyc-v2/starting-baseline/` 同样存在，属旧立面资产问题（批 41–44），非批 36 深度错位（探针已证位置与深度遮挡一致）。
+    - **批 36 显式登记的过渡项与未做项（不静默降级，各有归属批次）**：
+      1. **过渡色彩空间（批 37 收口）**：当前为验证光路，`CityNative` Forward 与延迟光照都直接输出 tone-mapped sRGB 再在线性缓冲合成（present 线性放大）；`linearDebug=true` 或 `opts.linear=true` 已支持输出未 tonemap 的 raw linear。批 37 统一改为 linear HDR `sceneColor` + 大气 SkyMesh/背景 + PMREM 按当前预设 + 自动曝光/LOOKS/Bloom/AgX/sRGB + FSR1，本过渡态不跨批 37 留存。
+      2. **`gVelocity.xy` 恒 0 与材质 AO 恒 1（批 39 / 批 40 收口）**：本批 `velocity.xy` 未写相机运动矢量（上一帧 VP 未传入），`velocity.a` 与材质 AO 暂写 1；GTAO（批 39）、SSR `ReprojectedBeauty`（批 40）接入时补齐运动矢量与 AO，延迟光照 shader 已预留 `emissionOcclusion.a`/`ao` 通道读取。
+      3. **阴影仍是单张 `CityShadow` 2048² PCF（批 38 收口）**：两级联 PCSS、`shade` 城市高度图远景阴影、`shadowStandIn` 代理 caster 与颜色空间中的阴影 tint 均归批 38；本批透射率只接现有 `_shadow.map/matrix`。天空像素延迟光照输出 `(0,0,0)` 由 Forward 背景/旧天穹覆盖，大气物理天空与预设 PMREM 链归批 37；`street-light` 街谷反弹/天光体与时代广场屏幕光体归批 39；SSR 归批 40。
+      4. **立面法线贴图与材质 LOD 未进 G-buffer（批 41–43 收口）**：`gNormal` 当前是几何视空间法线（法线贴图 `normalTexture` 扰动留批 42 立面材质统一处理）；约半数旧 `ShaderMaterial` 立面/地面仍在 Forward 且继续用旧 `CityNative` 材质（白壳/亮窗 tile 观感未变），批 41 公共立面材质底座 + 编译缓存、批 42 五种立面材质、批 43 地面 PBR/积水/橱窗/广告牌逐域切进 G-buffer 并关闭旧 §4 项。
 
 - **批次 37：大气天空 + PMREM 接入 + 完整 PostProcessing（自动曝光/LOOKS/Bloom/AgX/sRGB）+ FSR1 + Shader 预热**
   - 移植 `lighting.js` 大气天空着色与 `TIME_PRESETS`（以 `3c90d3d` 源码重新逐值核对替换批 22 旧 `LightPresets`）：天穹作为 forward 最后背景或 `DeferredBackground` 采样 `skyRadiance(dir)` 函数（世界方向由相机逆旋转矩阵与 NDC 计算，含太阳盘/光晕、日月切换与 `skyExposure`）；每次时段或相机大幅变化时更新 PMREM 预滤波环境图（参考 PMREM 更新频率按 `lighting.js` 源码照抄，不自行改低频率）。

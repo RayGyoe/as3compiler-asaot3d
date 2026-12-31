@@ -224,6 +224,15 @@ package asaot.three
             this._drawShaderMaterial(mesh, material);
         }
 
+        // Offscreen native passes (deferred G-buffer / lighting / forward on a shared
+        // depth attachment, shadow/probe passes) draw through drawNative without a
+        // preceding full render(). drawNative auto-uniforms need _camera current;
+        // this sets it explicitly without drawing or touching render targets.
+        public function setDrawCamera(camera:Camera):void
+        {
+            this._camera = camera;
+        }
+
         // ------------------------------------------------------------------
         // The one overridden step.
         // ------------------------------------------------------------------

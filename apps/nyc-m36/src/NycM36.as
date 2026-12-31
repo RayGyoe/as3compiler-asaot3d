@@ -51,6 +51,7 @@
 //   L                 toggle window glow + street lights
 //   G                 toggle the sun shadow cascade (CityShadow R32F map)
 //   R                 toggle the planar road reflection
+//   F8                toggle batch-36 deferred rendering (default on)
 //   T                 cycle the tone-mapping operator (ACES / AgX / Neutral / ...)
 //   S                 ambience alias (batch 13 made S the drive brake; kept)
 //   Shift+1..9        teleport to the 9 reference TELEPORT_LOCATIONS
@@ -101,6 +102,8 @@ package
     import city.CityProbe;
     import city.CityReflection;
     import city.CityShadow;
+    import city.NycDeferred;
+    import city.NycTables;
     import city.CityAudio;
     import city.CityTextures;
     import city.Controllers;
@@ -233,6 +236,14 @@ package
         private var _lightTo:Object = null;
         private var _lightT:Number = 1;
         private var _lightDur:Number = 2.0;
+        // Batch 36: P1 deferred pipeline (6-MRT G-buffer + samples<=1 lighting +
+        // shared-depth Forward). Default ON once NycTables (PMREM + DFG) is loaded;
+        // F8 toggles live; NycM36Ab.json "deferred":false disables.
+        private var _deferred:NycDeferred = null;
+        private var _tables:NycTables = null;
+        private var _tablesReady:Boolean = false;
+        private var _deferredF8Down:Boolean = false;
+        public var deferredEnabled:Boolean = true;
 
 
 
@@ -375,6 +386,30 @@ package
             var nr:NativeShaderRenderer = renderer as NativeShaderRenderer;
             if (nr != null) _shadow = new CityShadow(nr, _context);
             if (nr != null) _reflection = new CityReflection(nr, _context);
+            if (nr != null)
+            {
+                try
+                {
+                    _deferred = new NycDeferred(nr, _context);
+                    var isWebB:Boolean = _context != null && _context.driverInfo != null
+                        && _context.driverInfo.toLowerCase().indexOf("webgl") >= 0;
+                    var tabBase:String = isWebB ? "./assets/nyc/v2/" : ("file:///" + File.applicationDirectory.resolvePath("assets/nyc/v2").nativePath.replace(/\\/g, "/"));
+                    trace("[NycDeferred] init on context=" + (_context.driverInfo || "?") + " base=" + tabBase);
+                    _tables = NycTables.loadFromBase(_context, tabBase, function(inst:NycTables):void
+                    {
+                        _tablesReady = true;
+                        logLine("[NycDeferred] NycTables ready: PMREM + DFG + heightmap loaded from " + tabBase);
+                    }, function(err:Error):void
+                    {
+                        logLine("[NycDeferred] NycTables load FAILED: " + err.message);
+                    });
+                }
+                catch (eDef:Error)
+                {
+                    trace("[NycDeferred] init EXCEPTION: " + eDef.message);
+                    _deferred = null;
+                }
+            }
             if (nr != null)
             {
                 _probe = new CityProbe(nr, _context);
@@ -908,6 +943,42 @@ package
                     _reflection.render(_scene, _camera, _native, _reflectionOn,
                                        stage.stageWidth, stage.stageHeight);
             }
+            if (_deferred != null && deferredEnabled && _tablesReady)
+            {
+                if (!_ownsFrame) logLine("[NycDeferred] ACTIVE: 6-MRT G-buffer + samples<=1 lighting + shared depth Forward");
+                _ownsFrame = true;
+                var dls:Object = (_lightCur != null) ? _lightCur : LightPresets.presetState(0, null);
+                var dtm:int = (_native != null && _native.materials.length > 0) ? int(_native.materials[0].uniforms["uToneMode"].value) : 4;
+                var dOpts:Object = {
+                    lightState: dls,
+                    envAtlas: (_tables != null) ? _tables.pmremGolden : null,
+                    dfgLut: (_tables != null) ? _tables.dfgLut : null,
+                    shadowMap: (_shadow != null) ? _shadow.map : null,
+                    shadowOn: (_shadowsOn && _shadow != null && _shadow.map != null),
+                    shadowMatrix: (_shadow != null) ? _shadow.matrix : null,
+                    shadowBias: (_sky != null && _sky.sun != null) ? _sky.sun.shadow.bias : 0,
+                    shadowNormalBias: (_sky != null && _sky.sun != null) ? _sky.sun.shadow.normalBias : 0,
+                    shadowIntensity: (_sky != null && _sky.sun != null) ? _sky.sun.shadow.intensity : 1,
+                    shadowTexel: (_shadow != null) ? _shadow.texel : (1.0 / 2048),
+                    toneMode: dtm,
+                    toneMappingExposure: renderer.toneMappingExposure
+                };
+                try
+                {
+                    _deferred.render(_scene, _camera, dOpts);
+                }
+                catch (eDr:Error)
+                {
+                    trace("[NycDeferred] render EXCEPTION: " + eDr.message);
+                    _deferred = null;
+                    deferredEnabled = false;
+                    _ownsFrame = false;
+                }
+            }
+            else
+            {
+                _ownsFrame = false;
+            }
         }
 
         // Batch 33 (A/B harness): when <exe-dir>/NycM36Ab.json exists, pin camera pose, FOV,
@@ -924,6 +995,7 @@ package
                 var txt:String = fs.readUTFBytes(f.size);
                 fs.close();
                 var spec:Object = JSON.parse(txt);
+                if (spec != null && spec["deferred"] === false) deferredEnabled = false;
                 if (spec != null && spec["pos"] != null && spec["lookPos"] != null)
                 {
                     _abPose = spec;
@@ -987,6 +1059,13 @@ package
         private function handleKeys():void
         {
             if (keys == null) return;
+            var f8Down:Boolean = keys.isDown(Keyboard.F8);
+            if (f8Down && !_deferredF8Down)
+            {
+                deferredEnabled = !deferredEnabled;
+                logLine("[NycDeferred] deferredEnabled=" + deferredEnabled);
+            }
+            _deferredF8Down = f8Down;
             // Batch 25: the reference main.js key map (main.js:590-636).
             // 1-4 modes, 5-0 cameras, V cycle camera (Shift+V back), H hud,
             // N sound, B honk (batch 27), M map; ours on top: [ ] hour, P light

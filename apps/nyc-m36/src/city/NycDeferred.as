@@ -1,0 +1,930 @@
+// NycDeferred -- nyc-m36 batch 36 (roadmap P1 / threejs-gap.md §3.1-§3.4):
+// 6-MRT G-buffer at resolutionScale = min(0.75, 1/dpr), the reference's own
+// `samples <= 1` deferred-lighting branch, and the Forward scene pass sharing
+// the G-buffer's depth32f attachment without clearing color or depth.
+//
+// Pass order (reference deferred.js:79-361):
+//   1. G-buffer pass -> 6 attachments + shared depth32f. Opaque standard mirrors
+//      write emissive / oct normal / velocity.xy=0 & z=viewZ & a=AO / sqrt(albedo)
+//      & a=0 (deferred coverage) / gloss=(1-rough, metal) / |octN|^2*0.5. Targets
+//      clear to (0,0,0,1) (surface.a=1 -> coverage = 1-surface.a = 0 on sky).
+//      Ground asphalt, tree/foliage materials, unlit (sky dome, signs), custom-
+//      lighting materials and transparent materials stay in Forward, matching
+//      deferred.js's layer split. Facade normal maps are batch 42's job; batch 36
+//      stores geometric view-space normals.
+//   2. Deferred lighting (one full-screen triangle, samples<=1 branch -> no
+//      edge/neighbor separation). r188 MeshStandard physical BRDF (GGX + DFG LUT
+//      + Fdez-Aguera computeMultiscattering + multiBounceOcclusion + specular AO),
+//      sun (with current CityShadow PCF until batch 38 PCSS), HemisphereLight
+//      (exact irradiance + radianceAt Student-t lobe), environment IBL from the
+//      16-slice PMREM atlas (samplePmremAtlas), and lighting.js's exact aerial
+//      height fog + Henyey-Greenstein sun inscatter (MIE_DIRECTIONAL_G = 0.7).
+//      `linearDebug = true` (or opts.linear) sets uToneMode=0 / uEncodeSrgb=0 to
+//      output raw linear HDR for probe verification (and later post batch 37).
+//   3. Lighting color -> sceneColor copy (DeferredBackground equivalent), then
+//      Forward meshes drawn with drawNative on setRenderTargets([sceneColor],
+//      sharedDepth) with NO clear. Background copy runs with setDepthTest(false,
+//      "always") (no DSV attached -> never touches shared depth). Depth state is
+//      applied per material from depthTest/depthWrite/blending/side because
+//      drawNative deliberately does not apply AGAL material state.
+//
+// TRANSITION (explicit, batch 37/38/41-43 own the replacements):
+//   - `lightingColor` / `sceneColor` currently hold display-encoded sRGB in batch
+//     36 so Forward's CityNative.FS (which tone-maps and sRGB-encodes per material
+//     today) composites 1:1 over deferred pixels; present pass is a plain
+//     bilinear upscale 0.75->1.0. Batch 37 switches deferred lighting AND Forward
+//     materials to linear HDR and moves AgX + sRGB + auto-exposure + LOOKS +
+//     Bloom + FSR1 to the single post chain.
+//   - Sun shadows still read CityShadow's 3x3 PCF R32F map (batch 38 = two-level
+//     PCSS + heightmap `shade`). GTAO (batch 39), SSR (batch 40) and motion
+//     vectors (velocity.xy currently 0) plug into the already-allocated
+//     attachments/uniform slots without reworking the pipeline.
+package city
+{
+    import flash.display3D.Context3D;
+    import flash.display3D.Context3DNative;
+    import flash.display3D.textures.Texture;
+    import flash.display3D.textures.TextureBase;
+
+    import flash.utils.Dictionary;
+
+    import asaot.three.AGALRenderer;
+    import asaot.three.NativeShaderRenderer;
+    import asaot.three.cameras.Camera;
+    import asaot.three.core.BufferAttribute;
+    import asaot.three.core.BufferGeometry;
+    import asaot.three.core.Object3D;
+    import asaot.three.materials.Material;
+    import asaot.three.materials.MeshBasicMaterial;
+    import asaot.three.materials.ShaderMaterial;
+    import asaot.three.materials.ToneMappingChunks;
+    import asaot.three.math.Color;
+    import asaot.three.math.Matrix4;
+    import asaot.three.objects.Mesh;
+
+    public class NycDeferred
+    {
+        public var scale:Number = 0.75;
+        public var linearDebug:Boolean = false;
+
+        public var gOut:Texture = null;
+        public var gNormal:Texture = null;
+        public var gVelocity:Texture = null;
+        public var gSurface:Texture = null;
+        public var gGloss:Texture = null;
+        public var gNormalSq:Texture = null;
+        public var depthTex:Texture = null;
+        public var lightingColor:Texture = null;
+        public var sceneColor:Texture = null;
+
+        public var width:int = 0;
+        public var height:int = 0;
+        public var gbMeshCount:int = 0;
+        public var fwdMeshCount:int = 0;
+
+        public var lightMat:ShaderMaterial = null;
+        public var presentMat:ShaderMaterial = null;
+
+        private var _nr:NativeShaderRenderer = null;
+        private var _c:Context3D = null;
+        private var _n:Context3DNative = null;
+
+        private var _gbColors:Array = null;
+        private var _lightColors:Array = null;
+        private var _sceneColors:Array = null;
+        private var _dfgFallback:Texture = null;
+
+        private var _fsMesh:Mesh = null;
+        private var _gbClearMat:ShaderMaterial = null;
+        private var _copyMat:ShaderMaterial = null;
+        private var _gbMats:Array = null;
+        private var _fwdFallbackMat:ShaderMaterial = null;
+
+        private var _projInv:Matrix4 = new Matrix4();
+        private var _loggedStats:Boolean = false;
+
+        private var _gbList:Array = [];
+        private var _fwdOpaque:Array = [];
+        private var _fwdTrans:Array = [];
+        private var _distCache:Dictionary = new Dictionary();
+
+        public static function resolutionScaleForDpr(dpr:Number):Number
+        {
+            if (!(dpr > 0)) dpr = 1.0;
+            return Math.min(0.75, 1.0 / dpr);
+        }
+
+        public static function computeDprScale(stageW:int, backW:int, dprOverride:Number = 0):Number
+        {
+            if (dprOverride > 0) return resolutionScaleForDpr(dprOverride);
+            var dpr:Number = (stageW > 0 && backW > 0) ? (Number(backW) / Number(stageW)) : 1.0;
+            return resolutionScaleForDpr(dpr);
+        }
+
+        public function NycDeferred(renderer:NativeShaderRenderer, context:Context3D)
+        {
+            _nr = renderer;
+            _c = context;
+            _n = renderer.context3DNative as Context3DNative;
+            if (_n == null) throw new Error("NycDeferred requires Context3DNative on NativeShaderRenderer");
+
+            var g:BufferGeometry = new BufferGeometry();
+            g.setAttribute("position", new BufferAttribute(makeVec([-1, 3, 0, -1, -1, 0, 3, -1, 0]), 3));
+            g.setIndex(new BufferAttribute(makeVec([0, 1, 2]), 1));
+            _fsMesh = new Mesh(g, null);
+            _fsMesh.frustumCulled = false;
+
+            _gbClearMat = makeMat("DeferredGBufferClear", FULLSCREEN_VS, FS_GB_CLEAR, {}, {});
+            // Stage3D render-target texture UV v=0 is the top row on BOTH D3D12 and WebGL2
+            // in this engine (verified by probes/nyc-deferred on both backends);
+            // FULLSCREEN_VS vUV is bottom-up NDC UV, so sampling textures uses 1-vUV.y.
+            var uvf:Number = 1.0;
+            _copyMat = makeMat("DeferredBackground", FULLSCREEN_VS, FS_COPY,
+                               { uSrc: { value: null }, uUVFlip: { value: uvf } }, { uSrc: "clamp/linear/none" });
+            presentMat = makeMat("DeferredPresent", FULLSCREEN_VS, FS_COPY,
+                                 { uSrc: { value: null }, uUVFlip: { value: uvf } }, { uSrc: "clamp/linear/none" });
+            lightMat = makeMat("DeferredLighting", FULLSCREEN_VS, buildLightingFs(),
+                               buildLightUniforms(),
+                               { uGOutput: "clamp/nearest/none", uGNormal: "clamp/nearest/none",
+                                 uGVelocity: "clamp/nearest/none", uGSurface: "clamp/nearest/none",
+                                 uGGloss: "clamp/nearest/none", uDepth: "clamp/nearest/none",
+                                 uDfgLut: "clamp/linear/none", uEnvAtlas: "clamp/nearest/none",
+                                 uShadowMap: "clamp/nearest/none" });
+            lightMat.uniforms["uUVFlip"]["value"] = uvf;
+            _gbMats = [buildGbMat(0), buildGbMat(1), buildGbMat(2), buildGbMat(3)];
+            _dfgFallback = _n.createTexture(16, 16, "rg16f", false, false);
+        }
+
+        public function ensureTargets(backW:int, backH:int):Boolean
+        {
+            var ws:int = int(Math.round(Number(backW) * scale));
+            var hs:int = int(Math.round(Number(backH) * scale));
+            if (ws < 1) ws = 1;
+            if (hs < 1) hs = 1;
+            if (ws == width && hs == height && gOut != null && depthTex != null) return true;
+
+            disposeTargets();
+            width = ws;
+            height = hs;
+            gOut = _n.createTexture(ws, hs, "rgbaHalfFloat", true, false);
+            gNormal = _n.createTexture(ws, hs, "rg16f", true, false);
+            gVelocity = _n.createTexture(ws, hs, "rgbaHalfFloat", true, false);
+            gSurface = _n.createTexture(ws, hs, "bgra", true, false);
+            gGloss = _n.createTexture(ws, hs, "bgra", true, false);
+            gNormalSq = _n.createTexture(ws, hs, "r8", true, false);
+            depthTex = _n.createDepthTexture(ws, hs, "depth32f");
+            lightingColor = _n.createTexture(ws, hs, "rgbaHalfFloat", true, false);
+            sceneColor = _n.createTexture(ws, hs, "rgbaHalfFloat", true, false);
+            _gbColors = [gOut, gNormal, gVelocity, gSurface, gGloss, gNormalSq];
+            _lightColors = [lightingColor];
+            _sceneColors = [sceneColor];
+            return gOut != null && gNormal != null && gVelocity != null && gSurface != null
+                && gGloss != null && gNormalSq != null && depthTex != null
+                && lightingColor != null && sceneColor != null;
+        }
+
+        private function disposeTargets():void
+        {
+            var list:Array = [gOut, gNormal, gVelocity, gSurface, gGloss, gNormalSq, depthTex, lightingColor, sceneColor];
+            for (var i:int = 0; i < list.length; i++) {
+                var t:Texture = list[i] as Texture;
+                if (t != null) t.dispose();
+            }
+            gOut = null; gNormal = null; gVelocity = null; gSurface = null;
+            gGloss = null; gNormalSq = null; depthTex = null;
+            lightingColor = null; sceneColor = null;
+            _gbColors = null; _lightColors = null; _sceneColors = null;
+            width = 0; height = 0;
+        }
+
+        public function render(sceneRoot:Object3D, camera:Camera, opts:Object):void
+        {
+            if (sceneRoot == null || camera == null) return;
+            var bw:int = _c.backBufferWidth;
+            var bh:int = _c.backBufferHeight;
+            if (bw < 1 || bh < 1) {
+                if (opts != null && opts["backW"] !== undefined) { bw = int(opts["backW"]); bh = int(opts["backH"]); }
+            }
+            if (!ensureTargets(bw, bh)) {
+                trace("[NycDeferred] FATAL: target creation failed at " + width + "x" + height);
+                return;
+            }
+            sceneRoot.updateMatrixWorld(true);
+            camera.updateMatrixWorld(true);
+            camera.updateMatrixWorldInverse();
+            _nr.setDrawCamera(camera);
+
+            renderGBuffer(sceneRoot, camera, opts);
+            renderLighting(camera, opts);
+            renderForward(sceneRoot, camera, opts);
+            presentToBackBuffer();
+            if (!_loggedStats) {
+                _loggedStats = true;
+                trace("[NycDeferred] first frame stats: size=" + width + "x" + height + " gbMeshes=" + gbMeshCount + " fwdMeshes=" + fwdMeshCount + " driver=" + _c.driverInfo);
+            }
+
+            _c.setDepthTest(true, "lessEqual");
+            _c.setCulling("none");
+            _c.setBlendFactors("one", "zero");
+        }
+
+        public function renderGBuffer(sceneRoot:Object3D, camera:Camera, opts:Object):int
+        {
+            collect(sceneRoot, camera);
+            _n.setRenderTargets(_gbColors, depthTex, 0);
+            _c.clear(0, 0, 0, 1, 1.0, 0, 3);
+            _c.setDepthTest(false, "always");
+            _c.setBlendFactors("one", "zero");
+            _c.setCulling("none");
+
+            // Deterministic clear draw (depthTest false / depthWrite false so the
+            // cleared depth 1.0 in shared depthTex is NOT overwritten by a fullscreen
+            // quad; the draw still consumes the deferred color clear on all 6 MRTs): writes exact clear constants to
+            // all 6 attachments and depth 1.0 immediately on both backends, and
+            // consumes the deferred clear state even when there are 0 G-buffer meshes.
+            _nr.drawNative(_fsMesh, _gbClearMat);
+
+            var n:int = _gbList.length;
+            for (var i:int = 0; i < n; i++) {
+                var mesh:Mesh = _gbList[i] as Mesh;
+                var src:ShaderMaterial = mesh.material as ShaderMaterial;
+                var kind:int = instKindOf(mesh);
+                var gm:ShaderMaterial = _gbMats[kind] as ShaderMaterial;
+                copyGbUniforms(src, gm);
+                _c.setCulling(AGALRenderer.cullingFor(src.side));
+                _c.setDepthTest(true, "lessEqual");
+                _nr.drawNative(mesh, gm);
+            }
+            gbMeshCount = n;
+            return n;
+        }
+
+        public function renderLighting(camera:Camera, opts:Object):void
+        {
+            _n.setRenderTargets(_lightColors, null, 0);
+            _c.setDepthTest(false, "always");
+            _c.setBlendFactors("one", "zero");
+            _c.setCulling("none");
+            resetGBufferRasterState();
+
+            _projInv.copy(camera.projectionMatrix).invert();
+            var projInvV:Vector.<Number> = _projInv.elements;
+            var camWorldV:Vector.<Number> = camera.matrixWorld.elements;
+            var isWebGL:Boolean = _c.driverInfo != null && _c.driverInfo.toLowerCase().indexOf("webgl") >= 0;
+            var ndcV:Array = isWebGL ? [2.0, -1.0] : [1.0, 0.0];
+
+            var u:Object = lightMat.uniforms;
+            u["uGOutput"]["value"] = gOut;
+            u["uGNormal"]["value"] = gNormal;
+            u["uGVelocity"]["value"] = gVelocity;
+            u["uGSurface"]["value"] = gSurface;
+            u["uGGloss"]["value"] = gGloss;
+            u["uDepth"]["value"] = depthTex;
+            u["uProjInv"]["value"] = projInvV;
+            u["uCamWorld"]["value"] = camWorldV;
+            u["uNdcZ"]["value"] = ndcV;
+            put3(u, "uCamPos", camWorldV[12], camWorldV[13], camWorldV[14]);
+
+            var ls:Object = (opts != null && opts["lightState"] != null) ? opts["lightState"] : null;
+            if (ls == null) ls = LightPresets.presetState(0, null);
+            var lightDir:Array = ls["lightDir"] as Array;
+            var lc:Array = ls["lightColor"] as Array;
+            var hs:Array = ls["hemiSky"] as Array;
+            var hg:Array = ls["hemiGround"] as Array;
+            var li:Number = Number(ls["lightIntensity"]);
+            var hi:Number = Number(ls["hemiIntensity"]);
+            put3(u, "uSunDir", Number(lightDir[0]), Number(lightDir[1]), Number(lightDir[2]));
+            put3(u, "uLightColor", Number(lc[0]) * li, Number(lc[1]) * li, Number(lc[2]) * li);
+            put3(u, "uHazeSunColor", Number(lc[0]) * li * 0.5, Number(lc[1]) * li * 0.5, Number(lc[2]) * li * 0.5);
+            put3(u, "uHemiSky", Number(hs[0]) * hi, Number(hs[1]) * hi, Number(hs[2]) * hi);
+            put3(u, "uHemiGround", Number(hg[0]) * hi, Number(hg[1]) * hi, Number(hg[2]) * hi);
+            put3(u, "uHemiDir", 0.0, 1.0, 0.0);
+
+            var envAtlas:TextureBase = opts != null ? (opts["envAtlas"] as TextureBase) : null;
+            var dfg:TextureBase = opts != null ? (opts["dfgLut"] as TextureBase) : null;
+            u["uEnvAtlas"]["value"] = envAtlas;
+            u["uDfgLut"]["value"] = (dfg != null) ? dfg : _dfgFallback;
+            u["uEnvHas"]["value"] = (envAtlas != null) ? 1 : 0;
+            u["uEnvIntensity"]["value"] = Number(ls["envIntensity"]);
+            u["uFogDensity"]["value"] = Number(ls["fogDensity"]);
+            u["uFogHeight"]["value"] = 900.0;
+            var fc:Array = ls["fogColor"] as Array;
+            put3(u, "uFogColor", Number(fc[0]), Number(fc[1]), Number(fc[2]));
+
+            var shadowMap:TextureBase = opts != null ? (opts["shadowMap"] as TextureBase) : null;
+            u["uShadowMap"]["value"] = shadowMap;
+            u["uShadowOn"]["value"] = (opts != null && opts["shadowOn"] == true && shadowMap != null) ? 1 : 0;
+            u["uShadowBias"]["value"] = opts != null && opts["shadowBias"] !== undefined ? Number(opts["shadowBias"]) : 0.0;
+            u["uShadowNormalBias"]["value"] = opts != null && opts["shadowNormalBias"] !== undefined ? Number(opts["shadowNormalBias"]) : 0.0;
+            u["uShadowTexel"]["value"] = opts != null && opts["shadowTexel"] !== undefined ? Number(opts["shadowTexel"]) : (1.0 / 2048);
+            u["uShadowIntensity"]["value"] = opts != null && opts["shadowIntensity"] !== undefined ? Number(opts["shadowIntensity"]) : 1.0;
+            var smV:Vector.<Number> = opts != null ? (opts["shadowMatrix"] as Vector.<Number>) : null;
+            if (smV != null) u["uShadowMatrix"]["value"] = smV;
+
+            var linear:Boolean = linearDebug || (opts != null && opts["linear"] == true);
+            u["uToneMode"]["value"] = linear ? 0 : (opts != null && opts["toneMode"] !== undefined ? int(opts["toneMode"]) : 4);
+            u["toneMappingExposure"]["value"] = linear ? 1.0 : (opts != null && opts["toneMappingExposure"] !== undefined ? Number(opts["toneMappingExposure"]) : 1.0);
+            u["uEncodeSrgb"]["value"] = linear ? 0.0 : 1.0;
+
+            _nr.drawNative(_fsMesh, lightMat);
+        }
+
+        public function renderForward(sceneRoot:Object3D, camera:Camera, opts:Object):int
+        {
+            _n.setRenderTargets(_sceneColors, depthTex, 0);
+            _c.setBlendFactors("one", "zero");
+            _c.setCulling("none");
+
+            // DeferredBackground: compare "always" -> s3d_ds_needed() = 0 -> no DSV
+            // attached, so this copy never touches the shared depth texture.
+            _c.setDepthTest(false, "always");
+            _copyMat.uniforms["uSrc"]["value"] = lightingColor;
+            _nr.drawNative(_fsMesh, _copyMat);
+
+            var drawn:int = 0;
+            var n:int = _fwdOpaque.length;
+            for (var i:int = 0; i < n; i++) {
+                drawForwardMesh(_fwdOpaque[i] as Mesh, opts);
+                drawn++;
+            }
+            var nt:int = _fwdTrans.length;
+            for (var j:int = 0; j < nt; j++) {
+                drawForwardMesh(_fwdTrans[j] as Mesh, opts);
+                drawn++;
+            }
+            fwdMeshCount = drawn;
+            return drawn;
+        }
+
+        public function presentToBackBuffer():void
+        {
+            _n.setBackBuffer();
+            _c.clear(0, 0, 0, 1, 1.0, 0, 3);
+            _c.setDepthTest(false, "always");
+            _c.setCulling("none");
+            _c.setBlendFactors("one", "zero");
+            presentMat.uniforms["uSrc"]["value"] = sceneColor;
+            _nr.drawNative(_fsMesh, presentMat);
+        }
+
+        private function drawForwardMesh(mesh:Mesh, opts:Object):void
+        {
+            var mat:Material = mesh.material;
+            var sm:ShaderMaterial = mat as ShaderMaterial;
+            var useMat:ShaderMaterial = sm;
+            if (sm == null) {
+                useMat = getFallbackForwardMat();
+                fillFallbackUniforms(useMat, mat, opts);
+            }
+            var transparent:Boolean = mat.transparent;
+            var blend:int = transparent ? mat.blending : Material.NoBlending;
+            var depthOn:Boolean = mat.depthTest;
+            var cmp:String = depthOn ? "lessEqual" : "always";
+            applyRasterState(mat.side, mat.depthWrite, cmp, transparent && blend != Material.NoBlending, blend, mat.premultipliedAlpha);
+            _nr.drawNative(mesh, useMat);
+        }
+
+        private function getFallbackForwardMat():ShaderMaterial
+        {
+            if (_fwdFallbackMat == null) {
+                var vs:String = "layout(location = 0) in vec3 aPos;\nlayout(location = 2) in vec2 aUV;\nuniform mat4 modelViewMatrix;\nuniform mat4 projectionMatrix;\nout vec2 vUV;\nvoid main() { vUV = aUV; gl_Position = projectionMatrix * modelViewMatrix * vec4(aPos, 1.0); }\n";
+                var fs:String = "#version 300 es\nprecision highp float;\nin vec2 vUV;\nuniform vec3 uColor;\nuniform float uOpacity;\nuniform float uAlphaTest;\nuniform int uHasMap;\nuniform sampler2D uMap;\nuniform float toneMappingExposure;\nuniform int uToneMode;\nout vec4 fragColor;\n" +
+                    ToneMappingChunks.PARS + FS_COMMON_COLOR_TAIL +
+                    "vec3 nycToneFb(vec3 c) { if (uToneMode == 1) return LinearToneMapping(c); if (uToneMode == 2) return ReinhardToneMapping(c); if (uToneMode == 3) return CineonToneMapping(c); if (uToneMode == 4) return ACESFilmicToneMapping(c); if (uToneMode == 6) return AgXToneMapping(c); if (uToneMode == 7) return NeutralToneMapping(c); return c; }\n" +
+                    "void main() { vec3 c = uColor; float a = uOpacity; if (uHasMap != 0) { vec4 t = texture(uMap, vUV); c *= nycSrgbToLinear(t.rgb); a *= t.a; } if (a < uAlphaTest) discard; c = nycToneFb(c); fragColor = vec4(nycLinearToSrgb(c), 1.0); }\n";
+                _fwdFallbackMat = makeMat("ForwardFallback", vs, fs,
+                    { uColor: { value: [1, 1, 1] }, uOpacity: { value: 1 }, uAlphaTest: { value: 0 },
+                      uHasMap: { value: 0 }, uMap: { value: null },
+                      toneMappingExposure: { value: 1 }, uToneMode: { value: 4 } },
+                    { uMap: "clamp/linear/linear" });
+            }
+            return _fwdFallbackMat;
+        }
+
+        private function fillFallbackUniforms(fm:ShaderMaterial, mat:Material, opts:Object):void
+        {
+            var u:Object = fm.uniforms;
+            var col:Color = null;
+            var mb:MeshBasicMaterial = mat as MeshBasicMaterial;
+            if (mb != null) col = mb.color;
+            if (col != null) put3(u, "uColor", col.r, col.g, col.b);
+            else put3(u, "uColor", 0.8, 0.8, 0.8);
+            u["uOpacity"]["value"] = mat.opacity;
+            u["uAlphaTest"]["value"] = mat.alphaTest;
+            var mapObj:Object = mb != null ? mb.map : null;
+            u["uHasMap"]["value"] = mapObj != null ? 1 : 0;
+            u["uMap"]["value"] = mapObj;
+            u["uToneMode"]["value"] = opts != null && opts["toneMode"] !== undefined ? int(opts["toneMode"]) : 4;
+            u["toneMappingExposure"]["value"] = opts != null && opts["toneMappingExposure"] !== undefined ? Number(opts["toneMappingExposure"]) : 1.0;
+        }
+
+        private function resetGBufferRasterState():void
+        {
+            _c.setDepthTest(false, "always");
+            _c.setBlendFactors("one", "zero");
+            _c.setCulling("none");
+        }
+
+        private function isWebGL():Boolean
+        {
+            return _c.driverInfo != null && _c.driverInfo.toLowerCase().indexOf("webgl") >= 0;
+        }
+
+        private function applyRasterState(side:int, depthWrite:Boolean, cmp:String, transparent:Boolean, blending:int, premul:Boolean):void
+        {
+            _c.setCulling(AGALRenderer.cullingFor(side));
+            var dt:Boolean = (cmp != "always");
+            _c.setDepthTest(AGALRenderer.depthMaskFor(dt, depthWrite), AGALRenderer.depthCompareFor(dt));
+            if (!transparent || blending == Material.NoBlending) {
+                _c.setBlendFactors("one", "zero");
+            } else {
+                _c.setBlendFactors(AGALRenderer.blendSrcForMaterial(blending, premul), AGALRenderer.blendDstFor(blending));
+            }
+        }
+
+        private static function instKindOf(mesh:Mesh):int
+        {
+            var g:BufferGeometry = mesh.geometry;
+            if (g == null) return 0;
+            if (g.getAttribute("iXform") != null) {
+                if (g.getAttribute("iRot") != null) return 3;
+                if (g.getAttribute("iColor") != null) return 2;
+                return 1;
+            }
+            return 0;
+        }
+
+        private function copyGbUniforms(src:ShaderMaterial, dst:ShaderMaterial):void
+        {
+            var su:Object = src.uniforms;
+            var du:Object = dst.uniforms;
+            du["uColor"]["value"] = su["uColor"]["value"];
+            du["uEmissive"]["value"] = su["uEmissive"]["value"];
+            du["uEmissiveIntensity"]["value"] = su["uEmissiveIntensity"]["value"];
+            du["uRoughness"]["value"] = su["uRoughness"]["value"];
+            du["uMetalness"]["value"] = su["uMetalness"]["value"];
+            du["uOpacity"]["value"] = su["uOpacity"]["value"];
+            du["uAlphaTest"]["value"] = su["uAlphaTest"]["value"];
+            du["uHasMap"]["value"] = su["uHasMap"]["value"];
+            du["uHasEmissiveMap"]["value"] = su["uHasEmissiveMap"]["value"];
+            du["uMap"]["value"] = su["uMap"]["value"];
+            du["uEmissiveMap"]["value"] = su["uEmissiveMap"]["value"];
+            var ss:Object = src.samplers;
+            var ds:Object = dst.samplers;
+            if (ss != null && ss["uMap"] != null) ds["uMap"] = ss["uMap"];
+            if (ss != null && ss["uEmissiveMap"] != null) ds["uEmissiveMap"] = ss["uEmissiveMap"];
+        }
+
+        private function collect(rootObj:Object3D, camera:Camera):void
+        {
+            _gbList.length = 0;
+            _fwdOpaque.length = 0;
+            _fwdTrans.length = 0;
+            _distCache = new Dictionary();
+            walkCollect(rootObj, camera.matrixWorldInverse.elements);
+            sortMeshes(_fwdOpaque, false);
+            sortMeshes(_fwdTrans, true);
+        }
+
+        private function walkCollect(o:Object3D, ve:Vector.<Number>):void
+        {
+            if (o == null || !o.visible) return;
+            var mesh:Mesh = o as Mesh;
+            if (mesh != null && mesh.geometry != null && mesh.geometry.getAttribute("position") != null) {
+                var m:Material = mesh.material;
+                if (m != null && !isShadowProxy(mesh)) {
+                    var e:Vector.<Number> = mesh.matrixWorld.elements;
+                    var vz:Number = ve[2] * e[12] + ve[6] * e[13] + ve[10] * e[14] + ve[14];
+                    _distCache[mesh] = -vz;
+                    if (isDeferredMesh(mesh, m)) _gbList.push(mesh);
+                    else if (m.transparent) _fwdTrans.push(mesh);
+                    else _fwdOpaque.push(mesh);
+                }
+            }
+            var ch:Vector.<Object3D> = o.children;
+            for (var i:int = 0; i < ch.length; i++) walkCollect(ch[i], ve);
+        }
+
+        private static function isShadowProxy(mesh:Mesh):Boolean
+        {
+            var ud:Object = mesh.userData;
+            return ud != null && (ud["shadowProxy"] == true || ud["occlusionQuery"] == true);
+        }
+
+        public static function isDeferredMesh(mesh:Mesh, mat:Material):Boolean
+        {
+            var sm:ShaderMaterial = mat as ShaderMaterial;
+            if (sm == null || sm.uniforms == null) return false;
+            var u:Object = sm.uniforms;
+            if (u["uRoughness"] == null || u["uHasMap"] == null || u["uColor"] == null) return false;
+            if (mat.transparent || !mat.depthWrite) return false;
+            var mn:String = (mat.name != null) ? mat.name.toLowerCase() : "";
+            if (isForwardName(mn)) return false;
+            var meshN:String = (mesh.name != null) ? mesh.name.toLowerCase() : "";
+            if (isForwardMeshName(meshN)) return false;
+            return true;
+        }
+
+        private static function isForwardName(mn:String):Boolean
+        {
+            var prefixes:Array = ["asphalt", "ground", "road", "terrain", "tree", "leaf", "leaves", "bark", "trunk", "water", "park"];
+            for (var i:int = 0; i < prefixes.length; i++) {
+                var p:String = prefixes[i] as String;
+                if (mn.indexOf(p) == 0) return true;
+            }
+            return false;
+        }
+
+        private static function isForwardMeshName(mn:String):Boolean
+        {
+            var prefixes:Array = ["ground", "terrain", "road", "tree", "water", "islandground", "islandland"];
+            for (var i:int = 0; i < prefixes.length; i++) {
+                var p:String = prefixes[i] as String;
+                if (mn.indexOf(p) == 0) return true;
+            }
+            return false;
+        }
+
+        private function sortMeshes(list:Array, backToFront:Boolean):void
+        {
+            var n:int = list.length;
+            for (var i:int = 1; i < n; i++) {
+                var cur:Mesh = list[i] as Mesh;
+                var j:int = i - 1;
+                while (j >= 0 && comesAfter(list[j] as Mesh, cur, backToFront)) {
+                    list[j + 1] = list[j];
+                    j--;
+                }
+                list[j + 1] = cur;
+            }
+        }
+
+        private function comesAfter(a:Mesh, b:Mesh, backToFront:Boolean):Boolean
+        {
+            var ra:int = a.renderOrder, rb:int = b.renderOrder;
+            if (ra != rb) return ra > rb;
+            var da:Number = Number(_distCache[a]), db:Number = Number(_distCache[b]);
+            if (da != db) return backToFront ? da < db : da > db;
+            return false;
+        }
+
+        private function buildGbMat(kind:int):ShaderMaterial
+        {
+            var u:Object = {
+                uColor: { value: [1, 1, 1] },
+                uEmissive: { value: [0, 0, 0] },
+                uEmissiveIntensity: { value: 1 },
+                uRoughness: { value: 1 },
+                uMetalness: { value: 0 },
+                uOpacity: { value: 1 },
+                uAlphaTest: { value: 0 },
+                uHasMap: { value: 0 },
+                uHasEmissiveMap: { value: 0 },
+                uMap: { value: null },
+                uEmissiveMap: { value: null }
+            };
+            return makeMat("DeferredGBuffer_" + kind, buildGbVs(kind), FS_GB, u,
+                           { uMap: "repeat/linear/linear", uEmissiveMap: "repeat/linear/linear" });
+        }
+
+        private static function buildGbVs(kind:int):String
+        {
+            var s:String = "#version 300 es\n" +
+                "layout(location = 0) in vec3 aPos;\n" +
+                "layout(location = 1) in vec3 aNormal;\n" +
+                "layout(location = 2) in vec2 aUV;\n";
+            if (kind >= 1) s += "layout(location = 3) in vec4 iXform;\nlayout(location = 4) in vec4 iSize;\n";
+            if (kind >= 2) s += "layout(location = 5) in vec4 iColor;\n";
+            if (kind == 3) s += "layout(location = 6) in vec4 iRot;\n";
+            s += "uniform mat4 modelMatrix;\nuniform mat4 modelViewMatrix;\nuniform mat4 projectionMatrix;\n" +
+                "out vec3 vWorld;\nout vec3 vNormalV;\nout vec3 vViewPos;\nout vec2 vUV;\nout vec4 vColor;\n" +
+                "void main() {\n";
+            if (kind == 3) {
+                s += "  vColor = iColor;\n" +
+                    "  vec3 q = iRot.xyz; float qw = iRot.w;\n" +
+                    "  vec3 lp = aPos * iSize.xyz;\n" +
+                    "  vec3 t = 2.0 * cross(q, lp);\n" +
+                    "  vec3 wp = iXform.xyz + lp + qw * t + cross(q, t);\n" +
+                    "  vec3 tn = 2.0 * cross(q, aNormal);\n" +
+                    "  vec3 ln = aNormal + qw * tn + cross(q, tn);\n";
+            } else if (kind >= 1) {
+                s += (kind >= 2) ? "  vColor = iColor;\n" : "  vColor = vec4(1.0);\n";
+                s += "  float c = cos(iXform.w); float s = sin(iXform.w);\n" +
+                    "  vec3 lp = aPos * iSize.xyz;\n" +
+                    "  vec3 wp = vec3(iXform.x + lp.x * c + lp.z * s, iXform.y + lp.y, iXform.z - lp.x * s + lp.z * c);\n" +
+                    "  vec3 ln = vec3(aNormal.x * c + aNormal.z * s, aNormal.y, -aNormal.x * s + aNormal.z * c);\n";
+            } else {
+                s += "  vColor = vec4(1.0);\n  vec3 wp = aPos;\n  vec3 ln = aNormal;\n";
+            }
+            s += "  vec4 world = modelMatrix * vec4(wp, 1.0);\n" +
+                "  vWorld = world.xyz;\n" +
+                "  vec4 mv = modelViewMatrix * vec4(wp, 1.0);\n" +
+                "  vViewPos = mv.xyz;\n" +
+                "  vNormalV = mat3(modelViewMatrix) * ln;\n" +
+                "  vUV = aUV;\n" +
+                "  gl_Position = projectionMatrix * mv;\n}\n";
+            return s;
+        }
+
+        private static function makeMat(nm:String, vs:String, fs:String, u:Object, samplers:Object):ShaderMaterial
+        {
+            var m:ShaderMaterial = new ShaderMaterial();
+            m.name = nm;
+            m.vertexShader = vs;
+            m.fragmentShader = fs;
+            m.uniforms = (u != null) ? u : {};
+            m.samplers = (samplers != null) ? samplers : {};
+            m.lights = false;
+            m.transparent = false;
+            m.depthTest = true;
+            m.depthWrite = true;
+            m.side = Material.DoubleSide;
+            return m;
+        }
+
+        private static function put3(u:Object, key:String, a:Number, b:Number, c:Number):void
+        {
+            var arr:Array = u[key]["value"] as Array;
+            if (arr == null || arr.length != 3) { u[key]["value"] = [a, b, c]; return; }
+            arr[0] = a; arr[1] = b; arr[2] = c;
+        }
+
+        private static function makeVec(arr:Array):Vector.<Number>
+        {
+            var v:Vector.<Number> = new Vector.<Number>();
+            for (var i:int = 0; i < arr.length; i++) v.push(Number(arr[i]));
+            return v;
+        }
+
+        private static function copyVec16(src:Vector.<Number>):Vector.<Number>
+        {
+            var out:Vector.<Number> = new Vector.<Number>(16, false);
+            for (var i:int = 0; i < 16; i++) out[i] = src[i];
+            return out;
+        }
+
+        private static function buildLightUniforms():Object
+        {
+            var m4:Vector.<Number> = new Vector.<Number>(16, false);
+            m4[0] = 1; m4[5] = 1; m4[10] = 1; m4[15] = 1;
+            return {
+                uGOutput: { value: null }, uGNormal: { value: null }, uGVelocity: { value: null },
+                uGSurface: { value: null }, uGGloss: { value: null }, uDepth: { value: null },
+                uDfgLut: { value: null }, uEnvAtlas: { value: null }, uShadowMap: { value: null },
+                uProjInv: { value: m4 }, uCamWorld: { value: copyVec16(m4) },
+                uNdcZ: { value: [1.0, 0.0] }, uCamPos: { value: [0, 0, 0] },
+                uSunDir: { value: [0, 1, 0] }, uLightColor: { value: [0, 0, 0] },
+                uHazeSunColor: { value: [0, 0, 0] },
+                uHemiSky: { value: [0, 0, 0] }, uHemiGround: { value: [0, 0, 0] }, uHemiDir: { value: [0, 1, 0] },
+                uEnvHas: { value: 1 }, uEnvIntensity: { value: 1 },
+                uFogDensity: { value: 0.00024 }, uFogHeight: { value: 900.0 }, uFogColor: { value: [0.5, 0.5, 0.5] },
+                uShadowMatrix: { value: copyVec16(m4) }, uShadowOn: { value: 0 },
+                uShadowBias: { value: 0 }, uShadowNormalBias: { value: 0 }, uShadowTexel: { value: 1.0 / 2048 },
+                uShadowIntensity: { value: 1 },
+                toneMappingExposure: { value: 1 }, uToneMode: { value: 4 }, uEncodeSrgb: { value: 1 }, uUVFlip: { value: 1 }
+            };
+        }
+
+        public static const FULLSCREEN_VS:String =
+            "#version 300 es\n" +
+            "layout(location = 0) in vec3 aPos;\n" +
+            "out vec2 vUV;\n" +
+            "void main() { vUV = aPos.xy * 0.5 + 0.5; gl_Position = vec4(aPos.xy, 0.0, 1.0); }\n";
+
+        public static const FS_COMMON_COLOR_TAIL:String =
+            "vec3 nycSrgbToLinear(vec3 c) { return pow((max(c, vec3(0.0)) + 0.055) / 1.055, vec3(2.4)); }\n" +
+            "vec3 nycLinearToSrgb(vec3 c) { c = clamp(c, 0.0, 1.0); return clamp(pow(c, vec3(1.0 / 2.4)) * 1.055 - 0.055, vec3(0.0), vec3(1.0)); }\n";
+
+        private static const FS_GB:String =
+            "#version 300 es\n" +
+            "precision highp float;\n" +
+            "in vec3 vWorld;\n" +
+            "in vec3 vNormalV;\n" +
+            "in vec3 vViewPos;\n" +
+            "in vec2 vUV;\n" +
+            "in vec4 vColor;\n" +
+            "uniform vec3 uColor;\n" +
+            "uniform vec3 uEmissive;\n" +
+            "uniform float uEmissiveIntensity;\n" +
+            "uniform float uRoughness;\n" +
+            "uniform float uMetalness;\n" +
+            "uniform float uOpacity;\n" +
+            "uniform float uAlphaTest;\n" +
+            "uniform int uHasMap;\n" +
+            "uniform int uHasEmissiveMap;\n" +
+            "uniform sampler2D uMap;\n" +
+            "uniform sampler2D uEmissiveMap;\n" +
+            "layout(location = 0) out vec4 o0;\n" +
+            "layout(location = 1) out vec4 o1;\n" +
+            "layout(location = 2) out vec4 o2;\n" +
+            "layout(location = 3) out vec4 o3;\n" +
+            "layout(location = 4) out vec4 o4;\n" +
+            "layout(location = 5) out vec4 o5;\n" +
+            NycShaderLib.COMMON +
+            "void main() {\n" +
+            "  vec3 texel = vec3(1.0);\n" +
+            "  float alpha = uOpacity;\n" +
+            "  if (uHasMap != 0) { vec4 t = texture(uMap, vUV); texel = pow((max(t.rgb, vec3(0.0)) + 0.055) / 1.055, vec3(2.4)); alpha *= t.a; }\n" +
+            "  if (alpha < uAlphaTest) discard;\n" +
+            "  vec3 albedo = uColor * vColor.rgb * texel;\n" +
+            "  vec3 nv = normalize(vNormalV);\n" +
+            "  vec3 viewDirV = normalize(-vViewPos);\n" +
+            "  if (dot(nv, viewDirV) < 0.0) nv = -nv;\n" +
+            "  vec3 em = uEmissive;\n" +
+            "  if (uHasEmissiveMap != 0) em *= pow((max(texture(uEmissiveMap, vUV).rgb, vec3(0.0)) + 0.055) / 1.055, vec3(2.4));\n" +
+            "  em *= uEmissiveIntensity;\n" +
+            "  vec2 oct = packNormalOct(nv);\n" +
+            "  vec2 gloss = vec2(clamp(1.0 - uRoughness, 0.0, 1.0), uMetalness > 0.0 ? max(uMetalness, 1.0 / 255.0) : 0.0);\n" +
+            "  o0 = vec4(em, 1.0);\n" +
+            "  o1 = vec4(oct, 0.0, 0.0);\n" +
+            "  o2 = vec4(0.0, 0.0, -vViewPos.z, 1.0);\n" +
+            "  o3 = vec4(sqrt(max(albedo, vec3(0.0))), 0.0);\n" +
+            "  o4 = vec4(gloss, 0.0, 1.0);\n" +
+            "  o5 = vec4(dot(oct, oct) * 0.5, 0.0, 0.0, 1.0);\n" +
+            "}\n";
+
+        private static const FS_GB_CLEAR:String =
+            "#version 300 es\n" +
+            "precision highp float;\n" +
+            "layout(location = 0) out vec4 o0;\n" +
+            "layout(location = 1) out vec4 o1;\n" +
+            "layout(location = 2) out vec4 o2;\n" +
+            "layout(location = 3) out vec4 o3;\n" +
+            "layout(location = 4) out vec4 o4;\n" +
+            "layout(location = 5) out vec4 o5;\n" +
+            "void main() { o0 = vec4(0.0); o1 = vec4(0.0); o2 = vec4(0.0, 0.0, 0.0, 1.0); o3 = vec4(0.0, 0.0, 0.0, 1.0); o4 = vec4(0.0, 0.0, 0.0, 1.0); o5 = vec4(0.0, 0.0, 0.0, 1.0); }\n";
+
+        private static const FS_COPY:String =
+            "#version 300 es\n" +
+            "precision highp float;\n" +
+            "in vec2 vUV;\n" +
+            "uniform sampler2D uSrc;\n" +
+            "uniform float uUVFlip;\n" +
+            "out vec4 fragColor;\n" +
+            "void main() { vec2 suv = (uUVFlip > 0.5) ? vec2(vUV.x, 1.0 - vUV.y) : vUV; fragColor = vec4(textureLod(uSrc, suv, 0.0).rgb, 1.0); }\n";
+
+        private static function buildLightingFs():String
+        {
+            return "#version 300 es\n" +
+                "precision highp float;\n" +
+                "in vec2 vUV;\n" +
+                "uniform sampler2D uGOutput;\nuniform sampler2D uGNormal;\nuniform sampler2D uGVelocity;\n" +
+                "uniform sampler2D uGSurface;\nuniform sampler2D uGGloss;\nuniform sampler2D uDepth;\n" +
+                "uniform sampler2D uDfgLut;\nuniform sampler2D uEnvAtlas;\nuniform sampler2D uShadowMap;\n" +
+                "uniform mat4 uProjInv;\nuniform mat4 uCamWorld;\nuniform vec2 uNdcZ;\nuniform vec3 uCamPos;\n" +
+                "uniform vec3 uSunDir;\nuniform vec3 uLightColor;\nuniform vec3 uHazeSunColor;\n" +
+                "uniform vec3 uHemiSky;\nuniform vec3 uHemiGround;\nuniform vec3 uHemiDir;\n" +
+                "uniform int uEnvHas;\nuniform float uEnvIntensity;\n" +
+                "uniform float uFogDensity;\nuniform float uFogHeight;\nuniform vec3 uFogColor;\n" +
+                "uniform mat4 uShadowMatrix;\nuniform int uShadowOn;\nuniform float uShadowBias;\n" +
+                "uniform float uShadowNormalBias;\nuniform float uShadowTexel;\nuniform float uShadowIntensity;\n" +
+                "uniform int uToneMode;\nuniform float uEncodeSrgb;\nuniform float uUVFlip;\n" +
+                "layout(location = 0) out vec4 fragColor;\n" +
+                NycShaderLib.COMMON + NycShaderLib.ENV_BRDF + NycShaderLib.PMREM_ATLAS +
+                ToneMappingChunks.PARS +
+                "vec3 nycToneMapD(vec3 c) {\n" +
+                "  if (uToneMode == 1) return LinearToneMapping(c);\n" +
+                "  if (uToneMode == 2) return ReinhardToneMapping(c);\n" +
+                "  if (uToneMode == 3) return CineonToneMapping(c);\n" +
+                "  if (uToneMode == 4) return ACESFilmicToneMapping(c);\n" +
+                "  if (uToneMode == 6) return AgXToneMapping(c);\n" +
+                "  if (uToneMode == 7) return NeutralToneMapping(c);\n" +
+                "  return c;\n}\n" +
+                "vec3 nycLinToSrgbD(vec3 c) { c = clamp(c, 0.0, 1.0); return clamp(pow(c, vec3(1.0 / 2.4)) * 1.055 - 0.055, vec3(0.0), vec3(1.0)); }\n" +
+                "vec3 nycFresnel(vec3 f, float f90, float dotVH) { float x = clamp(1.0 - dotVH, 0.0, 1.0); float x5 = clamp(x * x * x * x * x, 0.0, 0.9999); return (f - vec3(f90) * x5) / (1.0 - x5); }\n" +
+                "float nycShadeShadow(vec3 wp, vec3 N) {\n" +
+                "  if (uShadowOn == 0) return 1.0;\n" +
+                "  vec4 sc = uShadowMatrix * vec4(wp + N * uShadowNormalBias, 1.0);\n" +
+                "  if (sc.x < 0.0 || sc.x > 1.0 || sc.y < 0.0 || sc.y > 1.0 || sc.z > 1.0) return 1.0;\n" +
+                "  float ref = sc.z + uShadowBias;\n" +
+                "  float sum = 0.0;\n" +
+                "  for (int y = -1; y <= 1; y++) {\n" +
+                "    for (int x = -1; x <= 1; x++) {\n" +
+                "      float d = texture(uShadowMap, sc.xy + vec2(float(x), float(y)) * uShadowTexel).r;\n" +
+                "      sum += ref > d ? 0.0 : 1.0;\n" +
+                "    }\n" +
+                "  }\n" +
+                "  return mix(1.0, sum / 9.0, uShadowIntensity);\n}\n" +
+                "vec3 nycMultiBounce(float v, vec3 albedo) {\n" +
+                "  vec3 a = albedo * 2.0404 - 0.3324;\n" +
+                "  vec3 b = albedo * (-4.7951) + 0.6417;\n" +
+                "  vec3 c = albedo * 2.7552 + 0.6903;\n" +
+                "  vec3 t = v * a + b;\n" +
+                "  t = t * v + c;\n" +
+                "  t = t * v;\n" +
+                "  return max(t, vec3(v));\n}\n" +
+                "vec3 nycSpecMulti(vec2 fab, vec3 f0, float f90) {\n" +
+                "  vec3 ss = vec3(0.0); vec3 ms = vec3(0.0);\n" +
+                "  computeMultiscattering(fab, f0, f90, ss, ms);\n" +
+                "  return ss + ms;\n}\n" +
+                "vec3 nycBrdfGGX(vec3 lightDir, vec3 viewDir, vec3 normal, vec3 f0, float f90, float rough) {\n" +
+                "  float r = max(rough, 0.045);\n" +
+                "  float alpha = r * r;\n" +
+                "  float a2 = alpha * alpha;\n" +
+                "  vec3 halfDir = normalize(lightDir + viewDir);\n" +
+                "  float dotNL = clamp(dot(normal, lightDir), 0.0, 1.0);\n" +
+                "  float dotNV = clamp(dot(normal, viewDir), 0.0, 1.0);\n" +
+                "  float dotNH = clamp(dot(normal, halfDir), 0.0, 1.0);\n" +
+                "  float dotVH = clamp(dot(viewDir, halfDir), 0.0, 1.0);\n" +
+                "  vec3 F = nycFresnel(f0, f90, dotVH);\n" +
+                "  float gv = dotNL * sqrt(a2 + (1.0 - a2) * (dotNV * dotNV));\n" +
+                "  float gl = dotNV * sqrt(a2 + (1.0 - a2) * (dotNL * dotNL));\n" +
+                "  float V = 0.5 / max(gv + gl, 1e-6);\n" +
+                "  float denom = dotNH * dotNH * (a2 - 1.0) + 1.0;\n" +
+                "  float D = (1.0 / NYC_PI) * a2 / (denom * denom);\n" +
+                "  return F * (V * D);\n}\n" +
+                "void main() {\n" +
+                "  vec2 suv = (uUVFlip > 0.5) ? vec2(vUV.x, 1.0 - vUV.y) : vUV;\n" +
+                "  vec2 nOct = textureLod(uGNormal, suv, 0.0).rg;\n" +
+                "  vec2 gloss = textureLod(uGGloss, suv, 0.0).rg;\n" +
+                "  vec4 surface = textureLod(uGSurface, suv, 0.0);\n" +
+                "  float depth = textureLod(uDepth, suv, 0.0).r;\n" +
+                "  vec4 emissionOcclusion = vec4(textureLod(uGOutput, suv, 0.0).rgb, textureLod(uGVelocity, suv, 0.0).a);\n" +
+                "  float coverage = 1.0 - surface.a;\n" +
+                "  if (coverage <= 0.001 || isBgDepth(depth)) { fragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }\n" +
+                "  vec3 albedo = pow(clamp(surface.rgb / max(coverage, 0.001), vec3(0.0), vec3(1.0)), vec3(2.0));\n" +
+                "  float roughness = clamp(1.0 - gloss.x, 0.0, 1.0);\n" +
+                "  float metalness = clamp(gloss.y, 0.0, 1.0);\n" +
+                "  float ao = clamp((emissionOcclusion.a - surface.a) / max(coverage, 0.001), 0.0, 1.0);\n" +
+                "  vec3 emissive = emissionOcclusion.rgb / max(coverage, 0.001);\n" +
+                "  vec3 normalV = unpackNormalOct(nOct);\n" +
+                "  vec3 viewPos = viewPosFromDepthZ(vUV, depth, uProjInv, uNdcZ.x, uNdcZ.y);\n" +
+                "  vec3 positionW = (uCamWorld * vec4(viewPos, 1.0)).xyz;\n" +
+                "  vec3 normalW = normalize(mat3(uCamWorld) * normalV);\n" +
+                "  vec3 viewDirW = normalize(uCamPos - positionW);\n" +
+                "  vec3 specularColor = vec3(0.04);\n" +
+                "  vec3 specularColorBlended = mix(vec3(0.04), albedo, metalness);\n" +
+                "  float specularF90 = 1.0;\n" +
+                "  vec3 diffuseContribution = albedo * (1.0 - metalness);\n" +
+                "  vec2 dfg = sampleDfgLut(uDfgLut, roughness, clamp(dot(normalW, viewDirW), 0.0, 1.0));\n" +
+                "  float Ess = max(dfg.x + dfg.y, 1e-4);\n" +
+                "  vec3 multiScatteringCompensation = specularColorBlended * (1.0 / Ess - 1.0) + 1.0;\n" +
+                "  vec3 totalScatteringDielectric = nycSpecMulti(dfg, specularColor, specularF90);\n" +
+                "  vec3 totalScatteringMetallic = nycSpecMulti(dfg, albedo, specularF90);\n" +
+                "  vec3 totalScattering = mix(totalScatteringDielectric, totalScatteringMetallic, metalness);\n" +
+                "  float dotNL = clamp(dot(normalW, uSunDir), 0.0, 1.0);\n" +
+                "  float sh = nycShadeShadow(positionW, normalW);\n" +
+                "  vec3 irrDir = dotNL * uLightColor * sh;\n" +
+                "  vec3 halfDir = normalize(uSunDir + viewDirW);\n" +
+                "  vec3 Fdir = nycFresnel(specularColor, specularF90, clamp(dot(viewDirW, halfDir), 0.0, 1.0));\n" +
+                "  vec3 specBRDF = nycBrdfGGX(uSunDir, viewDirW, normalW, specularColorBlended, specularF90, roughness);\n" +
+                "  vec3 directSpecular = irrDir * specBRDF * multiScatteringCompensation;\n" +
+                "  vec3 directDiffuse = irrDir * (diffuseContribution / NYC_PI) * (1.0 - Fdir);\n" +
+                "  float hemiW = clamp(dot(normalW, uHemiDir) * 0.5 + 0.5, 0.0, 1.0);\n" +
+                "  vec3 hemiIrr = mix(uHemiGround, uHemiSky, hemiW);\n" +
+                "  vec3 viewDirV = normalize(-viewPos);\n" +
+                "  vec3 reflV = reflect(-viewDirV, normalV);\n" +
+                "  float r4 = pow(roughness, 4.0);\n" +
+                "  vec3 Rv = normalize(mix(reflV, normalV, r4));\n" +
+                "  vec3 Rw = normalize(mat3(uCamWorld) * Rv);\n" +
+                "  float alphaH = roughness * roughness;\n" +
+                "  float tH = alphaH * 2.0 / (alphaH + 1.0);\n" +
+                "  float dotRL = dot(Rw, uHemiDir);\n" +
+                "  float pixelHalfWidth = length(vec2(dFdx(dotRL), dFdy(dotRL))) * 0.5;\n" +
+                "  float lobeWidth2 = tH * tH * (1.0 - dotRL * dotRL);\n" +
+                "  float upper = sqrt(pow(dotRL + pixelHalfWidth, 2.0) + lobeWidth2);\n" +
+                "  float lower = sqrt(pow(dotRL - pixelHalfWidth, 2.0) + lobeWidth2);\n" +
+                "  float hemiSpecW = clamp(dotRL / max(upper + lower, 2e-4) + 0.5, 0.0, 1.0);\n" +
+                "  vec3 hemiRadiance = mix(uHemiGround, uHemiSky, hemiSpecW) / NYC_PI;\n" +
+                "  vec3 envRadiance = vec3(0.0);\n" +
+                "  vec3 envIrr = vec3(0.0);\n" +
+                "  if (uEnvHas != 0) {\n" +
+                "    envRadiance = samplePmremAtlas(uEnvAtlas, Rw, roughness) * uEnvIntensity;\n" +
+                "    envIrr = samplePmremAtlas(uEnvAtlas, normalW, 1.0) * NYC_PI * uEnvIntensity;\n" +
+                "  }\n" +
+                "  vec3 irradiance = hemiIrr + envIrr;\n" +
+                "  vec3 specRadiance = hemiRadiance + envRadiance;\n" +
+                "  vec3 diffuseIrradiance = irradiance * nycMultiBounce(ao, diffuseContribution);\n" +
+                "  vec3 indirectDiffuse = diffuseIrradiance * (diffuseContribution / NYC_PI) * (1.0 - totalScatteringDielectric);\n" +
+                "  vec3 indirectSpecular = specRadiance * totalScattering;\n" +
+                "  float aoNV = clamp(dot(normalW, viewDirW), 0.0, 1.0) + ao;\n" +
+                "  float aoExp = exp2(-(1.0 - 16.0 * roughness));\n" +
+                "  float soNode = clamp(ao - (1.0 - pow(max(aoNV, 0.0), aoExp)), 0.0, 1.0);\n" +
+                "  indirectSpecular *= nycMultiBounce(soNode, specularColorBlended);\n" +
+                "  vec3 outgoing = directDiffuse + directSpecular + indirectDiffuse + indirectSpecular + emissive;\n" +
+                "  vec3 toFrag = positionW - uCamPos;\n" +
+                "  float dist = length(toFrag);\n" +
+                "  vec3 dir = toFrag / max(dist, 0.001);\n" +
+                "  vec3 horizonDir = normalize(vec3(dir.x, max(dir.y, 0.015), dir.z));\n" +
+                "  vec3 skyColor = (uEnvHas != 0) ? samplePmremAtlas(uEnvAtlas, horizonDir, 0.0) : uFogColor;\n" +
+                "  float H = uFogHeight;\n" +
+                "  float ya = max(positionW.y, 0.0);\n" +
+                "  float yb = max(uCamPos.y, 0.0);\n" +
+                "  float dy = yb - ya;\n" +
+                "  float ea = exp(-ya / H);\n" +
+                "  float eb = exp(-yb / H);\n" +
+                "  float meanDensity = abs(dy) > 1.0 ? ((ea - eb) * H / dy) : ea;\n" +
+                "  float tau = uFogDensity * dist * meanDensity;\n" +
+                "  float factor = 1.0 - exp(-tau * tau);\n" +
+                "  float g = 0.7;\n" +
+                "  float k = (1.0 + g * g) - dot(dir, uSunDir) * 2.0 * g;\n" +
+                "  float phase = inversesqrt(max(k * k * k, 1e-12)) * ((1.0 - g * g) / (4.0 * NYC_PI));\n" +
+                "  vec3 inscatter = uHazeSunColor * phase * (1.0 - exp(-tau)) * (1.0 - factor);\n" +
+                "  vec3 fogged = mix(outgoing, skyColor, factor) + inscatter;\n" +
+                "  vec3 outC = nycToneMapD(fogged);\n" +
+                "  if (uEncodeSrgb > 0.5) outC = nycLinToSrgbD(outC);\n" +
+                "  fragColor = vec4(outC, 1.0);\n" +
+                "}\n";
+        }
+    }
+}
