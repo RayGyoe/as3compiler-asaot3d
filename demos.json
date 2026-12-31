@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-30T14:28:38.171Z",
+  "generated": "2026-12-31T02:30:40.399Z",
   "font": "fonts/Arial.ttf",
   "groups": [
     {
@@ -522,6 +522,23 @@
         "index.wasm"
       ],
       "wallMs": 76268
+    },
+    {
+      "dir": "shanghai",
+      "title": "上海一江两岸",
+      "group": "showcase",
+      "blurb": "外滩·陆家嘴·豫园·外白渡桥·武康路｜Blender 15 地标建模 + 49k OSM 建筑｜灯光秀+500 无人机编队、游船轮渡+船笛、平流雾穿云与黄梅雨夜、行人/驾车/单车/直升机/游船 5 模式与中文面板小地图（纯原生着色器直通）",
+      "status": "ok",
+      "bytes": 27944482,
+      "ms": 59511,
+      "assets": 2,
+      "files": [
+        "index.data",
+        "index.html",
+        "index.js",
+        "index.wasm"
+      ],
+      "wallMs": 59550
     },
     {
       "dir": "endtime-m37",
