@@ -42,8 +42,10 @@
 // 130 meshes / 1.0 M reflection vertices and ~5.5 ms CPU, which pushed the 60 fps
 // frame over budget; the skips are recorded in apps/nyc-m36/docs/threejs-gap.md §4.
 package city
-{
-    import flash.display3D.Context3D;
+    {
+        import asaot.three.objects.Mesh;
+        import asaot.three.materials.ShaderMaterial;
+        import flash.display3D.Context3D;
     import flash.display3D.textures.TextureBase;
 
     import asaot.three.NativeShaderRenderer;
@@ -172,12 +174,11 @@ package city
             // only (see _skipInReflection) and restored before the main pass.
             var hid:Array = [];
             scene.traverse(function (o:Object3D):void {
-                if (!o.visible || o.name == null) return;
-                if (_skipInReflection(o.name))
-                {
-                    o.visible = false;
-                    hid.push(o);
-                }
+                if (!o.visible) return;
+                var gmsh:Mesh = o as Mesh;
+                var gsm:ShaderMaterial = gmsh != null && gmsh.material != null ? gmsh.material as ShaderMaterial : null;
+                if ((gsm != null && gsm.name != null && gsm.name.indexOf("GbCustom_") == 0) || (o.name != null && _skipInReflection(o.name)))
+                { o.visible = false; hid.push(o); }
             });
             _renderer.render(scene, _cam);
             var hi:int;

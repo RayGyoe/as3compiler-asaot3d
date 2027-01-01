@@ -26,8 +26,10 @@
 // setRoadReflection), exactly like CityReflection's mirror pass does for the
 // road; the frame loop re-arms both afterwards.
 package city
-{
-    import flash.display3D.Context3D;
+    {
+        import asaot.three.objects.Mesh;
+        import asaot.three.materials.ShaderMaterial;
+        import flash.display3D.Context3D;
     import flash.display3D.textures.TextureBase;
 
     import asaot.three.NativeShaderRenderer;
@@ -96,8 +98,15 @@ package city
             _cam.position.set(x, y, z);
             _cam.up.set(0, 1, 0);
             _cam.lookAt(x + dx, y, z + dz);
+            var gb43Hid:Array = [];
+            scene.traverse(function (o:Object3D):void {
+                var msh:Mesh = o as Mesh;
+                if (msh == null || !msh.visible || msh.material == null) return;
+                var sm:ShaderMaterial = msh.material as ShaderMaterial;
+                if (sm != null && sm.name != null && sm.name.indexOf("GbCustom_") == 0) { msh.visible = false; gb43Hid.push(msh); }
+            });
             _context.setRenderToTexture(_faces[face], true);
-            _renderer.render(scene, _cam);
+            try { _renderer.render(scene, _cam); } finally { for (var gi:int = 0; gi < gb43Hid.length; gi++) (gb43Hid[gi] as Object3D).visible = true; }
             _context.setRenderToBackBuffer();
 
             set.setProbeEnabled(true);

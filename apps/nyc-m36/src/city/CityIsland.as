@@ -429,8 +429,7 @@ package city
             m.metalness = 0.03;
             m.emissive.setHex(0x1b2027);
             m.emissiveIntensity = 0;
-            city.grounds.push(m);
-            _addStatic(geo, m, "island-land", false, true);
+            _addStatic(geo, NycFacadeMaterials.groundRoadMaterial(), "island-land", false, true);
         }
 
         private function _buildBlocks(city:City):void
@@ -451,8 +450,7 @@ package city
             m.map = CityTextures.sidewalk();
             m.emissive.setHex(0x212429);
             m.emissiveIntensity = 0;
-            city.grounds.push(m);
-            _addStatic(geo, m, "island-sidewalks", false, true);
+            _addStatic(geo, NycFacadeMaterials.groundSidewalkMaterial(), "island-sidewalks", false, true);
         }
 
         private function _buildParks(city:City):void
@@ -481,8 +479,7 @@ package city
             m.map = CityTextures.park();
             m.emissive.setHex(0x1d2618);
             m.emissiveIntensity = 0;
-            city.grounds.push(m);
-            _addStatic(geo, m, "island-parks", false, false);
+            _addStatic(geo, NycFacadeMaterials.groundLawnMaterial(false), "island-parks", false, false);
         }
 
         private function _buildPiers(city:City):void

@@ -105,6 +105,11 @@ package city
             _std("statue", 0x5c7a68, 0.35, 0.65, false);
             _std("gold", 0xffc938, 0.22, 0.78, false);
             _std("rock", 0x4c4e52, 0.86, 0.12, false);
+            // Batch 43: Central Park SDF ground covers + grass/park path/drive materials.
+            _mats["base"] = NycFacadeMaterials.groundParkMaterial();
+            _mats["meadow"] = NycFacadeMaterials.groundMeadowMaterial();
+            _mats["path"] = NycFacadeMaterials.groundParkPathMaterial();
+            _mats["drive"] = NycFacadeMaterials.groundRoadMaterial();
         }
 
         private function _g(key:String):CityGeo

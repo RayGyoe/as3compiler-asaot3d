@@ -34,6 +34,8 @@ package city
         // instances that receive addFacadeWall calls; all other callers unchanged).
         private var _box:Vector.<Number> = null;
         private var _wall:Vector.<Number> = null;
+        private var _shopWall:Vector.<Number> = null;
+        private var _shopInfo:Vector.<Number> = null;
         private var _chunks:Vector.<BufferGeometry> = new Vector.<BufferGeometry>();
         // Running totals across sealed chunks: the arrays are emptied by
         // sealChunk(), so a caller cannot read the count off the live buffers.
@@ -147,6 +149,45 @@ package city
             this._pushWall(alongB, below, kind);
             this._pushBox(width, boxY, exposedH, seedVal);
             this._pushWall(alongA, 0, kind);
+        }
+
+        // Batch 43 storefront ground-floor quad (shop-interiors.js / building-footprints).
+        // Vertex order matches addFacadeWall so outward normal is (dz, 0, -dx)/len.
+        // aShopWall = (localX across shop, shopWidth, wallTop, 0)
+        // aShop     = (shopSeed, namePick, lit 0/1, hasAwning 0/1)
+        public function enableShopAttrs():void
+        {
+            if (_shopWall == null) {
+                _shopWall = new Vector.<Number>();
+                _shopInfo = new Vector.<Number>();
+            }
+        }
+
+        public function addShopQuad(ax:Number, az:Number, bx:Number, bz:Number,
+                                    bottomY:Number, topY:Number, shopWidth:Number,
+                                    shopSeed:Number, namePick:Number, lit:Number, hasAwning:Number):void
+        {
+            if (_shopWall == null) enableShopAttrs();
+            if (topY - bottomY < 0.05) return;
+            var dx:Number = bx - ax, dz:Number = bz - az;
+            var len:Number = Math.sqrt(dx * dx + dz * dz);
+            if (len < 0.05) return;
+            var nx:Number = dz / len;
+            var nz:Number = -dx / len;
+            this._ensure(4);
+            var b:int = this._pos.length / 3;
+            this._push(ax, bottomY, az, nx, 0, nz, 0, 0);
+            this._push(bx, topY, bz, nx, 0, nz, 1, 1);
+            this._push(bx, bottomY, bz, nx, 0, nz, 1, 0);
+            this._push(ax, topY, az, nx, 0, nz, 0, 1);
+            this._idx.push(b, b + 1, b + 2, b, b + 3, b + 1);
+            // Viewer screen-right for outward normal (dz,-dx) is (-dx,-dz), i.e. b->a;
+            // match b43Storefront ray tangent (n.z, -n.x) so localX=0 is street-left.
+            var lxs:Array = [shopWidth, 0.0, 0.0, shopWidth];
+            for (var i:int = 0; i < 4; i++) {
+                this._shopWall.push(Number(lxs[i]), shopWidth, topY, 0.0);
+                this._shopInfo.push(shopSeed, namePick, lit, hasAwning);
+            }
         }
 
         private function _pushBox(x:Number, y:Number, z:Number, w:Number):void
@@ -908,6 +949,11 @@ package city
                 g.setAttribute("aBox", new BufferAttribute(_box, 4));
                 g.setAttribute("aWall", new BufferAttribute(_wall, 4));
             }
+            if (_shopWall != null)
+            {
+                g.setAttribute("aShopWall", new BufferAttribute(_shopWall, 4));
+                g.setAttribute("aShop", new BufferAttribute(_shopInfo, 4));
+            }
             g.setIndex(new BufferAttribute(_idx, 1));
             g.computeBoundingSphere();
             _chunks.push(g);
@@ -919,6 +965,11 @@ package city
             {
                 _box = new Vector.<Number>();
                 _wall = new Vector.<Number>();
+            }
+            if (_shopWall != null)
+            {
+                _shopWall = new Vector.<Number>();
+                _shopInfo = new Vector.<Number>();
             }
         }
 

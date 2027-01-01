@@ -433,6 +433,8 @@ package city
             if (u["uRoadWetness"] != null && ls != null && ls["roadWetness"] !== undefined) {
                 u["uRoadWetness"]["value"] = Number(ls["roadWetness"]);
             }
+            if (ls != null && u["uSkyHorizon"] != null && ls["skyHorizon"] != null) u["uSkyHorizon"]["value"] = ls["skyHorizon"];
+            if (ls != null && u["uSkyTop"] != null && ls["skyTop"] != null) u["uSkyTop"]["value"] = ls["skyTop"];
             if (u["uNoise"] != null) {
                 u["uNoise"]["value"] = (tables != null && tables.noiseTable != null) ? tables.noiseTable : _dfgFallback;
             }
@@ -643,6 +645,13 @@ package city
             var transparent:Boolean = mat.transparent;
             var blend:int = transparent ? mat.blending : Material.NoBlending;
             var linearPath:Boolean = !(linearDebug || (opts != null && opts["linear"] == true));
+            if (sm != null && sm.name != null && sm.name.indexOf("NycBillboardLed") == 0)
+            {
+                var uLed:Object = sm.uniforms;
+                var lsLed:Object = opts != null && opts["lightState"] != null ? opts["lightState"] : LightPresets.presetState(0, null);
+                if (uLed["uNycTime"] != null) uLed["uNycTime"]["value"] = opts != null && opts["time"] != null ? Number(opts["time"]) : 0.0;
+                if (uLed["uInteriorGlow"] != null && lsLed != null && lsLed["interiorGlow"] != null) uLed["uInteriorGlow"]["value"] = Number(lsLed["interiorGlow"]);
+            }
             if (linearPath) {
                 useMat = getLinearForwardVariant(useMat);
             }
@@ -1279,7 +1288,7 @@ package city
                 "  if (uToneMode == 7) return NeutralToneMapping(c);\n" +
                 "  return c;\n}\n" +
                 "vec3 nycLinToSrgbD(vec3 c) { c = clamp(c, 0.0, 1.0); return clamp(pow(c, vec3(1.0 / 2.4)) * 1.055 - 0.055, vec3(0.0), vec3(1.0)); }\n" +
-                "vec3 nycFresnel(vec3 f, float f90, float dotVH) { float x = clamp(1.0 - dotVH, 0.0, 1.0); float x5 = clamp(x * x * x * x * x, 0.0, 0.9999); return (f - vec3(f90) * x5) / (1.0 - x5); }\n" +
+                "vec3 nycFresnel(vec3 f, float f90, float dotVH) { float x = clamp(1.0 - dotVH, 0.0, 1.0); float x5 = x * x * x * x * x; return mix(f, vec3(f90), x5); }\n" +
 
                 "vec3 nycMultiBounce(float v, vec3 albedo) {\n" +
                 "  vec3 a = albedo * 2.0404 - 0.3324;\n" +

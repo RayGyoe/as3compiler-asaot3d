@@ -48,7 +48,9 @@ package city
         public static function makeTemplate(key:String, inst:Boolean, fsBody:String,
                                             uniforms:Object, samplers:Object,
                                             useNoise:Boolean, boxAttrs:Boolean = false,
-                                            batchLib:String = ""):ShaderMaterial
+                                            batchLib:String = "", extraVsIn:String = "",
+                                            extraVsOut:String = "", extraVsBody:String = "",
+                                            doubleSide:Boolean = false, extraFsIn:String = ""):ShaderMaterial
         {
             var existing:ShaderMaterial = _registry[key] as ShaderMaterial;
             if (existing != null) return existing;
@@ -58,8 +60,9 @@ package city
             }
             var m:ShaderMaterial = new ShaderMaterial();
             m.name = "GbCustom_" + key;
-            m.vertexShader = buildVs(inst, boxAttrs);
-            m.fragmentShader = buildFs(fsBody, useNoise, (fsBody + batchLib).indexOf("uWindowWidth") >= 0, boxAttrs, batchLib);
+            m.side = doubleSide ? Material.DoubleSide : Material.FrontSide;
+            m.vertexShader = buildVs(inst, boxAttrs, extraVsIn, extraVsOut, extraVsBody);
+            m.fragmentShader = buildFs(fsBody, useNoise, (fsBody + batchLib).indexOf("uWindowWidth") >= 0, boxAttrs, batchLib, extraFsIn);
             var u:Object = {
                 uPrevProj: { value: identityM4() },
                 uPrevView: { value: identityM4() },
@@ -281,7 +284,8 @@ package city
             return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
         }
 
-        private static function buildVs(inst:Boolean, boxAttrs:Boolean = false):String
+        private static function buildVs(inst:Boolean, boxAttrs:Boolean = false,
+                                       extraVsIn:String = "", extraVsOut:String = "", extraVsBody:String = ""):String
         {
             var s:String = "#version 300 es\n" +
                 "precision highp float;\n" +
@@ -297,6 +301,8 @@ package city
                 s += "in vec4 aBox;\nin vec4 aWall;\n" + NycShaderLib.HASH_PURE + NycShaderLib.LOOK_HASH +
                     "out vec4 vBox;\nout vec4 vWall;\nout vec4 vLook;\n";
             }
+            if (extraVsIn != "") s += extraVsIn;
+            if (extraVsOut != "") s += extraVsOut;
             s += "uniform mat4 modelMatrix;\nuniform mat4 modelViewMatrix;\nuniform mat4 projectionMatrix;\n" +
                 "uniform mat4 uPrevProj;\nuniform mat4 uPrevView;\nuniform mat4 uPrevModel;\n" +
                 "out vec3 vWorld;\nout vec3 vLocalPos;\nout vec3 vLocalNormal;\nout vec3 vWorldNormalRaw;\nout vec3 vNormalW;\n" +
@@ -328,17 +334,19 @@ package city
                 "    vVel = vec3(curClip.xy / curClip.w - prevClip.xy / prevClip.w, mv.z - prevViewP.z);\n" +
                 "  } else { vVel = vec3(0.0); }\n" +
                 (boxAttrs ? "  vBox = aBox; vWall = aWall; vLook = buildingLookHash(aBox.w);\n" : "") +
+                extraVsBody +
                 "  gl_Position = curClip;\n}\n";
             return s;
         }
 
-        private static function buildFs(fsBody:String, useNoise:Boolean, withCellUniforms:Boolean, boxAttrs:Boolean = false, batchLib:String = ""):String
+        private static function buildFs(fsBody:String, useNoise:Boolean, withCellUniforms:Boolean, boxAttrs:Boolean = false, batchLib:String = "", extraFsIn:String = ""):String
         {
             return "#version 300 es\n" +
                 "precision highp float;\n" +
                 "in vec3 vWorld;\nin vec3 vLocalPos;\nin vec3 vLocalNormal;\nin vec3 vWorldNormalRaw;\n" +
                 "in vec3 vNormalW;\nin vec3 vNormalV;\nin vec3 vViewPos;\nin vec2 vUV;\nin vec3 vVel;\n" +
                 (boxAttrs ? "in vec4 vBox;\nin vec4 vWall;\nin vec4 vLook;\n" : "") +
+                extraFsIn +
                 "uniform vec3 uCamPos;\nuniform float uInteriorGlow;\nuniform float uRoadWetness;\n" +
                 (useNoise ? "uniform sampler2D uNoise;\n" : "") +
                 "layout(location = 0) out vec4 o0;\n" +
@@ -364,6 +372,138 @@ package city
                 (withCellUniforms ? "uniform float uWindowWidth;\nuniform float uFloorHeight;\n" +
                     "vec4 aBoxUnused() { return vec4(0.0); }\nvec4 aWallUnused() { return vec4(0.0); }\n" : "") +
                 batchLib + "void main() {\n" + fsBody + "}\n";
+        }
+
+        // ---- Batch 43: ground, storefront interiors, awnings/blade signs, LED ----
+        // Ground/water samplers and custom per-vertex attributes; program count
+        // stays bounded (11 existing + 10 batch-43 = 21 <= MAX_PROGRAMS 24).
+        private static const SHOP_GB_VS_IN:String = "layout(location = 3) in vec4 aShopWall;\nlayout(location = 4) in vec4 aShop;\n";
+        private static const SHOP_GB_VS_OUT:String = "out vec4 vShopWall;\nflat out vec4 vShop;\n";
+        private static const SHOP_GB_FS_IN:String = "in vec4 vShopWall;\nflat in vec4 vShop;\n";
+        private static const SHOP_GB_VS_BODY:String = "  vShopWall = aShopWall; vShop = aShop;\n";
+
+        private static const AWN_GB_VS_IN:String = "layout(location = 6) in vec4 aAwnCol;\nlayout(location = 7) in vec4 aAwnStyle;\n";
+        private static const AWN_GB_VS_OUT:String = "flat out vec4 vAwnCol;\nflat out vec4 vAwnStyle;\nout float vAwnPart;\n";
+        private static const AWN_GB_FS_IN:String = "flat in vec4 vAwnCol;\nflat in vec4 vAwnStyle;\nin float vAwnPart;\n";
+        private static const AWN_GB_VS_BODY:String = "  vAwnCol = aAwnCol; vAwnStyle = aAwnStyle; vAwnPart = iColor.x;\n";
+
+        private static const BLD_GB_VS_IN:String = "layout(location = 6) in vec4 aBladeCol;\nlayout(location = 7) in vec4 aBladeInfo;\n";
+        private static const BLD_GB_VS_OUT:String = "flat out vec4 vBladeCol;\nflat out vec4 vBladeInfo;\n";
+        private static const BLD_GB_FS_IN:String = "flat in vec4 vBladeCol;\nflat in vec4 vBladeInfo;\n";
+        private static const BLD_GB_VS_BODY:String = "  vBladeCol = aBladeCol; vBladeInfo = aBladeInfo;\n";
+
+        public static function groundRoadMaterial():ShaderMaterial
+        {
+            return makeTemplate("ground.road.v1", false, NycGroundShaders.ROAD_BODY,
+                { uAsphalt: null, uSkyHorizon: { value: [0.4, 0.5, 0.6] }, uSkyTop: { value: [0.2, 0.35, 0.6] } },
+                { uAsphalt: "repeat/linear/miplinear" }, true, false,
+                NycGroundShaders.BASE + NycGroundShaders.GROUND_COMMON);
+        }
+
+        public static function groundSidewalkMaterial():ShaderMaterial
+        {
+            return makeTemplate("ground.sidewalk.v1", false, NycGroundShaders.SIDEWALK_BODY,
+                { uCrack: null, uConcrete: null },
+                { uCrack: "repeat/linear/miplinear", uConcrete: "repeat/linear/miplinear" }, true, false,
+                NycGroundShaders.BASE + NycGroundShaders.GROUND_COMMON);
+        }
+
+        public static function groundCurbMaterial():ShaderMaterial
+        {
+            return makeTemplate("ground.curb.v1", false, NycGroundShaders.CURB_BODY,
+                null, null, true, false,
+                NycGroundShaders.BASE + NycGroundShaders.GROUND_COMMON, "", "", "", true);
+        }
+
+        public static function groundLawnMaterial(meadow:Boolean = false):ShaderMaterial
+        {
+            if (meadow) {
+                return makeTemplate("ground.meadow.v1", false, NycGroundShaders.LAWN_BODY,
+                    { uMeadow: { value: 1.0 } }, null, true, false,
+                    NycGroundShaders.BASE + NycGroundShaders.GRASS + NycGroundShaders.LAWN_LIB);
+            }
+            return makeTemplate("ground.lawn.v1", false, NycGroundShaders.LAWN_BODY,
+                { uMeadow: { value: 0.0 } }, null, true, false,
+                NycGroundShaders.BASE + NycGroundShaders.GRASS + NycGroundShaders.LAWN_LIB);
+        }
+
+        public static function groundMeadowMaterial():ShaderMaterial
+        {
+            return groundLawnMaterial(true);
+        }
+
+        public static function groundParkPathMaterial():ShaderMaterial
+        {
+            return makeTemplate("ground.parkpath.v1", false, NycGroundShaders.PARK_PATH_BODY,
+                { uPathBase: { value: hexToLinearArray(0x77736b) } }, null, true, false,
+                NycGroundShaders.BASE + NycGroundShaders.GRASS + NycGroundShaders.GROUND_COMMON + NycGroundShaders.PARK_PATH_LIB);
+        }
+
+        public static function groundParkMaterial():ShaderMaterial
+        {
+            return makeTemplate("ground.park.v1", false, NycGroundShaders.PARK_GROUND_BODY,
+                { uParkA: null, uParkB: null },
+                { uParkA: "clamp/linear/miplinear", uParkB: "clamp/linear/miplinear" }, true, false,
+                NycGroundShaders.BASE + NycGroundShaders.GRASS + NycGroundShaders.GROUND_COMMON);
+        }
+
+        public static function storefrontMaterial():ShaderMaterial
+        {
+            return makeTemplate("storefront.v1", false, NycGroundShaders.STOREFRONT_BODY,
+                { uShopLabel: null, uShopAtlas: null },
+                { uShopLabel: "clamp/linear/miplinear", uShopAtlas: "clamp/linear/miplinear" }, true, false,
+                NycGroundShaders.BASE + NycGroundShaders.STOREFRONT_LIB,
+                SHOP_GB_VS_IN, SHOP_GB_VS_OUT, SHOP_GB_VS_BODY, false, "");
+        }
+
+        public static function awningMaterial():ShaderMaterial
+        {
+            return makeTemplate("awning.v1", true, NycGroundShaders.AWNING_BODY,
+                { uShopLabel: null },
+                { uShopLabel: "clamp/linear/miplinear" }, false, false,
+                NycGroundShaders.BASE + NycGroundShaders.AWNING_LIB,
+                AWN_GB_VS_IN, AWN_GB_VS_OUT, AWN_GB_VS_BODY, true, "");
+        }
+
+        public static function bladeMaterial():ShaderMaterial
+        {
+            return makeTemplate("blade.v1", true, NycGroundShaders.BLADE_BODY,
+                { uBladeAtlas: null },
+                { uBladeAtlas: "clamp/linear/miplinear" }, false, false,
+                NycGroundShaders.BASE + NycGroundShaders.BLADE_LIB,
+                BLD_GB_VS_IN, BLD_GB_VS_OUT, BLD_GB_VS_BODY, false, "");
+        }
+
+        // Forward unlit HDR Times Square LED screen. NycDeferred wraps it with
+        // getLinearForwardVariant (fog + tone-map chain) and skips G-buffer.
+        public static function billboardLedMaterial():ShaderMaterial
+        {
+            var key:String = "led.billboard.forward.v1";
+            var existing:ShaderMaterial = lookup(key);
+            if (existing != null) return existing;
+            var m:ShaderMaterial = new ShaderMaterial();
+            m.name = "NycBillboardLed_" + key;
+            m.vertexShader = NycGroundShaders.LED_VS;
+            m.fragmentShader = NycGroundShaders.LED_FS;
+            m.uniforms = {
+                uAdSheet: { value: null },
+                uNycTime: { value: 0.0 },
+                uInteriorGlow: { value: 0.24 }
+            };
+            m.samplers = { uAdSheet: "clamp/linear/miplinear" };
+            m.lights = false;
+            m.transparent = false;
+            m.depthTest = true;
+            m.depthWrite = true;
+            m.side = Material.DoubleSide;
+            _registry[key] = m;
+            _keys.push(key); // note: forward material, not drawn in G-buffer (no GbCustom_ prefix)
+            return m;
+        }
+
+        public static function srgbHexToLinearArray(hex:uint):Array
+        {
+            return hexToLinearArray(hex);
         }
 
         private static function identityM4():Vector.<Number>

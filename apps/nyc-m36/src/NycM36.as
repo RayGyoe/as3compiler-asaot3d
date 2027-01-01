@@ -105,6 +105,7 @@ package
     import city.NycDeferred;
     import flash.display3D.Context3DNative;
 import city.NycTables;
+    import city.NycGroundTex;
     import city.CityAudio;
     import city.CityTextures;
     import city.Controllers;
@@ -431,6 +432,14 @@ import city.NycTables;
                     trace("[NycDeferred] init EXCEPTION: " + eDef.message);
                     _deferred = null;
                 }
+            }
+            // Batch 43: offline ground / storefront / signage texture pack upload.
+            if (_context != null) {
+                NycGroundTex.load(_context, function():void {
+                    logLine("[NycGroundTex] b43 textures ready");
+                }, function(errG:Error):void {
+                    logLine("[NycGroundTex] FAILED: " + errG.message);
+                });
             }
             if (nr != null)
             {

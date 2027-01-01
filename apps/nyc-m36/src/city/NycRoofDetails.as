@@ -39,6 +39,10 @@ package city
         private static const SAFETY_WATER_TOWERS:int = 8000;
         private static const SAFETY_HVAC:int = 20000;
         private static const SAFETY_SHEDS:int = 4000;
+        private static const SAFETY_AWNING_PLACEMENT:int = 90000;
+        // Batch 43: exact reference awnings/blade signs emitted by the same rand stream.
+        public static var lastAwnings:Array = [];
+        public static var lastAwningShops:Object = {};
 
         private var _reserves:Array = [];
         private var _cells:Object = {};
@@ -58,6 +62,8 @@ package city
         {
             var runT0:int = getTimer();
             _allBuildings = data.buildings;
+            lastAwnings = [];
+            lastAwningShops = {};
             var n:int = data.buildingCount;
             for (var pi:int = 0; pi < n; pi++) {
                 if (CityLandmarks.isReserved(data.minX[pi], data.minZ[pi], data.maxX[pi], data.maxZ[pi])) continue;
@@ -164,8 +170,14 @@ package city
                     }
                 }
 
-                // 3. Sidewalk construction sheds (reference shop-unit loop, max 4 per building).
+                // 3. Shop awnings + construction sheds (building-details.js shop-unit loop).
+                //    Exact rand() consumption order: >0.3 gate, then shed roll when
+                //    !shedPlacedB, then for storefronts the shop colour/stripe/backlit/blade
+                //    draws (shopAt uses its own integer hash and draws NO rand()).
+                var hasSfB:Boolean = bb["storefronts"] != null ? Boolean(bb["storefronts"]) : (height >= 6 && CityBuilder.mulberry((seed ^ 0x53544f52) | 0) < 0.55);
+                var groundFloorB:Number = CityBuilder.storeyFloorHeight(style);
                 var shedCountB:int = 0;
+                var shedPlacedB:Boolean = false;
                 for (var se:int = 0; se < edges.length && shedCountB < 4; se++) {
                     var ee:Object = edges[se];
                     var elen:Number = Number(ee["length"]);
@@ -181,24 +193,30 @@ package city
                         if (blocked(sx + enx * 2.65, sz + enz * 2.65, 5.2, dd + 0.4, scs, ssn, false, bi, neighbours, roofTopRef)) continue;
                         var sry:Number = Math.atan2(ssn, scs);
                         var item:Object = null;
-                        if (detail.length < 1 && nextRand() < 0.06) {
+                        if (!shedPlacedB && nextRand() < 0.06) {
                             if ((shedXf.length >> 2) < SAFETY_SHEDS) {
-                                _inst(shedXf, shedSz, sx + enx * 2, 3.82,
-                                      sz + enz * 2, sry, 3.8, 0.85, dd);
-                                shedCountB++;
-                                item = { x: sx + enx * 2, z: sz + enz * 2, w: 3.8, d: dd };
+                                _inst(shedXf, shedSz, sx + enx * 2, 3.82, sz + enz * 2, sry, 3.8, 0.85, dd);
                             }
+                            shedPlacedB = true;
+                            item = { x: sx + enx * 2, z: sz + enz * 2, w: 3.8, d: dd };
                         } else {
-                            // Awning draws consumed to keep shed rand sequence aligned
-                            // (awning geometry itself lands in batch 43 storefront-details).
-                            var awSeedPick:Number = nextRand();
-                            var awStripe:Number = nextRand();
-                            var awBack:Number = nextRand();
-                            var awBlade:Number = nextRand();
-                            var awBladeSign:Number = awBlade < 0.5 ? nextRand() : 0.0;
-                            if (awSeedPick < -1 && awStripe < -1 && awBack < -1 && awBladeSign < -1) trace("unreachable");
-                            var awW:Number = 1.4;
-                            item = { x: sx + enx * awW * 0.5, z: sz + enz * awW * 0.5, w: awW, d: dd };
+                            if (!hasSfB) continue;
+                            var sShop:Object = CityBuilder.shopAt(sx, sz);
+                            var colorIdx:int = int(Math.floor(nextRand() * 8.0));
+                            var stripes:Boolean = nextRand() < 0.25;
+                            var backlit:Boolean = nextRand() < 0.35;
+                            var bladeSide:int = 0;
+                            if (nextRand() < 0.5) bladeSide = nextRand() < 0.5 ? -1 : 1;
+                            if (lastAwnings.length < SAFETY_AWNING_PLACEMENT) {
+                                lastAwnings.push({
+                                    x: sx, z: sz, y: groundFloorB - 0.05, ry: sry, d: dd,
+                                    colorIdx: colorIdx, stripes: stripes, backlit: backlit,
+                                    lit: Boolean(sShop["lit"]), namePick: Number(sShop["namePick"]),
+                                    blade: bladeSide, shop: String(sShop["shop"])
+                                });
+                                lastAwningShops[String(sShop["shop"])] = true;
+                            }
+                            item = { x: sx + enx * 0.7, z: sz + enz * 0.7, w: 1.4, d: dd };
                         }
                         if (item != null) {
                             var corners:Array = boxCornersFlat(Number(item["x"]), Number(item["z"]), Number(item["w"]), Number(item["d"]), scs, ssn);
@@ -213,6 +231,7 @@ package city
                             }
                             detail.push({ x0: xsMin, x1: xsMax, z0: zsMin, z1: zsMax, h: 0, ownerIdx: -1,
                                 poly: { outer: corners, holes: [] } });
+                            shedCountB++;
                         }
                     }
                     if (shedCountB === 4) break;
