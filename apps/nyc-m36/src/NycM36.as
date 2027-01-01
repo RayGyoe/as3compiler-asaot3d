@@ -397,6 +397,11 @@ import city.NycTables;
                 try
                 {
                     _deferred = new NycDeferred(nr, _context);
+                    var isWebSL:Boolean = _context != null && _context.driverInfo != null && _context.driverInfo.toLowerCase().indexOf("webgl") >= 0;
+                    var slBase:String = isWebSL ? "./assets/nyc/v2/" : ("file:///" + File.applicationDirectory.resolvePath("assets/nyc/v2").nativePath.replace(/\\/g, "/") + "/");
+                    _deferred.loadScreenLight(slBase, function(sl:Object):void {
+                        logLine("[NycScreenLight] ready after loadScreenLight"); }, function(msg:String):void {
+                        logLine("[NycScreenLight] load failed: " + msg); });
                     var isWebB:Boolean = _context != null && _context.driverInfo != null
                         && _context.driverInfo.toLowerCase().indexOf("webgl") >= 0;
                     var tabBase:String = isWebB ? "./assets/nyc/v2/" : ("file:///" + File.applicationDirectory.resolvePath("assets/nyc/v2").nativePath.replace(/\\/g, "/"));
@@ -405,6 +410,7 @@ import city.NycTables;
                     {
                         _tablesReady = true;
                         if (_sunShadow != null && _tables != null) _sunShadow.bindHeightMap(_tables);
+                        if (_deferred != null) _deferred.tables = _tables;
                         logLine("[NycDeferred] NycTables ready: PMREM + DFG + heightmap loaded from " + tabBase);
                         if (_deferred != null && _deferred.post != null)
                             _deferred.post.applyPreset(_lightPreset >= 0 ? _lightPreset : 0);
@@ -1016,6 +1022,7 @@ import city.NycTables;
                     shadowNormalBias: (_sky != null && _sky.sun != null) ? _sky.sun.shadow.normalBias : 0,
                     shadowIntensity: (_sky != null && _sky.sun != null) ? _sky.sun.shadow.intensity : 1,
                     shadowTexel: (_shadow != null) ? _shadow.texel : (1.0 / 2048),
+                    tables: _tables,
                     dt: dt,
                     time: (_abPose != null ? 0.0 : _elapsed),
                     backW: stage.stageWidth,
@@ -1117,6 +1124,12 @@ import city.NycTables;
                 if (_abPose["shade"] !== undefined) _sunShadow.shadeActive = Boolean(_abPose["shade"]);
                 if (_abPose["proxyCasters"] !== undefined) _sunShadow.drawProxies = Boolean(_abPose["proxyCasters"]);
                 if (_abPose["directCasters"] !== undefined) _sunShadow.drawDirect = Boolean(_abPose["directCasters"]);
+            }
+            if (_deferred != null)
+            {
+                if (_abPose["ao"] !== undefined) _deferred.aoEnabled = Boolean(_abPose["ao"]);
+                if (_abPose["streetLight"] !== undefined) _deferred.streetLightEnabled = Boolean(_abPose["streetLight"]);
+                if (_abPose["screenLight"] !== undefined) _deferred.screenLightEnabled = Boolean(_abPose["screenLight"]);
             }
             if (_abPose["dynamic"] === false)
             {

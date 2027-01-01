@@ -13,10 +13,11 @@ AGAL 回退**已删除**：拿不到原生通道时 `NycM36` 直接抛错——�
 ./build.sh aot --run  # 构建后直接运行
 ```
 
-> **v2 对标路线图（2027-01-01，对标 `slop-newyork@3c90d3d`：批 33–38 已完成，批 39–53 连续实施中）**：
+> **v2 对标路线图（2027-01-01，对标 `slop-newyork@3c90d3d`：批 33–39 已完成，批 40–53 连续实施中）**：
 > 参考新版为 WebGPU 延迟渲染管线（G-buffer/GTAO/SSR/高度图反射/自动曝光/AgX/Bloom/FSR1）。新版逐项对照、TSL→GLSL 公式表、引擎补丁清单、Web 全画质预算与批次 33–53 路线图见 **[docs/threejs-gap.md](docs/threejs-gap.md)**（批次 33 实测批注见其 M1 小节；旧 `c6426ce` 档案在附录 A）。
 > 批 33 已交付全量 v2 数据/贴图/字体离线包与语义别名表（`assets/nyc/v2/tex/aliases.json`）、A/B 台架与 24 张参考基准图、Web 大资源按需加载通道，以及当前旧渲染器的[对齐前起点评分报告](docs/ab-starting-score.md)。
 > 批 36–37 已交付六附件 G-buffer 延迟渲染、`NycSky` 大气天空 + 四预设 PMREM 交叉淡化与 `NycPost` 线性 HDR 后期（自动曝光/LOOKS/Bloom/AgX/sRGB + FSR1）。批 38 已交付 `NycSunShadow` 两级联 PCSS 软阴影（2×2048²、Vogel 8 搜 5/14 滤、坡度 bias、texel snap）+ `shade` 高度图远景阴影 + `shadowStandIn` 代理 caster（替代旧单图 `CityShadow`），并配套 `as3compiler` v0.4.501–v0.4.502（D3D12/WebGL2 松散 uniform 表 64→128、三后端 Stage3D 与 native 渲染目标通道互斥修复）；`nyc-shadow` 双端探针各 30/30 PASS，native A01 稳态 p50/p95 17 ms，16 机位平均 MAE 44.05→41.88（明细与剩余项见 `docs/threejs-gap.md` §8 批 38 记录）。
+> 批 39 已交付 `NycAo`（GTAO `radius=2.0`/`samples=16`/`DIRECTIONS=3`/0.375 分辨率 + fast 空间 `DenoiseNode` 2 pass）、`NycStreetLight`（街谷天光可见度与阳光反弹体，等价 2048×256 RGBA16F 2D 图集替代 3D compute 体矩）与 `NycScreenLight`（Times Sq 12 通道屏幕光体，192×2480 RGBA16F 体光 + 768×2480 cast 图集 + 450 s 广告周期通道亮度表），三者默认全开且可经 `NycM36Ab.json` 独立开关；配套 `as3compiler` **v0.4.503** 根修 WebGL2 在堆 >2 GiB 后的纹理上传/读回 `0x502`（Emscripten 有符号 `>>` 算 `srcOffset` 溢出成负数，`--js-library vendor/webgl_heap_offsets.js` 用 `Math.floor` 覆写五入口）。`nyc-ao` 双端探针各 **33/33 PASS**，`nyc-tables` WebGL2 18/18，`verify-web` 1/1 PASS 并已发布 GitHub Pages 实测零报错；native 16 机位平均 MAE **41.878→40.276**、SSIM **0.3366→0.3376**，全关（`allOff`）与批 38 像素 MAE **0.000–0.095** 逐位等价回退，A01 稳态 p50 **17.00 ms**（p95 17–18 ms）。`lightMat` sampler 已达 **16/16 满额**，后续新效果须先合并或复用槽位（详见 `docs/threejs-gap.md` §8 批 39 记录）。
 
 **AIR 臂已退役**：`build-demo.sh` 只在 AOT 侧读 `features`，AIR 构建拿不到原生通道，
 `NycM36` 会按设计直接抛错（见下「双后端对拍（历史）」）。旧的 `calls=50 tris=365933`
@@ -924,6 +925,9 @@ src/city/Steam.as      ConEd 蒸汽筒站点解析 + 实例化蒸汽羽流（504
 src/city/CityNative.as   原生通道的 GLSL ES 3.00（VS/FS）+ 材质镜像工厂（install/mirror）
 src/city/CityNativeSet.as  原件 ↔ 镜像的逐帧同步（字段 → uniform，原地 put3 不分配）
 src/city/CityShadow.as   原生阴影 pass：R32F 2048 深度 RT，solid / cutout / instanced 三个深度材质
+src/city/NycAo.as       批 39 GTAO（0.375 分辨率、DIRECTIONS=3、16 样本）+ 空间 Denoise（prep + stride 1/3 à-trous）
+src/city/NycStreetLight.as 批 39 街谷天光可见度/阳光反弹体（8 m 格 128×128 环绕体、16 非线性分层，2048×256 RGBA16F 图集）
+src/city/NycScreenLight.as 批 39 Times Sq 屏幕光体（64×20×124、12 通道、SCREEN_GAIN=4，192×2480 RGBA16F 体光图集）
 src/city/CityReflection.as  湿路平面反射：右手镜像相机 → 半分辨率 RGBA8 RT
  src/city/CityProbe.as       幕墙反射探针：4 个 90° 水平面 256×256 → 玻璃按 reflect(-V,N) 取
 src/city/AudioSynth.as PCM 合成库（噪声 / 排气 rpm 档位表 / 机械 / 旋翼 / 涡轮 / 棘轮 / 链条 / 警笛 wail+yelp / 脚步 8 / 人声 24 / 喇叭 3 / 碰撞 3×3 / 信号 / 风床；loadPCMFromByteArray）

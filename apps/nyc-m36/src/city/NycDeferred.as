@@ -87,6 +87,13 @@ package city
         public var sky:NycSky = null;
         public var post:NycPost = null;
         public var postEnabled:Boolean = true;
+        public var aoEnabled:Boolean = true;
+        public var streetLightEnabled:Boolean = true;
+        public var screenLightEnabled:Boolean = true;
+        public var gtao:NycAo = null;
+        public var streetLight:NycStreetLight = null;
+        public var screenLight:NycScreenLight = null;
+        public var tables:NycTables = null;
                 public var skyEnabled:Boolean = true;
 
         private var _fwdLinMats:Dictionary = new Dictionary();
@@ -123,6 +130,8 @@ package city
 
         private var _projInv:Matrix4 = new Matrix4();
         private var _loggedStats:Boolean = false;
+        private var _backW:int = 0;
+        private var _backH:int = 0;
 
         private var _gbList:Array = [];
         private var _fwdOpaque:Array = [];
@@ -176,8 +185,26 @@ package city
             _dfgFallback = _n.createTexture(16, 16, "rg16f", false, false);
             lightMat.samplers["uEnvAtlasB"] = "clamp/nearest/none";
             NycSunShadow.addSamplerSlots(lightMat.samplers);
+            gtao = new NycAo(_nr, _c);
+            streetLight = new NycStreetLight(_nr, _c);
+            screenLight = new NycScreenLight(_nr, _c);
+            NycAo.addSamplerSlots(lightMat.samplers);
+            NycStreetLight.addSamplerSlots(lightMat.samplers);
+            NycScreenLight.addSamplerSlots(lightMat.samplers);
+            NycAo.addUniformSlots(lightMat.uniforms);
+            NycStreetLight.addUniformSlots(lightMat.uniforms);
+            NycScreenLight.addUniformSlots(lightMat.uniforms);
+            NycScreenLight.addVolumeMinSizeSlots(lightMat.uniforms);
+            var lsCnt:int = 0;
+            for (var lsKey:String in lightMat.samplers) lsCnt++;
+            trace("[NycDeferred] batch39 lightMat sampler slots=" + lsCnt);
             sky = new NycSky(context, _n);
             post = new NycPost(renderer, context);
+        }
+
+        public function loadScreenLight(baseV2Url:String, onReady:Function = null, onFail:Function = null):void
+        {
+            if (screenLight != null) screenLight.loadFromBase(baseV2Url, onReady, onFail);
         }
 
         public function ensureTargets(backW:int, backH:int):Boolean
@@ -230,6 +257,7 @@ package city
             if (bw < 1 || bh < 1) {
                 if (opts != null && opts["backW"] !== undefined) { bw = int(opts["backW"]); bh = int(opts["backH"]); }
             }
+            _backW = bw; _backH = bh;
             if (!ensureTargets(bw, bh)) {
                 trace("[NycDeferred] FATAL: target creation failed at " + width + "x" + height);
                 return;
@@ -302,6 +330,28 @@ package city
 
         public function renderLighting(camera:Camera, opts:Object):void
         {
+            var aoOnB:Boolean = (opts != null && opts["ao"] != null) ? Boolean(opts["ao"]) : aoEnabled;
+            var slOnB:Boolean = (opts != null && opts["streetLight"] != null) ? Boolean(opts["streetLight"]) : streetLightEnabled;
+            var scrOnB:Boolean = (opts != null && opts["screenLight"] != null) ? Boolean(opts["screenLight"]) : screenLightEnabled;
+            var tLoc:NycTables = (opts != null && opts["tables"] != null) ? (opts["tables"] as NycTables) : tables;
+            if (tLoc != null) tables = tLoc;
+            var sunShB:NycSunShadow = (opts != null && opts["sunShadow"] != null) ? (opts["sunShadow"] as NycSunShadow) : _sunShadow;
+            if (sunShB != null) _sunShadow = sunShB;
+            var aoFW:int = _backW > 0 ? _backW : Math.max(1, int(Math.round(Number(width) / Math.max(scale, 0.01))));
+            var aoFH:int = _backH > 0 ? _backH : Math.max(1, int(Math.round(Number(height) / Math.max(scale, 0.01))));
+            if (opts != null && opts["aoFullW"] != null) aoFW = int(opts["aoFullW"]);
+            if (opts != null && opts["aoFullH"] != null) aoFH = int(opts["aoFullH"]);
+            if (gtao != null) gtao.render(depthTex, gNormal, width, height, aoFW, aoFH, camera, aoOnB);
+            var lsB:Object = (opts != null && opts["lightState"] != null) ? opts["lightState"] : null;
+            if (lsB == null) lsB = LightPresets.presetState(0, null);
+            var ldB:Array = lsB["lightDir"] as Array;
+            var shadeTexB:Texture = (sunShB != null && sunShB.shadeTexture != null) ? (sunShB.shadeTexture as Texture) : null;
+            var shadeVerB:Number = sunShB != null ? Number(sunShB.shadeSweepCount) : 0;
+            var camE:Vector.<Number> = camera.matrixWorld.elements;
+            if (streetLight != null) streetLight.update(Number(camE[12]), Number(camE[14]), Number(ldB[0]), Number(ldB[1]), Number(ldB[2]), tLoc, shadeTexB, shadeVerB, slOnB);
+            var tSecB:Number = (opts != null && opts["time"] != null) ? Number(opts["time"]) : 0.0;
+            if (screenLight != null) screenLight.update(tSecB, scrOnB);
+
             _n.setRenderTargets(_lightColors, null, 0);
             _c.setDepthTest(false, "always");
             _c.setBlendFactors("one", "zero");
@@ -340,6 +390,16 @@ package city
             put3(u, "uHemiSky", Number(hs[0]) * hi, Number(hs[1]) * hi, Number(hs[2]) * hi);
             put3(u, "uHemiGround", Number(hg[0]) * hi, Number(hg[1]) * hi, Number(hg[2]) * hi);
             put3(u, "uHemiDir", 0.0, 1.0, 0.0);
+            if (gtao != null) {
+                u["uAoTex"]["value"] = (aoOnB && gtao.aoOut != null) ? gtao.aoOut : depthTex;
+                var aoArr:Array = u["uAoMisc"]["value"] as Array;
+                aoArr[0] = (aoOnB && gtao.aoOut != null) ? 1 : 0; aoArr[1] = 0; aoArr[2] = 0; aoArr[3] = 0;
+            }
+            if (streetLight != null) { u["uStreetVol"]["value"] = streetLight.volTex; streetLight.fillLightUniforms(u); }
+            if (screenLight != null) {
+                u["uScreenVol"]["value"] = screenLight.volTex;
+                screenLight.fillLightUniforms(u); screenLight.fillVolumeMinSizeUniforms(u);
+            }
 
             var envAtlas:TextureBase = opts != null ? (opts["envAtlasA"] as TextureBase) : null;
             if (envAtlas == null) envAtlas = opts != null ? (opts["envAtlas"] as TextureBase) : null;
@@ -1047,6 +1107,7 @@ package city
                 "layout(location = 0) out vec4 fragColor;\n" +
                 NycShaderLib.COMMON + NycShaderLib.ENV_BRDF + NycShaderLib.PMREM_ATLAS + NycShaderLib.AERIAL_FOG +
                 ToneMappingChunks.PARS + NycSunShadow.PCSS_GLSL +
+                NycAo.LIGHT_AO_GLSL + NycStreetLight.LIGHT_STREET_GLSL + NycScreenLight.LIGHT_SCREEN_GLSL +
                 "vec3 nycToneMapD(vec3 c) {\n" +
                 "  if (uToneMode == 1) return LinearToneMapping(c);\n" +
                 "  if (uToneMode == 2) return ReinhardToneMapping(c);\n" +
@@ -1135,6 +1196,9 @@ package city
                 "  vec3 specBRDF = nycBrdfGGX(uSunDir, viewDirW, normalW, specularColorBlended, specularF90, roughness);\n" +
                 "  vec3 directSpecular = irrDir * specBRDF * multiScatteringCompensation;\n" +
                 "  vec3 directDiffuse = irrDir * (diffuseContribution / NYC_PI) * (1.0 - Fdir);\n" +
+                "  float streetVis = nycStreetVisibility(positionW, normalW);\n" +
+                "  vec3 screenIrr = (uScreenParams.x > 0.5) ? nycScreenIrradiance(positionW, normalW) : vec3(0.0);\n" +
+                "  directDiffuse += screenIrr * uScreenParams.y * (diffuseContribution / NYC_PI);\n" +
                 "  float hemiW = clamp(dot(normalW, uHemiDir) * 0.5 + 0.5, 0.0, 1.0);\n" +
                 "  vec3 hemiIrr = mix(uHemiGround, uHemiSky, hemiW);\n" +
                 "  vec3 viewDirV = normalize(-viewPos);\n" +
@@ -1159,12 +1223,15 @@ package city
                 "  }\n" +
                 "  vec3 irradiance = hemiIrr + envIrr;\n" +
                 "  vec3 specRadiance = hemiRadiance + envRadiance;\n" +
-                "  vec3 diffuseIrradiance = irradiance * nycMultiBounce(ao, diffuseContribution);\n" +
+                "  float contactAO = nycSampleContactAO(suv);\n" +
+                "  float aoTotal = ao * contactAO * streetVis;\n" +
+                "  vec3 streetBnc = nycStreetBounce(positionW, normalW, uLightColor);\n" +
+                "  vec3 diffuseIrradiance = irradiance * nycMultiBounce(aoTotal, diffuseContribution) + streetBnc * contactAO;\n" +
                 "  vec3 indirectDiffuse = diffuseIrradiance * (diffuseContribution / NYC_PI) * (1.0 - totalScatteringDielectric);\n" +
                 "  vec3 indirectSpecular = specRadiance * totalScattering;\n" +
-                "  float aoNV = clamp(dot(normalW, viewDirW), 0.0, 1.0) + ao;\n" +
-                "  float aoExp = exp2(-(1.0 - 16.0 * roughness));\n" +
-                "  float soNode = clamp(ao - (1.0 - pow(max(aoNV, 0.0), aoExp)), 0.0, 1.0);\n" +
+                "  float aoNV = clamp(dot(normalW, viewDirW), 0.0, 1.0) + aoTotal;\n" +
+                "  float aoExp = exp2(-16.0 * roughness - 1.0);\n" +
+                "  float soNode = clamp(aoTotal - (1.0 - pow(max(aoNV, 0.0), aoExp)), 0.0, 1.0);\n" +
                 "  indirectSpecular *= nycMultiBounce(soNode, specularColorBlended);\n" +
                 "  vec3 outgoing = directDiffuse + directSpecular + indirectDiffuse + indirectSpecular + emissive;\n" +
                 "vec3 toFrag = positionW - uCamPos; float dist = length(toFrag); vec3 dir = toFrag / max(dist, 0.001); vec3 fogged = nycAerialFog(uEnvAtlas, uEnvAtlasB, uEnvBlend, uFogDensity, uFogHeight, uSunDir, uHazeSunColor, outgoing, positionW, uCamPos, uEnvHas, uFogColor); vec3 outC = (uEncodeSrgb > 0.5) ? nycLinToSrgbD(nycToneMapD(fogged)) : max(fogged, vec3(0.0)); fragColor = vec4(outC, 1.0);\n" +
