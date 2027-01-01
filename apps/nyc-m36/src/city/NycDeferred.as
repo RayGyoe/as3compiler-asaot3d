@@ -135,6 +135,12 @@ package city
 
         private var _gbList:Array = [];
         private var _fwdOpaque:Array = [];
+        public var reflectionsEnabled:Boolean = true;
+        public var ssrEnabled:Boolean = true;
+        public var reflections:NycReflections = null;
+        private var _gbPrevModel:Dictionary = new Dictionary();
+        private var _prevProjM:Vector.<Number> = null;
+        private var _prevViewM:Vector.<Number> = null;
         private var _fwdTrans:Array = [];
         private var _distCache:Dictionary = new Dictionary();
 
@@ -179,7 +185,9 @@ package city
                                  uGVelocity: "clamp/nearest/none", uGSurface: "clamp/nearest/none",
                                  uGGloss: "clamp/nearest/none", uDepth: "clamp/nearest/none",
                                  uDfgLut: "clamp/linear/none", uEnvAtlas: "clamp/nearest/none",
-                                 uShadowMap: "clamp/nearest/none" });
+                                 uReflTex: "clamp/linear/none" });
+            NycReflections.addUniformSlots(lightMat.uniforms);
+            reflections = new NycReflections(renderer, context);
             lightMat.uniforms["uUVFlip"]["value"] = uvf;
             _gbMats = [buildGbMat(0), buildGbMat(1), buildGbMat(2), buildGbMat(3)];
             _dfgFallback = _n.createTexture(16, 16, "rg16f", false, false);
@@ -197,7 +205,7 @@ package city
             NycScreenLight.addVolumeMinSizeSlots(lightMat.uniforms);
             var lsCnt:int = 0;
             for (var lsKey:String in lightMat.samplers) lsCnt++;
-            trace("[NycDeferred] batch39 lightMat sampler slots=" + lsCnt);
+            trace("[NycDeferred] batch40 lightMat sampler slots=" + lsCnt);
             sky = new NycSky(context, _n);
             post = new NycPost(renderer, context);
         }
@@ -274,7 +282,22 @@ package city
                 collectFrustumDisabled(sceneRoot, warmList);
                 trace("[NycDeferred] shader warmup frame: " + warmList.length + " culled meshes included");
             }
+            if (opts != null && opts["sunShadow"] != null) _sunShadow = opts["sunShadow"] as NycSunShadow;
+            var reflOnB:Boolean = (opts != null && opts["reflections"] != null) ? Boolean(opts["reflections"]) : reflectionsEnabled;
+            var ssrOnB:Boolean = (opts != null && opts["ssr"] != null) ? Boolean(opts["ssr"]) : ssrEnabled;
+            reflectionsEnabled = reflOnB;
+            ssrEnabled = ssrOnB;
             renderGBuffer(sceneRoot, camera, opts);
+            if (reflections != null) {
+                reflections.enabled = reflOnB;
+                reflections.ssrEnabled = ssrOnB;
+                if (reflOnB) {
+                    var tRefl:NycTables = (opts != null && opts["tables"] != null) ? (opts["tables"] as NycTables) : tables;
+                    var shadeRefl:Texture = null;
+                    if (_sunShadow != null && _sunShadow.shadeTexture != null) shadeRefl = _sunShadow.shadeTexture as Texture;
+                    reflections.render(_fsMesh, camera, opts, width, height, depthTex, gNormal, gVelocity, gGloss, sceneColor, tRefl, shadeRefl);
+                }
+            }
             renderLighting(camera, opts);
             renderForward(sceneRoot, camera, opts);
             for (var wi:int = 0; wi < warmList.length; wi++) {
@@ -313,6 +336,12 @@ package city
             // consumes the deferred clear state even when there are 0 G-buffer meshes.
             _nr.drawNative(_fsMesh, _gbClearMat);
 
+            var curProjV:Vector.<Number> = copyVec16(camera.projectionMatrix.elements);
+            var curViewV:Vector.<Number> = copyVec16(camera.matrixWorldInverse.elements);
+            var prevProjV:Vector.<Number> = _prevProjM != null ? _prevProjM : curProjV;
+            var prevViewV:Vector.<Number> = _prevViewM != null ? _prevViewM : curViewV;
+            var nextModels:Dictionary = new Dictionary();
+
             var n:int = _gbList.length;
             for (var i:int = 0; i < n; i++) {
                 var mesh:Mesh = _gbList[i] as Mesh;
@@ -320,12 +349,62 @@ package city
                 var kind:int = instKindOf(mesh);
                 var gm:ShaderMaterial = _gbMats[kind] as ShaderMaterial;
                 copyGbUniforms(src, gm);
+                fillGbVelocityUniforms(gm, prevProjV, prevViewV, curProjV, mesh, nextModels);
+                gm.uniforms["uForwardSurface"]["value"] = 0.0;
+                gm.uniforms["uGbReflect"]["value"] = 0.0;
                 _c.setCulling(AGALRenderer.cullingFor(src.side));
                 _c.setDepthTest(true, "lessEqual");
                 _nr.drawNative(mesh, gm);
             }
+            // Reference deferred.js G-buffer also draws opaque forward surfaces for normal /
+            // velocity / gloss / depth, writing surface = vec4(0,0,0,1) so lightingPass skips them.
+            // Here forward-owned CityNative surfaces (wet asphalt, ground, etc.) trace SSR in G-buffer
+            // and are still shaded by renderForward into sceneColor.
+            var drawnTrace:int = 0;
+            for (var fi:int = 0; fi < _fwdOpaque.length; fi++) {
+                var fmesh:Mesh = _fwdOpaque[fi] as Mesh;
+                var fsm:ShaderMaterial = fmesh.material as ShaderMaterial;
+                if (!isForwardTraceSurface(fmesh, fsm)) continue;
+                var fkind:int = instKindOf(fmesh);
+                var fgm:ShaderMaterial = _gbMats[fkind] as ShaderMaterial;
+                copyGbUniforms(fsm, fgm);
+                fillGbVelocityUniforms(fgm, prevProjV, prevViewV, curProjV, fmesh, nextModels);
+                fgm.uniforms["uForwardSurface"]["value"] = 1.0;
+                // SSR traces wet forward surfaces via the 1/255 metalness floor (deferred.js gloss:
+                // metalness > 0 ? max(metalness, 1/255) : 0) regardless of the legacy planar mirror flag.
+                fgm.uniforms["uGbReflect"]["value"] = reflectionsEnabled ? 1.0 : 0.0;
+                _c.setCulling(AGALRenderer.cullingFor(fsm.side));
+                _c.setDepthTest(true, "lessEqual");
+                _nr.drawNative(fmesh, fgm);
+                drawnTrace++;
+            }
+            _gbPrevModel = nextModels;
+            _prevProjM = curProjV;
+            _prevViewM = curViewV;
             gbMeshCount = n;
             return n;
+        }
+
+        private function fillGbVelocityUniforms(gm:ShaderMaterial, prevProjV:Vector.<Number>, prevViewV:Vector.<Number>, curProjV:Vector.<Number>, mesh:Mesh, nextModels:Dictionary):void
+        {
+            var u:Object = gm.uniforms;
+            u["uPrevProj"]["value"] = prevProjV;
+            u["uPrevView"]["value"] = prevViewV;
+            var pm:Vector.<Number> = _gbPrevModel[mesh] as Vector.<Number>;
+            u["uPrevModel"]["value"] = pm != null ? pm : mesh.matrixWorld.elements;
+            var curM:Vector.<Number> = copyVec16(mesh.matrixWorld.elements);
+            nextModels[mesh] = curM;
+        }
+
+        private static function isForwardTraceSurface(mesh:Mesh, sm:ShaderMaterial):Boolean
+        {
+            if (mesh == null || sm == null || sm.uniforms == null) return false;
+            if (sm.transparent || !sm.depthWrite) return false;
+            var u:Object = sm.uniforms;
+            return u["uRoughness"] != null && u["uColor"] != null && u["uEmissive"] != null
+                && u["uEmissiveIntensity"] != null && u["uMetalness"] != null && u["uOpacity"] != null
+                && u["uAlphaTest"] != null && u["uHasMap"] != null && u["uHasEmissiveMap"] != null
+                && u["uMap"] != null && u["uEmissiveMap"] != null;
         }
 
         public function renderLighting(camera:Camera, opts:Object):void
@@ -417,15 +496,10 @@ package city
             var fc:Array = ls["fogColor"] as Array;
             put3(u, "uFogColor", Number(fc[0]), Number(fc[1]), Number(fc[2]));
 
-            var shadowMap:TextureBase = opts != null ? (opts["shadowMap"] as TextureBase) : null;
-            u["uShadowMap"]["value"] = shadowMap;
-            u["uShadowOn"]["value"] = (opts != null && opts["shadowOn"] == true && shadowMap != null) ? 1 : 0;
-            u["uShadowBias"]["value"] = opts != null && opts["shadowBias"] !== undefined ? Number(opts["shadowBias"]) : 0.0;
-            u["uShadowNormalBias"]["value"] = opts != null && opts["shadowNormalBias"] !== undefined ? Number(opts["shadowNormalBias"]) : 0.0;
-            u["uShadowTexel"]["value"] = opts != null && opts["shadowTexel"] !== undefined ? Number(opts["shadowTexel"]) : (1.0 / 2048);
-            u["uShadowIntensity"]["value"] = opts != null && opts["shadowIntensity"] !== undefined ? Number(opts["shadowIntensity"]) : 1.0;
-            var smV:Vector.<Number> = opts != null ? (opts["shadowMatrix"] as Vector.<Number>) : null;
-            if (smV != null) u["uShadowMatrix"]["value"] = smV;
+            var reflReadyB:Boolean = reflectionsEnabled && reflections != null && reflections.ready && reflections.reflectionTex != null;
+            u["uReflTex"]["value"] = reflReadyB ? reflections.reflectionTex : _dfgFallback;
+            u["uReflOn"]["value"] = reflReadyB ? 1.0 : 0.0;
+            u["uShadowOn"]["value"] = 0;
             if (opts != null && opts["sunShadow"] != null) _sunShadow = opts["sunShadow"] as NycSunShadow;
             var csmEnabled:Boolean = (opts == null || opts["shadowOn"] === undefined || opts["shadowOn"] == null || opts["shadowOn"] == true);
             if (_sunShadow != null) _sunShadow.fillUniforms(u, csmEnabled);
@@ -464,6 +538,8 @@ package city
             _fEnvBlend = opts != null && opts["envBlend"] !== undefined ? Number(opts["envBlend"]) : 0.0;
             if (opts != null && opts["sunShadow"] != null) _sunShadow = opts["sunShadow"] as NycSunShadow;
             _fwdShadowOn = (opts == null || opts["shadowOn"] === undefined || opts["shadowOn"] == null || opts["shadowOn"] == true);
+            _fwdReflOn = (reflectionsEnabled && reflections != null && reflections.ready && reflections.reflectionTex != null) ? 1.0 : 0.0;
+            _fwdReflTex = _fwdReflOn > 0.5 ? reflections.reflectionTex : _dfgFallback;
 
             _n.setRenderTargets(_sceneColors, depthTex, 0);
             _c.setBlendFactors("one", "zero");
@@ -547,6 +623,9 @@ package city
             for (var i:int = 0; i < ch.length; i++) collectFrustumDisabled(ch[i] as Object3D, outList);
         }
 
+        private var _fwdReflOn:Number = 0.0;
+        private var _fwdReflTex:Texture = null;
+
         private function fillLinearUniforms(vm:ShaderMaterial, transparent:Boolean, blend:int):void
         {
             var u:Object = vm.uniforms;
@@ -563,6 +642,10 @@ package city
             u["uN37CamW"]["value"] = _fCamWorld;
             u["uN37ProjInv"]["value"] = _fProjInv;
             u["uN37FogOn"]["value"] = (transparent && blend == Material.AdditiveBlending) ? 0.0 : 1.0;
+            if (u["uReflOn"] != null) {
+                u["uReflOn"]["value"] = _fwdReflOn;
+                u["uReflTex"]["value"] = _fwdReflTex != null ? _fwdReflTex : _dfgFallback;
+            }
             if (u["uCsmMap0"] != null) {
                 if (_sunShadow != null) _sunShadow.fillUniforms(u, _fwdShadowOn);
                 else NycSunShadow.clearUniforms(u, _dfgFallback);
@@ -621,13 +704,34 @@ package city
             if (srcFs.indexOf("color = toneMapColor(color);") >= 0) {
                 var isCityCsm:Boolean = srcFs.indexOf("float shadowTerm(vec3 wp") >= 0;
                 var fullLib:String = isCityCsm ? (lib + "\n" + (srcFs.indexOf("uniform mat4 viewMatrix") < 0 ? "uniform mat4 viewMatrix;\n" : "") + NycSunShadow.PCSS_GLSL + "\nfloat nycCitySunVis(vec3 wp, vec3 N) { float vd = -(viewMatrix * vec4(wp, 1.0)).z; return nycSunCsmFactor(wp, N, vd); }\n") : lib;
-                fs = insertAfterPrecision(srcFs, fullLib);
+                var wantRoadRefl:Boolean = srcFs.indexOf("uHasReflection") >= 0 && srcFs.indexOf("wetReflection(") >= 0;
+                fs = insertAfterPrecision(srcFs, fullLib + (wantRoadRefl ? "uniform sampler2D uReflTex; uniform float uReflOn; in vec4 vNycClip;\n" : ""));
                 if (isCityCsm) fs = mustReplace(fs, "float sh = shadowTerm(vWorld, N);", "float sh = (uCsmMisc.x > 0.5 || uCsmData0.w > 0.5) ? nycCitySunVis(vWorld, N) : 1.0;");
                 fs = mustReplace(fs, "if (uFogOn != 0)", "if (false)");
                 var fogCall:String = "if (uN37FogOn > 0.5) color = nycAerialFog(uN37EnvA, uN37EnvB, uN37EnvBlend, uN37FogD, uN37FogH, uN37HazeD, uN37HazeC, color, vWorld, uN37CamP, uN37HasEnv, uN37FallbackFogCol);";
                 fs = mustReplace(fs, "color = toneMapColor(color);", fogCall);
                 fs = mustReplace(fs, "vec3 outSrgb = linearToSrgb(color);", "vec3 outSrgb = color;");
                 fs = mustReplace(fs, "outSrgb = mix(outSrgb, reflSrgb,", "outSrgb = mix(outSrgb, srgbToLinear(reflSrgb),");
+                if (wantRoadRefl) {
+                    fs = mustReplace(fs,
+                        "if (uHasProbe != 0) {",
+                        "if (uReflOn > 0.5) { " +
+                        "vec2 nycRuv = clamp(vNycClip.xy / max(abs(vNycClip.w), 1e-6) * vec2(0.5, -0.5) + 0.5, 0.001, 0.999); " +
+                        "vec4 nycRf = textureLod(uReflTex, nycRuv, 0.0); " +
+                        "if (nycRf.a > 0.01) { " +
+                        "float nycRFres = F_Schlick(vec3(0.04), max(dot(N, V), 0.0)).r; " +
+                        "float nycRWet = wetNoise(vWorld.xz * 0.16) * 0.62 + wetNoise(vWorld.xz * 0.85) * 0.38; " +
+                        "nycRWet = mix(0.30, 1.0, smoothstep(0.34, 0.72, nycRWet)); " +
+                        "float nycRW = clamp(nycRFres * uReflectStrength * nycRWet * min(nycRf.a * 2.0, 1.0), 0.0, 0.85); " +
+                        "outSrgb = mix(outSrgb, nycRf.rgb / max(nycRf.a, 1e-3), nycRW); " +
+                        "} } if (uHasProbe != 0) {");
+                    if (vs.indexOf("out vec4 vNycClip;") < 0) {
+                        var nl1:int = vs.indexOf("\n");
+                        var lb1:int = vs.lastIndexOf("}");
+                        if (nl1 < 0 || lb1 < 0) throw new Error("CityNative VS layout unexpected for vNycClip");
+                        vs = vs.slice(0, nl1 + 1) + "out vec4 vNycClip;\n" + vs.slice(nl1 + 1, lb1) + "\n  vNycClip = gl_Position;\n" + vs.slice(lb1);
+                    }
+                }
                 fs = mustReplace(fs, "outSrgb = mix(outSrgb, pc,", "outSrgb = mix(outSrgb, srgbToLinear(pc),");
             } else {
                 var fBody:String = srcFs;
@@ -690,6 +794,7 @@ package city
             vu["uN37SrgbIn"] = { value: srgbIn };
             vu["uN37FogOn"] = { value: 1 };
             if (srcFs.indexOf("float shadowTerm(vec3 wp") >= 0) NycSunShadow.addUniformSlots(vu);
+            if (fs.indexOf("uniform sampler2D uReflTex;") >= 0) NycReflections.addUniformSlots(vu);
 
             var s2:Object = {};
             var ss:Object = sm.samplers;
@@ -697,6 +802,7 @@ package city
             s2["uN37EnvA"] = "clamp/nearest/none";
             s2["uN37EnvB"] = "clamp/nearest/none";
             if (srcFs.indexOf("float shadowTerm(vec3 wp") >= 0) NycSunShadow.addSamplerSlots(s2);
+            if (fs.indexOf("uniform sampler2D uReflTex;") >= 0) NycReflections.addSamplerSlots(s2);
             if (srcFs.indexOf("float shadowTerm(vec3 wp") >= 0) {
                 for (var swk:String in vu) { if (swk.indexOf("uShadow") == 0) { delete vu[swk]; delete s2[swk]; } }
             }
@@ -903,7 +1009,12 @@ package city
                 uHasMap: { value: 0 },
                 uHasEmissiveMap: { value: 0 },
                 uMap: { value: null },
-                uEmissiveMap: { value: null }
+                uEmissiveMap: { value: null },
+                uPrevProj: { value: identityM4() },
+                uPrevView: { value: identityM4() },
+                uPrevModel: { value: identityM4() },
+                uForwardSurface: { value: 0 },
+                uGbReflect: { value: 0 }
             };
             return makeMat("DeferredGBuffer_" + kind, buildGbVs(kind), FS_GB, u,
                            { uMap: "repeat/linear/linear", uEmissiveMap: "repeat/linear/linear" });
@@ -919,7 +1030,8 @@ package city
             if (kind >= 2) s += "layout(location = 5) in vec4 iColor;\n";
             if (kind == 3) s += "layout(location = 6) in vec4 iRot;\n";
             s += "uniform mat4 modelMatrix;\nuniform mat4 modelViewMatrix;\nuniform mat4 projectionMatrix;\n" +
-                "out vec3 vWorld;\nout vec3 vNormalV;\nout vec3 vViewPos;\nout vec2 vUV;\nout vec4 vColor;\n" +
+                "uniform mat4 uPrevProj;\nuniform mat4 uPrevView;\nuniform mat4 uPrevModel;\n" +
+                "out vec3 vWorld;\nout vec3 vNormalV;\nout vec3 vViewPos;\nout vec2 vUV;\nout vec4 vColor;\nout vec3 vVel;\n" +
                 "void main() {\n";
             if (kind == 3) {
                 s += "  vColor = iColor;\n" +
@@ -944,7 +1056,13 @@ package city
                 "  vViewPos = mv.xyz;\n" +
                 "  vNormalV = mat3(modelViewMatrix) * ln;\n" +
                 "  vUV = aUV;\n" +
-                "  gl_Position = projectionMatrix * mv;\n}\n";
+                "  vec4 curClip = projectionMatrix * mv;\n" +
+                "  vec4 prevViewP = uPrevView * uPrevModel * vec4(wp, 1.0);\n" +
+                "  vec4 prevClip = uPrevProj * prevViewP;\n" +
+                "  if (curClip.w > 1e-4 && prevClip.w > 1e-4) {\n" +
+                "    vVel = vec3(curClip.xy / curClip.w - prevClip.xy / prevClip.w, mv.z - prevViewP.z);\n" +
+                "  } else { vVel = vec3(0.0); }\n" +
+                "  gl_Position = curClip;\n}\n";
             return s;
         }
 
@@ -1001,9 +1119,7 @@ package city
                 uHemiSky: { value: [0, 0, 0] }, uHemiGround: { value: [0, 0, 0] }, uHemiDir: { value: [0, 1, 0] },
                 uEnvHas: { value: 1 }, uEnvIntensity: { value: 1 },
                 uFogDensity: { value: 0.00024 }, uFogHeight: { value: 900.0 }, uFogColor: { value: [0.5, 0.5, 0.5] },
-                uShadowMatrix: { value: copyVec16(m4) }, uShadowOn: { value: 0 },
-                uShadowBias: { value: 0 }, uShadowNormalBias: { value: 0 }, uShadowTexel: { value: 1.0 / 2048 },
-                uShadowIntensity: { value: 1 },
+                uShadowOn: { value: 0 },
                 toneMappingExposure: { value: 1 }, uToneMode: { value: 4 }, uEncodeSrgb: { value: 1 }, uUVFlip: { value: 1 }
             };
             NycSunShadow.addUniformSlots(uo);
@@ -1039,6 +1155,8 @@ package city
             "uniform int uHasEmissiveMap;\n" +
             "uniform sampler2D uMap;\n" +
             "uniform sampler2D uEmissiveMap;\n" +
+            "uniform float uForwardSurface;\nuniform float uGbReflect;\n" +
+            "in vec3 vVel;\n" +
             "layout(location = 0) out vec4 o0;\n" +
             "layout(location = 1) out vec4 o1;\n" +
             "layout(location = 2) out vec4 o2;\n" +
@@ -1060,11 +1178,13 @@ package city
             "  em *= uEmissiveIntensity;\n" +
             "  vec2 oct = packNormalOct(nv);\n" +
             "  vec2 gloss = vec2(clamp(1.0 - uRoughness, 0.0, 1.0), uMetalness > 0.0 ? max(uMetalness, 1.0 / 255.0) : 0.0);\n" +
-            "  o0 = vec4(em, 1.0);\n" +
+            "  if (uForwardSurface > 0.5) { o0 = vec4(0.0, 0.0, 0.0, 1.0); o3 = vec4(0.0, 0.0, 0.0, 1.0); }\n" +
+            "  else { o0 = vec4(em, 1.0); o3 = vec4(sqrt(max(albedo, vec3(0.0))), 0.0); }\n" +
             "  o1 = vec4(oct, 0.0, 0.0);\n" +
-            "  o2 = vec4(0.0, 0.0, -vViewPos.z, 1.0);\n" +
-            "  o3 = vec4(sqrt(max(albedo, vec3(0.0))), 0.0);\n" +
-            "  o4 = vec4(gloss, 0.0, 1.0);\n" +
+            "  o2 = vec4(vVel, 1.0);\n" +
+            "  float metalBase = (uGbReflect > 0.5 && gloss.y <= 0.0) ? (1.0 / 255.0) : gloss.y;\n" +
+            "  float metalOut = metalBase > 0.0 ? max(metalBase, 1.0 / 255.0) : 0.0;\n" +
+            "  o4 = vec4(gloss.x, metalOut, 0.0, 1.0);\n" +
             "  o5 = vec4(dot(oct, oct) * 0.5, 0.0, 0.0, 1.0);\n" +
             "}\n";
 
@@ -1095,14 +1215,13 @@ package city
                 "in vec2 vUV;\n" +
                 "uniform sampler2D uGOutput;\nuniform sampler2D uGNormal;\nuniform sampler2D uGVelocity;\n" +
                 "uniform sampler2D uGSurface;\nuniform sampler2D uGGloss;\nuniform sampler2D uDepth;\n" +
-                "uniform sampler2D uDfgLut;\nuniform sampler2D uEnvAtlas;uniform sampler2D uEnvAtlasB;\nuniform sampler2D uShadowMap;\n" +
+                "uniform sampler2D uDfgLut;\nuniform sampler2D uEnvAtlas;uniform sampler2D uEnvAtlasB;\nuniform sampler2D uReflTex;\nuniform float uReflOn;\n" +
                 "uniform mat4 uProjInv;\nuniform mat4 uCamWorld;\nuniform vec2 uNdcZ;\nuniform vec3 uCamPos;\n" +
                 "uniform vec3 uSunDir;\nuniform vec3 uLightColor;\nuniform vec3 uHazeSunColor;\n" +
                 "uniform vec3 uHemiSky;\nuniform vec3 uHemiGround;\nuniform vec3 uHemiDir;\n" +
                 "uniform int uEnvHas;\nuniform float uEnvIntensity;\n" +
                 "uniform float uFogDensity;uniform float uEnvBlend;\nuniform float uFogHeight;\nuniform vec3 uFogColor;\n" +
-                "uniform mat4 uShadowMatrix;\nuniform int uShadowOn;\nuniform float uShadowBias;\n" +
-                "uniform float uShadowNormalBias;\nuniform float uShadowTexel;\nuniform float uShadowIntensity;\n" +
+                "uniform int uShadowOn;\n" +
                 "uniform int uToneMode;\nuniform float uEncodeSrgb;\nuniform float uUVFlip;\n" +
                 "layout(location = 0) out vec4 fragColor;\n" +
                 NycShaderLib.COMMON + NycShaderLib.ENV_BRDF + NycShaderLib.PMREM_ATLAS + NycShaderLib.AERIAL_FOG +
@@ -1118,19 +1237,7 @@ package city
                 "  return c;\n}\n" +
                 "vec3 nycLinToSrgbD(vec3 c) { c = clamp(c, 0.0, 1.0); return clamp(pow(c, vec3(1.0 / 2.4)) * 1.055 - 0.055, vec3(0.0), vec3(1.0)); }\n" +
                 "vec3 nycFresnel(vec3 f, float f90, float dotVH) { float x = clamp(1.0 - dotVH, 0.0, 1.0); float x5 = clamp(x * x * x * x * x, 0.0, 0.9999); return (f - vec3(f90) * x5) / (1.0 - x5); }\n" +
-                "float nycShadeShadow(vec3 wp, vec3 N) {\n" +
-                "  if (uShadowOn == 0) return 1.0;\n" +
-                "  vec4 sc = uShadowMatrix * vec4(wp + N * uShadowNormalBias, 1.0);\n" +
-                "  if (sc.x < 0.0 || sc.x > 1.0 || sc.y < 0.0 || sc.y > 1.0 || sc.z > 1.0) return 1.0;\n" +
-                "  float ref = sc.z + uShadowBias;\n" +
-                "  float sum = 0.0;\n" +
-                "  for (int y = -1; y <= 1; y++) {\n" +
-                "    for (int x = -1; x <= 1; x++) {\n" +
-                "      float d = texture(uShadowMap, sc.xy + vec2(float(x), float(y)) * uShadowTexel).r;\n" +
-                "      sum += ref > d ? 0.0 : 1.0;\n" +
-                "    }\n" +
-                "  }\n" +
-                "  return mix(1.0, sum / 9.0, uShadowIntensity);\n}\n" +
+
                 "vec3 nycMultiBounce(float v, vec3 albedo) {\n" +
                 "  vec3 a = albedo * 2.0404 - 0.3324;\n" +
                 "  vec3 b = albedo * (-4.7951) + 0.6417;\n" +
@@ -1189,7 +1296,7 @@ package city
                 "  vec3 totalScatteringMetallic = nycSpecMulti(dfg, albedo, specularF90);\n" +
                 "  vec3 totalScattering = mix(totalScatteringDielectric, totalScatteringMetallic, metalness);\n" +
                 "  float dotNL = clamp(dot(normalW, uSunDir), 0.0, 1.0);\n" +
-                "  float sh = (uCsmMisc.x > 0.5 || uCsmData0.w > 0.5) ? nycSunCsmFactor(positionW, normalW, -viewPos.z) : nycShadeShadow(positionW, normalW);\n" +
+                "  float sh = (uCsmMisc.x > 0.5 || uCsmData0.w > 0.5) ? nycSunCsmFactor(positionW, normalW, -viewPos.z) : 1.0;\n" +
                 "  vec3 irrDir = dotNL * uLightColor * sh;\n" +
                 "  vec3 halfDir = normalize(uSunDir + viewDirW);\n" +
                 "  vec3 Fdir = nycFresnel(specularColor, specularF90, clamp(dot(viewDirW, halfDir), 0.0, 1.0));\n" +
@@ -1228,10 +1335,18 @@ package city
                 "  vec3 streetBnc = nycStreetBounce(positionW, normalW, uLightColor);\n" +
                 "  vec3 diffuseIrradiance = irradiance * nycMultiBounce(aoTotal, diffuseContribution) + streetBnc * contactAO;\n" +
                 "  vec3 indirectDiffuse = diffuseIrradiance * (diffuseContribution / NYC_PI) * (1.0 - totalScatteringDielectric);\n" +
-                "  vec3 indirectSpecular = specRadiance * totalScattering;\n" +
                 "  float aoNV = clamp(dot(normalW, viewDirW), 0.0, 1.0) + aoTotal;\n" +
                 "  float aoExp = exp2(-16.0 * roughness - 1.0);\n" +
                 "  float soNode = clamp(aoTotal - (1.0 - pow(max(aoNV, 0.0), aoExp)), 0.0, 1.0);\n" +
+                "  if (uReflOn > 0.5 && metalness > 0.0) {\n" +
+                "    vec4 reflHit = textureLod(uReflTex, suv, 0.0);\n" +
+                "    if (reflHit.a > 0.0) {\n" +
+                "      vec3 rmb = nycMultiBounce(soNode, specularColorBlended);\n" +
+                "      rmb = max(rmb, vec3(soNode));\n" +
+                "      specRadiance = specRadiance * (1.0 - reflHit.a) + reflHit.rgb / max(rmb, vec3(0.05));\n" +
+                "    }\n" +
+                "  }\n" +
+                "  vec3 indirectSpecular = specRadiance * totalScattering;\n" +
                 "  indirectSpecular *= nycMultiBounce(soNode, specularColorBlended);\n" +
                 "  vec3 outgoing = directDiffuse + directSpecular + indirectDiffuse + indirectSpecular + emissive;\n" +
                 "vec3 toFrag = positionW - uCamPos; float dist = length(toFrag); vec3 dir = toFrag / max(dist, 0.001); vec3 fogged = nycAerialFog(uEnvAtlas, uEnvAtlasB, uEnvBlend, uFogDensity, uFogHeight, uSunDir, uHazeSunColor, outgoing, positionW, uCamPos, uEnvHas, uFogColor); vec3 outC = (uEncodeSrgb > 0.5) ? nycLinToSrgbD(nycToneMapD(fogged)) : max(fogged, vec3(0.0)); fragColor = vec4(outC, 1.0);\n" +

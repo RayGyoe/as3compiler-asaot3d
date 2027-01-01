@@ -417,7 +417,7 @@ public class DeferredProbe extends Sprite {
 
     var velBox:int = s(def.gVelocity, uBx, vTopBox, 0.05);
     var viewZBox:Number = chB(velBox) / 0.05;
-    check(Math.abs(viewZBox - 11.0) < 0.6, "G-buffer -viewZ = 11.0 +- 0.6 (got " + viewZBox.toFixed(2) + ")");
+    check(Math.abs(viewZBox) < 0.8, "G-buffer velocity.z = velocityViewZ ~ 0 on static camera/mesh (reference deferred.js velocity layout; got " + viewZBox.toFixed(3) + ")");
 
     // 3. Lighting value + AO in gVelocity.a == 1
     var aoPx:Number = chR(s(def.gVelocity, uBx, vTopBox, 1.0, 1));

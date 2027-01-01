@@ -163,6 +163,8 @@ import city.NycTables;
         // into a half-res colour target the asphalt samples in screen space. R toggles.
         private var _reflection:CityReflection = null;
         private var _reflectionOn:Boolean = true;
+        private var _planarMirrorForce:Boolean = false;
+        private var _planarMirrorOff:Boolean = false;
         // Curtain-wall reflection probe (CityProbe): four 256 px faces around an
         // anchor near the camera, re-rendered only when the anchor moves > 45 m or
         // the sky changed by > 0.5 h. The glass bucket samples them along
@@ -990,8 +992,13 @@ import city.NycTables;
                 }
                 _native.sync(_sky, renderer.toneMappingExposure);
                 if (_reflection != null)
-                    _reflection.render(_scene, _camera, _native, _reflectionOn,
+                {
+                    var roadSsr:Boolean = _deferred != null && deferredEnabled && _tablesReady
+                        && _deferred.reflections != null && _deferred.reflections.ready
+                        && _deferred.reflectionsEnabled && _deferred.ssrEnabled && !_planarMirrorForce;
+                    _reflection.render(_scene, _camera, _native, _reflectionOn && !roadSsr && !_planarMirrorOff,
                                        stage.stageWidth, stage.stageHeight);
+                }
             }
             if (_deferred != null && deferredEnabled && _tablesReady)
             {
@@ -1130,6 +1137,9 @@ import city.NycTables;
                 if (_abPose["ao"] !== undefined) _deferred.aoEnabled = Boolean(_abPose["ao"]);
                 if (_abPose["streetLight"] !== undefined) _deferred.streetLightEnabled = Boolean(_abPose["streetLight"]);
                 if (_abPose["screenLight"] !== undefined) _deferred.screenLightEnabled = Boolean(_abPose["screenLight"]);
+                if (_abPose["reflections"] !== undefined) _deferred.reflectionsEnabled = Boolean(_abPose["reflections"]);
+                if (_abPose["ssr"] !== undefined) _deferred.ssrEnabled = Boolean(_abPose["ssr"]);
+                if (_abPose["planarMirror"] !== undefined) { _planarMirrorForce = _abPose["planarMirror"] === true; _planarMirrorOff = _abPose["planarMirror"] === false; }
             }
             if (_abPose["dynamic"] === false)
             {
