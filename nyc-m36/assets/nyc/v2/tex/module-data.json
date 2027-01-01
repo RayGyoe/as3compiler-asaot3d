@@ -1,0 +1,181 @@
+{
+  "billboardAds": {
+    "SPOTS": {},
+    "SPOT_SECONDS": 9
+  },
+  "groundTextures": {
+    "ASPHALT_TILE": 1.5,
+    "CONCRETE_TILE": 1.5,
+    "CRACK_RANGE": 0.03,
+    "CRACK_TILE": 3,
+    "SLOPE_RANGE": 1.5
+  },
+  "STOREFRONTS": [
+    {
+      "name": "CORNER MARKET",
+      "blade": "DELI",
+      "line": "GROCERIES · SANDWICHES · COLD BEER"
+    },
+    {
+      "name": "COFFEE & BAKERY",
+      "blade": "CAFE",
+      "line": "ESPRESSO · PASTRIES · BREAKFAST ALL DAY"
+    },
+    {
+      "name": "BOOKS & RECORDS",
+      "blade": "BOOKS",
+      "line": "NEW · USED · OUT OF PRINT"
+    },
+    {
+      "name": "CLEANERS",
+      "blade": "CLEANERS",
+      "line": "SAME DAY SERVICE · ALTERATIONS"
+    },
+    {
+      "name": "FLOWERS",
+      "blade": "FLOWERS",
+      "line": "WEDDINGS · EVENTS · WE DELIVER"
+    },
+    {
+      "name": "HARDWARE",
+      "blade": "HARDWARE",
+      "line": "KEYS · PAINT · PLUMBING · ELECTRICAL"
+    },
+    {
+      "name": "PIZZA",
+      "blade": "PIZZA",
+      "line": "BRICK OVEN · HEROS · PASTA"
+    },
+    {
+      "name": "NAIL SALON",
+      "blade": "NAILS",
+      "line": "MANICURE · PEDICURE · WAXING"
+    },
+    {
+      "name": "WINE & LIQUORS",
+      "blade": "WINE",
+      "line": "FINE WINES · SPIRITS · CHILLED CHAMPAGNE"
+    },
+    {
+      "name": "PHARMACY",
+      "blade": "PHARMACY",
+      "line": "PRESCRIPTIONS · SURGICAL SUPPLIES"
+    },
+    {
+      "name": "LAUNDROMAT",
+      "blade": "LAUNDRY",
+      "line": "WASH · DRY · FOLD · OPEN 7 DAYS"
+    },
+    {
+      "name": "OPTICIAN",
+      "blade": "OPTICAL",
+      "line": "EYE EXAMS · CONTACT LENSES"
+    },
+    {
+      "name": "SHOE REPAIR",
+      "blade": "SHOES",
+      "line": "HEELS · SOLES · SHINE"
+    },
+    {
+      "name": "THAI KITCHEN",
+      "blade": "THAI",
+      "line": "LUNCH · DINNER · FREE DELIVERY"
+    },
+    {
+      "name": "VINTAGE CLOTHING",
+      "blade": "VINTAGE",
+      "line": "BUY · SELL · TRADE"
+    },
+    {
+      "name": "BARBER SHOP",
+      "blade": "BARBER",
+      "line": "HAIRCUTS · HOT TOWEL SHAVES"
+    },
+    {
+      "name": "NEIGHBORHOOD DELI",
+      "blade": "DELI",
+      "line": "HOT & COLD SANDWICHES · CATERING"
+    },
+    {
+      "name": "BAGELS",
+      "blade": "BAGELS",
+      "line": "HAND ROLLED · BAKED ALL DAY"
+    },
+    {
+      "name": "RARE BOOKS",
+      "blade": "BOOKS",
+      "line": "PRINTS · MAPS · FIRST EDITIONS"
+    },
+    {
+      "name": "TAILOR & CLEANERS",
+      "blade": "TAILOR",
+      "line": "CUSTOM SUITS · REPAIRS"
+    },
+    {
+      "name": "GARDEN & FLOWERS",
+      "blade": "PLANTS",
+      "line": "PLANTS · POTS · BOUQUETS"
+    },
+    {
+      "name": "PAINT & HARDWARE",
+      "blade": "PAINT",
+      "line": "LOCKSMITH · TOOLS · HOUSEWARES"
+    },
+    {
+      "name": "PIZZA BY THE SLICE",
+      "blade": "PIZZA",
+      "line": "SLICES · CALZONES · COLD DRINKS"
+    },
+    {
+      "name": "BEAUTY SALON",
+      "blade": "BEAUTY",
+      "line": "NAILS · FACIALS · THREADING"
+    },
+    {
+      "name": "LIQUOR STORE",
+      "blade": "LIQUOR",
+      "line": "WINES · WHISKEY · DISCOUNT PRICES"
+    },
+    {
+      "name": "DRUGS & SUNDRIES",
+      "blade": "DRUGS",
+      "line": "COSMETICS · VITAMINS · CARDS"
+    },
+    {
+      "name": "WASH & FOLD",
+      "blade": "LAUNDRY",
+      "line": "DROP OFF · PICK UP · SELF SERVICE"
+    },
+    {
+      "name": "EYEWEAR",
+      "blade": "OPTICAL",
+      "line": "FRAMES · LENSES · SUNGLASSES"
+    },
+    {
+      "name": "SHOES & LEATHER",
+      "blade": "SHOES",
+      "line": "BAGS · BELTS · REPAIRS"
+    },
+    {
+      "name": "NOODLE HOUSE",
+      "blade": "NOODLES",
+      "line": "DUMPLINGS · SOUPS · RICE"
+    },
+    {
+      "name": "MENSWEAR",
+      "blade": "SUITS",
+      "line": "SUITS · SHIRTS · TIES"
+    },
+    {
+      "name": "HAIRCUTS",
+      "blade": "HAIR",
+      "line": "MEN · WOMEN · CHILDREN · WALK IN"
+    }
+  ],
+  "WALL_KINDS": {
+    "shop": 0,
+    "front": 1,
+    "rear": 2,
+    "lotLine": 3
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "file": "assets/nyc/v2/light/channel-light.r32f.z",
+  "kind": "channel-light-r32f-zlib",
+  "period": 450,
+  "dt": 0.5,
+  "samples": 900,
+  "channels": 12,
+  "layout": "row k = sample at t=k*dt (k=0 at t=0.5s), 12 channels * rgb linear floats",
+  "uncompressedBytes": 129600,
+  "compressedBytes": 38790,
+  "note": "Sampled from reference billboard atlas mip9 channelLight(i) after 30 steps of 1/60s per 0.5s bin; at runtime wrap t into [0,450)."
+}

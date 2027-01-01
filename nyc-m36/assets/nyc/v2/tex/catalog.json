@@ -1,0 +1,1893 @@
+{
+  "count": 31,
+  "skipped": {
+    "rt": 56,
+    "depth": 2,
+    "vol3d": 1,
+    "heightShadeR16": 2,
+    "nullImage": 0,
+    "cube": 0,
+    "Other:Object": 2
+  },
+  "textures": [
+    {
+      "file": "assets/nyc/v2/tex/tex-tex0-4096x4096-people.bytes.z",
+      "kind": "raw-texture-bytes-zlib",
+      "bytes": 22983704,
+      "sha256": "dbe15c96b8f4424ae5510d97ad953f1bc6e9909fbf7b7b60ebff44899a37dc0a",
+      "stage": "baked",
+      "texId": "tex0",
+      "width": 4096,
+      "height": 4096,
+      "colorSpace": "srgb",
+      "flipY": false,
+      "format": 1023,
+      "glType": 1009,
+      "dataCtor": null,
+      "levels": null,
+      "rowOrder": "row0-is-top-of-image",
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "catalogId": "t00",
+      "name": "",
+      "w": 4096,
+      "h": 4096,
+      "depth": 0,
+      "kindLabel": "Bitmap",
+      "cs": "srgb",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "owners": [
+        "PeopleClose#22232:MeshStandardNodeMaterialaNode.node._value",
+        "PeopleNear#22233:MeshStandardNodeMaterialaNode.node._value",
+        "PeopleFar#22234:MeshStandardNodeMaterialaNode.node._value",
+        "PeopleClose#22549:MeshStandardNodeMaterialaNode.node._value",
+        "PeopleClose#22559:MeshStandardNodeMaterialaNode.node._value",
+        "PeopleClose#22569:MeshStandardNodeMaterialaNode.node._value"
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t01-Canvas-1024x1024.png",
+      "kind": "Canvas",
+      "bytes": 62819,
+      "sha256": "23f646157ad9d9f20d78aceafb0b166d9e02ebabf27264d6374ec7fd0fc804f1",
+      "stage": "baked",
+      "w": 1024,
+      "h": 1024,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 4,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": null,
+      "dataByteLength": 0,
+      "bytesPerTexel": 0,
+      "mipsMeta": [],
+      "owners": [
+        "Mesh#2395:MeshStandardNodeMaterial.map"
+      ],
+      "id": "t01",
+      "rowOrder": "PNG canvas top-left origin (decode = canvas getImageData row0 top)",
+      "uuid": "b1baae08-b349-447a-afd3-fc0a7133506a",
+      "maxChannelDiffVsCanvas": 0,
+      "differingChannelCount": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t02-Canvas-512x1024.png",
+      "kind": "Canvas",
+      "bytes": 148939,
+      "sha256": "e57c4013b444821ac8a3ca4ac5cc51ddb1f67f5b9851107396623f4db0f7bdb5",
+      "stage": "baked",
+      "w": 512,
+      "h": 1024,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 8,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": null,
+      "dataByteLength": 0,
+      "bytesPerTexel": 0,
+      "mipsMeta": [],
+      "owners": [
+        "Cars-taxi-0#22175:MeshStandardNodeMaterialbNode.node._value",
+        "CarShade-taxi#22177:MeshStandardNodeMaterialbNode.node._value",
+        "Cars-taxi-1#22178:MeshStandardNodeMaterialbNode.node._value",
+        "Cars-taxi-2#22180:MeshStandardNodeMaterialbNode.node._value",
+        "Cars-taxi-3#22181:MeshStandardNodeMaterialbNode.node._value",
+        "Cars-sedan-0#22182:MeshStandardNodeMaterialbNode.node._value"
+      ],
+      "id": "t02",
+      "rowOrder": "PNG canvas top-left origin (decode = canvas getImageData row0 top)",
+      "uuid": "a5134bca-ca01-481a-9a6c-99031f2f0f0a",
+      "maxChannelDiffVsCanvas": 0,
+      "differingChannelCount": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t03-Canvas-4096x128.png",
+      "kind": "Canvas",
+      "bytes": 112404,
+      "sha256": "3f9d8619b4d8fb16047f9aef835a63bf031ea910ee5baa6a21a99a2c3cfef659",
+      "stage": "baked",
+      "w": 4096,
+      "h": 128,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "srgb",
+      "flipY": true,
+      "wrapS": 1000,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 8,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": null,
+      "dataByteLength": 0,
+      "bytesPerTexel": 0,
+      "mipsMeta": [],
+      "owners": [],
+      "id": "t03",
+      "rowOrder": "PNG canvas top-left origin (decode = canvas getImageData row0 top)",
+      "uuid": "9cee2420-e029-41a9-873c-ded919472af3",
+      "maxChannelDiffVsCanvas": 0,
+      "differingChannelCount": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t04-Canvas-512x128.png",
+      "kind": "Canvas",
+      "bytes": 3918,
+      "sha256": "9bf410063d3f68425f73b0dc5e8f1c8b57c34add7c9251d03e42ac36a2397141",
+      "stage": "baked",
+      "w": 512,
+      "h": 128,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 1,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": null,
+      "dataByteLength": 0,
+      "bytesPerTexel": 0,
+      "mipsMeta": [],
+      "owners": [
+        "Mesh#1942:MeshBasicNodeMaterial.map"
+      ],
+      "id": "t04",
+      "rowOrder": "PNG canvas top-left origin (decode = canvas getImageData row0 top)",
+      "uuid": "5b9ed279-74de-4d4c-a131-d1000563ea6d",
+      "maxChannelDiffVsCanvas": 0,
+      "differingChannelCount": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t05-Canvas-2048x1536.png",
+      "kind": "Canvas",
+      "bytes": 363946,
+      "sha256": "09f294663d8596566fea05ebf83396999c40c0ce613faa0f283c000d950ce8b8",
+      "stage": "baked",
+      "w": 2048,
+      "h": 1536,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 8,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": null,
+      "dataByteLength": 0,
+      "bytesPerTexel": 0,
+      "mipsMeta": [],
+      "owners": [
+        "Mesh#22570:MeshStandardNodeMaterialaNode.node._value",
+        "Mesh#22572:MeshStandardNodeMaterialaNode.node._value",
+        "Mesh#22573:MeshStandardNodeMaterialaNode.node._value",
+        "Mesh#22575:MeshStandardNodeMaterialaNode.node._value"
+      ],
+      "id": "t05",
+      "rowOrder": "PNG canvas top-left origin (decode = canvas getImageData row0 top)",
+      "uuid": "fcfb987a-3ea2-43e2-a666-966976ba7126",
+      "maxChannelDiffVsCanvas": 0,
+      "differingChannelCount": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t06-Canvas-4096x192.png",
+      "kind": "Canvas",
+      "bytes": 64628,
+      "sha256": "cdfb63107aa9a56c3d00d440c7181eeaf670fe0670e957a536ec139da5c30f7f",
+      "stage": "baked",
+      "w": 4096,
+      "h": 192,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 8,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": null,
+      "dataByteLength": 0,
+      "bytesPerTexel": 0,
+      "mipsMeta": [],
+      "owners": [],
+      "id": "t06",
+      "rowOrder": "PNG canvas top-left origin (decode = canvas getImageData row0 top)",
+      "uuid": "d466a55b-7b3c-4214-8ad4-319eaf201e50",
+      "maxChannelDiffVsCanvas": 0,
+      "differingChannelCount": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t07-Canvas-2048x2048.png",
+      "kind": "Canvas",
+      "bytes": 387585,
+      "sha256": "ade4be8751d4bb7fd6033b13b021ae76d3f10cbc250b38e6729f9c599ad9a45e",
+      "stage": "baked",
+      "w": 2048,
+      "h": 2048,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 4,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": null,
+      "dataByteLength": 0,
+      "bytesPerTexel": 0,
+      "mipsMeta": [],
+      "owners": [],
+      "id": "t07",
+      "rowOrder": "PNG canvas top-left origin (decode = canvas getImageData row0 top)",
+      "uuid": "a9fac259-e28c-437a-a149-08bfbeb169d6",
+      "maxChannelDiffVsCanvas": 0,
+      "differingChannelCount": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t08-Canvas-1024x256.png",
+      "kind": "Canvas",
+      "bytes": 85074,
+      "sha256": "c5a04f5e1ff26fce901e7a06be98c0cc01d9fba73c2a097ac99ad39e2cf24c59",
+      "stage": "baked",
+      "w": 1024,
+      "h": 256,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 4,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": null,
+      "dataByteLength": 0,
+      "bytesPerTexel": 0,
+      "mipsMeta": [],
+      "owners": [
+        "Mesh#1219:MeshStandardNodeMaterialaNode.node._value"
+      ],
+      "id": "t08",
+      "rowOrder": "PNG canvas top-left origin (decode = canvas getImageData row0 top)",
+      "uuid": "320bc90b-93fe-4aaa-bbe7-e8f98397cbf9",
+      "maxChannelDiffVsCanvas": 0,
+      "differingChannelCount": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t09-Canvas-1024x256.png",
+      "kind": "Canvas",
+      "bytes": 73861,
+      "sha256": "469053fda787c92d178cf138944740050181e4e480e7410096fd72836bb1643e",
+      "stage": "baked",
+      "w": 1024,
+      "h": 256,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 4,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": null,
+      "dataByteLength": 0,
+      "bytesPerTexel": 0,
+      "mipsMeta": [],
+      "owners": [
+        "Mesh#1218:MeshStandardNodeMaterialaNode.node._value"
+      ],
+      "id": "t09",
+      "rowOrder": "PNG canvas top-left origin (decode = canvas getImageData row0 top)",
+      "uuid": "e700b673-aaa4-4cc3-ae02-e763f267ca52",
+      "maxChannelDiffVsCanvas": 0,
+      "differingChannelCount": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t10-Canvas-256x256.png",
+      "kind": "Canvas",
+      "bytes": 65053,
+      "sha256": "38e5ebdf420c3681cc99ad9361352cebaa3ec822a5134b2f5ec6b8267d7b04c4",
+      "stage": "baked",
+      "w": 256,
+      "h": 256,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 1,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": null,
+      "dataByteLength": 0,
+      "bytesPerTexel": 0,
+      "mipsMeta": [],
+      "owners": [],
+      "id": "t10",
+      "rowOrder": "PNG canvas top-left origin (decode = canvas getImageData row0 top)",
+      "uuid": "9f0df8be-6f81-44df-8214-2f51e67113a9",
+      "maxChannelDiffVsCanvas": 0,
+      "differingChannelCount": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t11-Canvas-512x256.png",
+      "kind": "Canvas",
+      "bytes": 17739,
+      "sha256": "1310f8028d372743dd7fc27e1fc27056ecb04fb690700cdcd3a70dddfefa172d",
+      "stage": "baked",
+      "w": 512,
+      "h": 256,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 4,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": null,
+      "dataByteLength": 0,
+      "bytesPerTexel": 0,
+      "mipsMeta": [],
+      "owners": [
+        "Mesh#2398:MeshStandardNodeMaterial.map"
+      ],
+      "id": "t11",
+      "rowOrder": "PNG canvas top-left origin (decode = canvas getImageData row0 top)",
+      "uuid": "1ffeef35-0c40-43dc-99c0-c9b6f66681e8",
+      "maxChannelDiffVsCanvas": 0,
+      "differingChannelCount": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t12-Canvas-640x2560.png",
+      "kind": "Canvas",
+      "bytes": 350387,
+      "sha256": "f928573421a6d31350c471c39665edc3ff55e624e01c44d9ccc00ef14f6aae88",
+      "stage": "baked",
+      "w": 640,
+      "h": 2560,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 1,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": null,
+      "dataByteLength": 0,
+      "bytesPerTexel": 0,
+      "mipsMeta": [],
+      "owners": [],
+      "id": "t12",
+      "rowOrder": "PNG canvas top-left origin (decode = canvas getImageData row0 top)",
+      "uuid": "38ba23b9-3620-4ce9-b78c-7f5373f17246",
+      "maxChannelDiffVsCanvas": 0,
+      "differingChannelCount": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t13-Canvas-1024x512.png",
+      "kind": "Canvas",
+      "bytes": 93623,
+      "sha256": "d69c63828d969b47c316b9f72465ae28c6272be59fbd5e1fc8924d15b1e4a280",
+      "stage": "baked",
+      "w": 1024,
+      "h": 512,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 4,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": null,
+      "dataByteLength": 0,
+      "bytesPerTexel": 0,
+      "mipsMeta": [],
+      "owners": [
+        "Mesh#273:waterfrontPier.signnode.referenceNode._value"
+      ],
+      "id": "t13",
+      "rowOrder": "PNG canvas top-left origin (decode = canvas getImageData row0 top)",
+      "uuid": "13446a8a-25aa-4b49-a3ef-1cc70bcff4d8",
+      "maxChannelDiffVsCanvas": 1,
+      "differingChannelCount": 198
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t14-Canvas-256x64.png",
+      "kind": "Canvas",
+      "bytes": 4273,
+      "sha256": "280576fb960da37364231ee50769149efbf2aeb33a9702492ebd441351206d8d",
+      "stage": "baked",
+      "w": 256,
+      "h": 64,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "srgb",
+      "flipY": true,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 1,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": null,
+      "dataByteLength": 0,
+      "bytesPerTexel": 0,
+      "mipsMeta": [],
+      "owners": [
+        "Mesh#19821:MeshStandardNodeMaterial.map",
+        "Mesh#19822:MeshStandardNodeMaterial.map",
+        "Mesh#19823:MeshStandardNodeMaterial.map",
+        "Mesh#19824:MeshStandardNodeMaterial.map",
+        "Mesh#19825:MeshStandardNodeMaterial.map",
+        "Mesh#19826:MeshStandardNodeMaterial.map"
+      ],
+      "id": "t14",
+      "rowOrder": "PNG canvas top-left origin (decode = canvas getImageData row0 top)",
+      "uuid": "7cd3b9c3-9e7a-4a76-9e68-d2f01290a90c",
+      "maxChannelDiffVsCanvas": 0,
+      "differingChannelCount": 0
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t15-Data-28x1.bytes.z",
+      "kind": "Data",
+      "bytes": 46,
+      "sha256": "885d51c2dbe3de194f50f2f3c20b770ccc73c6b820feea4e5e30c1e1a1e2c91f",
+      "stage": "baked",
+      "w": 28,
+      "h": 1,
+      "fmt": 1023,
+      "type": 1015,
+      "cs": "",
+      "flipY": false,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1003,
+      "magFilter": 1003,
+      "anisotropy": 1,
+      "generateMipmaps": false,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": "Float32Array",
+      "dataByteLength": 448,
+      "bytesPerTexel": 16,
+      "mipsMeta": [],
+      "owners": [],
+      "id": "t15",
+      "rowOrder": "DataTexture native rows (flipY=false)",
+      "uuid": "6921e6ec-d72e-4473-a864-3c3a5e3f7472",
+      "parts": [
+        {
+          "label": "image.data",
+          "w": 28,
+          "h": 1,
+          "byteOffset": 0,
+          "byteLength": 448
+        }
+      ],
+      "mipChain": [
+        {
+          "mipLevel": 0,
+          "w": 28,
+          "h": 1,
+          "byteOffset": 0,
+          "byteLength": 448
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t16-Data-1024x1024.bytes.z",
+      "kind": "Data",
+      "bytes": 3734995,
+      "sha256": "c422ae5d3a46a6558f3a9f3e0b5176361eca039a7c3eb12d6c811ed0cf763981",
+      "stage": "baked",
+      "w": 1024,
+      "h": 1024,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "",
+      "flipY": false,
+      "wrapS": 1000,
+      "wrapT": 1000,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 8,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": "Uint8Array",
+      "dataByteLength": 4194304,
+      "bytesPerTexel": 4,
+      "mipsMeta": [],
+      "owners": [],
+      "id": "t16",
+      "rowOrder": "DataTexture native rows (flipY=false)",
+      "uuid": "1b8d9622-89cd-4849-b5b6-4b989b698c8b",
+      "parts": [
+        {
+          "label": "image.data",
+          "w": 1024,
+          "h": 1024,
+          "byteOffset": 0,
+          "byteLength": 4194304
+        }
+      ],
+      "mipChain": [
+        {
+          "mipLevel": 0,
+          "w": 1024,
+          "h": 1024,
+          "byteOffset": 0,
+          "byteLength": 4194304
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t17-Data-1024x1024.bytes.z",
+      "kind": "Data",
+      "bytes": 1265819,
+      "sha256": "7b676f2ea0ef4d70c2802932f2c9428fb9bba535cd9ac69457d61bd7b7280014",
+      "stage": "baked",
+      "w": 1024,
+      "h": 1024,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "",
+      "flipY": false,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 4,
+      "generateMipmaps": false,
+      "premultiplyAlpha": false,
+      "name": "TreeLeafAtlas",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": "Uint8Array",
+      "dataByteLength": 4194304,
+      "bytesPerTexel": 4,
+      "mipsMeta": [
+        {
+          "w": 1024,
+          "h": 1024,
+          "len": 4194304
+        },
+        {
+          "w": 512,
+          "h": 512,
+          "len": 1048576
+        },
+        {
+          "w": 256,
+          "h": 256,
+          "len": 262144
+        },
+        {
+          "w": 128,
+          "h": 128,
+          "len": 65536
+        },
+        {
+          "w": 64,
+          "h": 64,
+          "len": 16384
+        },
+        {
+          "w": 32,
+          "h": 32,
+          "len": 4096
+        },
+        {
+          "w": 16,
+          "h": 16,
+          "len": 1024
+        },
+        {
+          "w": 8,
+          "h": 8,
+          "len": 256
+        },
+        {
+          "w": 4,
+          "h": 4,
+          "len": 64
+        },
+        {
+          "w": 2,
+          "h": 2,
+          "len": 16
+        },
+        {
+          "w": 1,
+          "h": 1,
+          "len": 4
+        }
+      ],
+      "owners": [
+        "Trees_plane_v0_lod0_-2,0#2401:TreeNodeMaterialaNode.node._value",
+        "Trees_plane_v0_lod1_-2,0#2402:TreeNodeMaterialaNode.node._value",
+        "Trees_plane_v1_lod0_-2,0#2404:TreeNodeMaterialaNode.node._value",
+        "Trees_plane_v1_lod1_-2,0#2405:TreeNodeMaterialaNode.node._value",
+        "Trees_locust_v1_lod0_-2,0#2407:TreeNodeMaterialaNode.node._value",
+        "Trees_locust_v1_lod1_-2,0#2408:TreeNodeMaterialaNode.node._value"
+      ],
+      "id": "t17",
+      "rowOrder": "DataTexture native rows (flipY=false)",
+      "uuid": "23f19774-af4d-450b-b388-ade26dbdc93f",
+      "parts": [
+        {
+          "label": "image.data",
+          "w": 1024,
+          "h": 1024,
+          "byteOffset": 0,
+          "byteLength": 4194304
+        },
+        {
+          "label": "mipmap[0]",
+          "w": 1024,
+          "h": 1024,
+          "byteOffset": 4194304,
+          "byteLength": 4194304
+        },
+        {
+          "label": "mipmap[1]",
+          "w": 512,
+          "h": 512,
+          "byteOffset": 8388608,
+          "byteLength": 1048576
+        },
+        {
+          "label": "mipmap[2]",
+          "w": 256,
+          "h": 256,
+          "byteOffset": 9437184,
+          "byteLength": 262144
+        },
+        {
+          "label": "mipmap[3]",
+          "w": 128,
+          "h": 128,
+          "byteOffset": 9699328,
+          "byteLength": 65536
+        },
+        {
+          "label": "mipmap[4]",
+          "w": 64,
+          "h": 64,
+          "byteOffset": 9764864,
+          "byteLength": 16384
+        },
+        {
+          "label": "mipmap[5]",
+          "w": 32,
+          "h": 32,
+          "byteOffset": 9781248,
+          "byteLength": 4096
+        },
+        {
+          "label": "mipmap[6]",
+          "w": 16,
+          "h": 16,
+          "byteOffset": 9785344,
+          "byteLength": 1024
+        },
+        {
+          "label": "mipmap[7]",
+          "w": 8,
+          "h": 8,
+          "byteOffset": 9786368,
+          "byteLength": 256
+        },
+        {
+          "label": "mipmap[8]",
+          "w": 4,
+          "h": 4,
+          "byteOffset": 9786624,
+          "byteLength": 64
+        },
+        {
+          "label": "mipmap[9]",
+          "w": 2,
+          "h": 2,
+          "byteOffset": 9786688,
+          "byteLength": 16
+        },
+        {
+          "label": "mipmap[10]",
+          "w": 1,
+          "h": 1,
+          "byteOffset": 9786704,
+          "byteLength": 4
+        }
+      ],
+      "mipChain": [
+        {
+          "mipLevel": 0,
+          "w": 1024,
+          "h": 1024,
+          "byteOffset": 4194304,
+          "byteLength": 4194304
+        },
+        {
+          "mipLevel": 1,
+          "w": 512,
+          "h": 512,
+          "byteOffset": 8388608,
+          "byteLength": 1048576
+        },
+        {
+          "mipLevel": 2,
+          "w": 256,
+          "h": 256,
+          "byteOffset": 9437184,
+          "byteLength": 262144
+        },
+        {
+          "mipLevel": 3,
+          "w": 128,
+          "h": 128,
+          "byteOffset": 9699328,
+          "byteLength": 65536
+        },
+        {
+          "mipLevel": 4,
+          "w": 64,
+          "h": 64,
+          "byteOffset": 9764864,
+          "byteLength": 16384
+        },
+        {
+          "mipLevel": 5,
+          "w": 32,
+          "h": 32,
+          "byteOffset": 9781248,
+          "byteLength": 4096
+        },
+        {
+          "mipLevel": 6,
+          "w": 16,
+          "h": 16,
+          "byteOffset": 9785344,
+          "byteLength": 1024
+        },
+        {
+          "mipLevel": 7,
+          "w": 8,
+          "h": 8,
+          "byteOffset": 9786368,
+          "byteLength": 256
+        },
+        {
+          "mipLevel": 8,
+          "w": 4,
+          "h": 4,
+          "byteOffset": 9786624,
+          "byteLength": 64
+        },
+        {
+          "mipLevel": 9,
+          "w": 2,
+          "h": 2,
+          "byteOffset": 9786688,
+          "byteLength": 16
+        },
+        {
+          "mipLevel": 10,
+          "w": 1,
+          "h": 1,
+          "byteOffset": 9786704,
+          "byteLength": 4
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t18-Data-1024x1024.bytes.z",
+      "kind": "Data",
+      "bytes": 2898253,
+      "sha256": "f77a5987dabd7f9b78d35ee4693b8c985a405e1426a221c8082f447a099e1a4b",
+      "stage": "baked",
+      "w": 1024,
+      "h": 1024,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "",
+      "flipY": false,
+      "wrapS": 1000,
+      "wrapT": 1000,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 8,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": "Uint8Array",
+      "dataByteLength": 4194304,
+      "bytesPerTexel": 4,
+      "mipsMeta": [],
+      "owners": [],
+      "id": "t18",
+      "rowOrder": "DataTexture native rows (flipY=false)",
+      "uuid": "830348b7-e950-4b12-bef6-2821ff342f5a",
+      "parts": [
+        {
+          "label": "image.data",
+          "w": 1024,
+          "h": 1024,
+          "byteOffset": 0,
+          "byteLength": 4194304
+        }
+      ],
+      "mipChain": [
+        {
+          "mipLevel": 0,
+          "w": 1024,
+          "h": 1024,
+          "byteOffset": 0,
+          "byteLength": 4194304
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t19-Data-1024x1024.bytes.z",
+      "kind": "Data",
+      "bytes": 287549,
+      "sha256": "6e548a090a1cdf70f18679fff52aa9f4cd36f78a443b4dc754ff1662a040afe7",
+      "stage": "baked",
+      "w": 1024,
+      "h": 1024,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "",
+      "flipY": false,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 1,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "TreeLeafNormals",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": "Uint8Array",
+      "dataByteLength": 4194304,
+      "bytesPerTexel": 4,
+      "mipsMeta": [],
+      "owners": [],
+      "id": "t19",
+      "rowOrder": "DataTexture native rows (flipY=false)",
+      "uuid": "8c399eff-4a08-4eb6-92f6-98f5bda88160",
+      "parts": [
+        {
+          "label": "image.data",
+          "w": 1024,
+          "h": 1024,
+          "byteOffset": 0,
+          "byteLength": 4194304
+        }
+      ],
+      "mipChain": [
+        {
+          "mipLevel": 0,
+          "w": 1024,
+          "h": 1024,
+          "byteOffset": 0,
+          "byteLength": 4194304
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t20-Data-16x16.bytes.z",
+      "kind": "Data",
+      "bytes": 984,
+      "sha256": "86f60032dab44adaa5ea8ba20d086026684eabf7d1187e1b43f434c308e58b6a",
+      "stage": "baked",
+      "w": 16,
+      "h": 16,
+      "fmt": 1030,
+      "type": 1016,
+      "cs": "",
+      "flipY": false,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1006,
+      "magFilter": 1006,
+      "anisotropy": 1,
+      "generateMipmaps": false,
+      "premultiplyAlpha": false,
+      "name": "DFG_LUT",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": "Uint16Array",
+      "dataByteLength": 1024,
+      "bytesPerTexel": 4,
+      "mipsMeta": [],
+      "owners": [],
+      "id": "t20",
+      "rowOrder": "DataTexture native rows (flipY=false)",
+      "uuid": "30b4ef72-734c-4a71-a2ec-bca654996b6a",
+      "parts": [
+        {
+          "label": "image.data",
+          "w": 16,
+          "h": 16,
+          "byteOffset": 0,
+          "byteLength": 1024
+        }
+      ],
+      "mipChain": [
+        {
+          "mipLevel": 0,
+          "w": 16,
+          "h": 16,
+          "byteOffset": 0,
+          "byteLength": 1024
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t21-Data-1024x1664.bytes.z",
+      "kind": "Data",
+      "bytes": 52500,
+      "sha256": "988a6339647ffbf2899224851780ac85046131ab0843a53f76263f1235a35bed",
+      "stage": "baked",
+      "w": 1024,
+      "h": 1664,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "",
+      "flipY": false,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 1,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": "Uint8Array",
+      "dataByteLength": 6815744,
+      "bytesPerTexel": 4,
+      "mipsMeta": [],
+      "owners": [
+        "Mesh#1214:MeshStandardNodeMaterialnode.node._value",
+        "Mesh#1215:MeshStandardNodeMaterialnode.node._value",
+        "Mesh#1216:MeshStandardNodeMaterialnode.node._value",
+        "Mesh#1217:MeshStandardNodeMaterialnode.node._value",
+        "BoroughLand#1807:MeshStandardNodeMaterialnode.node._value",
+        "BoroughLand#1808:MeshStandardNodeMaterialnode.node._value"
+      ],
+      "id": "t21",
+      "rowOrder": "DataTexture native rows (flipY=false)",
+      "uuid": "50df3ea5-cb14-4b2f-ae1b-773f848f1daa",
+      "parts": [
+        {
+          "label": "image.data",
+          "w": 1024,
+          "h": 1664,
+          "byteOffset": 0,
+          "byteLength": 6815744
+        }
+      ],
+      "mipChain": [
+        {
+          "mipLevel": 0,
+          "w": 1024,
+          "h": 1664,
+          "byteOffset": 0,
+          "byteLength": 6815744
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t22-Data-1024x1664.bytes.z",
+      "kind": "Data",
+      "bytes": 17045,
+      "sha256": "78559600c0b8ddca2e85291ed1f799f49b05574c8df733ccd5e1c9246d1f01cd",
+      "stage": "baked",
+      "w": 1024,
+      "h": 1664,
+      "fmt": 1028,
+      "type": 1009,
+      "cs": "",
+      "flipY": false,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1003,
+      "magFilter": 1003,
+      "anisotropy": 1,
+      "generateMipmaps": false,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": "Uint8Array",
+      "dataByteLength": 1703936,
+      "bytesPerTexel": 1,
+      "mipsMeta": [],
+      "owners": [
+        "Mesh#1214:MeshStandardNodeMaterialaNode.node._value",
+        "Mesh#1215:MeshStandardNodeMaterialaNode.node._value",
+        "Mesh#1216:MeshStandardNodeMaterialaNode.node._value",
+        "Mesh#1217:MeshStandardNodeMaterialaNode.node._value",
+        "BoroughLand#1807:MeshStandardNodeMaterialaNode.node._value",
+        "BoroughLand#1808:MeshStandardNodeMaterialaNode.node._value"
+      ],
+      "id": "t22",
+      "rowOrder": "DataTexture native rows (flipY=false)",
+      "uuid": "bd4b6ad9-989e-4822-8a1d-9a242ecd8a6d",
+      "parts": [
+        {
+          "label": "image.data",
+          "w": 1024,
+          "h": 1664,
+          "byteOffset": 0,
+          "byteLength": 1703936
+        }
+      ],
+      "mipChain": [
+        {
+          "mipLevel": 0,
+          "w": 1024,
+          "h": 1664,
+          "byteOffset": 0,
+          "byteLength": 1703936
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t23-Data-256x256.bytes.z",
+      "kind": "Data",
+      "bytes": 1130638,
+      "sha256": "57824722e05fc124399e76306d6d9ab80897914d2882aa6f1cc003f592d2f5fe",
+      "stage": "baked",
+      "w": 256,
+      "h": 256,
+      "fmt": 1023,
+      "type": 1016,
+      "cs": "",
+      "flipY": false,
+      "wrapS": 1000,
+      "wrapT": 1000,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 8,
+      "generateMipmaps": false,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": "Uint16Array",
+      "dataByteLength": 524288,
+      "bytesPerTexel": 8,
+      "mipsMeta": [
+        {
+          "w": 256,
+          "h": 256,
+          "len": 524288
+        },
+        {
+          "w": 128,
+          "h": 128,
+          "len": 131072
+        },
+        {
+          "w": 64,
+          "h": 64,
+          "len": 32768
+        },
+        {
+          "w": 32,
+          "h": 32,
+          "len": 8192
+        },
+        {
+          "w": 16,
+          "h": 16,
+          "len": 2048
+        },
+        {
+          "w": 8,
+          "h": 8,
+          "len": 512
+        },
+        {
+          "w": 4,
+          "h": 4,
+          "len": 128
+        },
+        {
+          "w": 2,
+          "h": 2,
+          "len": 32
+        },
+        {
+          "w": 1,
+          "h": 1,
+          "len": 8
+        }
+      ],
+      "owners": [],
+      "id": "t23",
+      "rowOrder": "DataTexture native rows (flipY=false)",
+      "uuid": "9d937898-2e70-401c-9366-dfd4eaa093df",
+      "parts": [
+        {
+          "label": "image.data",
+          "w": 256,
+          "h": 256,
+          "byteOffset": 0,
+          "byteLength": 524288
+        },
+        {
+          "label": "mipmap[0]",
+          "w": 256,
+          "h": 256,
+          "byteOffset": 524288,
+          "byteLength": 524288
+        },
+        {
+          "label": "mipmap[1]",
+          "w": 128,
+          "h": 128,
+          "byteOffset": 1048576,
+          "byteLength": 131072
+        },
+        {
+          "label": "mipmap[2]",
+          "w": 64,
+          "h": 64,
+          "byteOffset": 1179648,
+          "byteLength": 32768
+        },
+        {
+          "label": "mipmap[3]",
+          "w": 32,
+          "h": 32,
+          "byteOffset": 1212416,
+          "byteLength": 8192
+        },
+        {
+          "label": "mipmap[4]",
+          "w": 16,
+          "h": 16,
+          "byteOffset": 1220608,
+          "byteLength": 2048
+        },
+        {
+          "label": "mipmap[5]",
+          "w": 8,
+          "h": 8,
+          "byteOffset": 1222656,
+          "byteLength": 512
+        },
+        {
+          "label": "mipmap[6]",
+          "w": 4,
+          "h": 4,
+          "byteOffset": 1223168,
+          "byteLength": 128
+        },
+        {
+          "label": "mipmap[7]",
+          "w": 2,
+          "h": 2,
+          "byteOffset": 1223296,
+          "byteLength": 32
+        },
+        {
+          "label": "mipmap[8]",
+          "w": 1,
+          "h": 1,
+          "byteOffset": 1223328,
+          "byteLength": 8
+        }
+      ],
+      "mipChain": [
+        {
+          "mipLevel": 0,
+          "w": 256,
+          "h": 256,
+          "byteOffset": 524288,
+          "byteLength": 524288
+        },
+        {
+          "mipLevel": 1,
+          "w": 128,
+          "h": 128,
+          "byteOffset": 1048576,
+          "byteLength": 131072
+        },
+        {
+          "mipLevel": 2,
+          "w": 64,
+          "h": 64,
+          "byteOffset": 1179648,
+          "byteLength": 32768
+        },
+        {
+          "mipLevel": 3,
+          "w": 32,
+          "h": 32,
+          "byteOffset": 1212416,
+          "byteLength": 8192
+        },
+        {
+          "mipLevel": 4,
+          "w": 16,
+          "h": 16,
+          "byteOffset": 1220608,
+          "byteLength": 2048
+        },
+        {
+          "mipLevel": 5,
+          "w": 8,
+          "h": 8,
+          "byteOffset": 1222656,
+          "byteLength": 512
+        },
+        {
+          "mipLevel": 6,
+          "w": 4,
+          "h": 4,
+          "byteOffset": 1223168,
+          "byteLength": 128
+        },
+        {
+          "mipLevel": 7,
+          "w": 2,
+          "h": 2,
+          "byteOffset": 1223296,
+          "byteLength": 32
+        },
+        {
+          "mipLevel": 8,
+          "w": 1,
+          "h": 1,
+          "byteOffset": 1223328,
+          "byteLength": 8
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t24-Data-256x256.bytes.z",
+      "kind": "Data",
+      "bytes": 262232,
+      "sha256": "77ce93655a30f7c49aada6019338d770bbe8ce113da0ad7543a7a18687349260",
+      "stage": "baked",
+      "w": 256,
+      "h": 256,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "",
+      "flipY": false,
+      "wrapS": 1000,
+      "wrapT": 1000,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 4,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": "Uint8Array",
+      "dataByteLength": 262144,
+      "bytesPerTexel": 4,
+      "mipsMeta": [],
+      "owners": [
+        "Mesh#254:MeshPhysicalNodeMaterial3.referenceNode._value",
+        "SouthStreetViaductDeck#262:MeshPhysicalNodeMaterial3.referenceNode._value"
+      ],
+      "id": "t24",
+      "rowOrder": "DataTexture native rows (flipY=false)",
+      "uuid": "ec104adc-0281-4c66-b67b-3f04cf9f791b",
+      "parts": [
+        {
+          "label": "image.data",
+          "w": 256,
+          "h": 256,
+          "byteOffset": 0,
+          "byteLength": 262144
+        }
+      ],
+      "mipChain": [
+        {
+          "mipLevel": 0,
+          "w": 256,
+          "h": 256,
+          "byteOffset": 0,
+          "byteLength": 262144
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t25-Data-691x2738.bytes.z",
+      "kind": "Data",
+      "bytes": 822602,
+      "sha256": "4d5f3887d56620ef1611eef47b1336cee68e8bf3ce0a9ff685a2091c4725a2ce",
+      "stage": "baked",
+      "w": 691,
+      "h": 2738,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "",
+      "flipY": false,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 4,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": "Uint8Array",
+      "dataByteLength": 7567832,
+      "bytesPerTexel": 4,
+      "mipsMeta": [],
+      "owners": [],
+      "id": "t25",
+      "rowOrder": "DataTexture native rows (flipY=false)",
+      "uuid": "29d402fe-0a95-4b3a-acb2-b3a92a9a08ee",
+      "parts": [
+        {
+          "label": "image.data",
+          "w": 691,
+          "h": 2738,
+          "byteOffset": 0,
+          "byteLength": 7567832
+        }
+      ],
+      "mipChain": [
+        {
+          "mipLevel": 0,
+          "w": 691,
+          "h": 2738,
+          "byteOffset": 0,
+          "byteLength": 7567832
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t26-Data-691x2738.bytes.z",
+      "kind": "Data",
+      "bytes": 311777,
+      "sha256": "2825eb10c1968fe2e8126c0baef4b95f64195483270c2aafc0446fc10b0e6f6e",
+      "stage": "baked",
+      "w": 691,
+      "h": 2738,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "",
+      "flipY": false,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 4,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": "Uint8Array",
+      "dataByteLength": 7567832,
+      "bytesPerTexel": 4,
+      "mipsMeta": [],
+      "owners": [],
+      "id": "t26",
+      "rowOrder": "DataTexture native rows (flipY=false)",
+      "uuid": "d55b5349-84df-4143-9b2e-f607f11ed2f1",
+      "parts": [
+        {
+          "label": "image.data",
+          "w": 691,
+          "h": 2738,
+          "byteOffset": 0,
+          "byteLength": 7567832
+        }
+      ],
+      "mipChain": [
+        {
+          "mipLevel": 0,
+          "w": 691,
+          "h": 2738,
+          "byteOffset": 0,
+          "byteLength": 7567832
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t27-Data-256x4.bytes.z",
+      "kind": "Data",
+      "bytes": 1041,
+      "sha256": "1e5551eddf2c5447eab80dfe4fe70137936d4733ec04cc32aeee8daf18b60d07",
+      "stage": "baked",
+      "w": 256,
+      "h": 4,
+      "fmt": 1023,
+      "type": 1015,
+      "cs": "",
+      "flipY": false,
+      "wrapS": 1001,
+      "wrapT": 1001,
+      "minFilter": 1003,
+      "magFilter": 1003,
+      "anisotropy": 1,
+      "generateMipmaps": false,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": "Float32Array",
+      "dataByteLength": 16384,
+      "bytesPerTexel": 16,
+      "mipsMeta": [],
+      "owners": [],
+      "id": "t27",
+      "rowOrder": "DataTexture native rows (flipY=false)",
+      "uuid": "0bce7b82-d6b7-45cb-8d74-38472dd82d28",
+      "parts": [
+        {
+          "label": "image.data",
+          "w": 256,
+          "h": 4,
+          "byteOffset": 0,
+          "byteLength": 16384
+        }
+      ],
+      "mipChain": [
+        {
+          "mipLevel": 0,
+          "w": 256,
+          "h": 4,
+          "byteOffset": 0,
+          "byteLength": 16384
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t28-Data-5x5.bytes.z",
+      "kind": "Data",
+      "bytes": 104,
+      "sha256": "034cea0733a76db4573392fdc53fc46d01cb554cb3955367cbe7acc92961dd7f",
+      "stage": "baked",
+      "w": 5,
+      "h": 5,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "",
+      "flipY": false,
+      "wrapS": 1000,
+      "wrapT": 1000,
+      "minFilter": 1003,
+      "magFilter": 1003,
+      "anisotropy": 1,
+      "generateMipmaps": false,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": "Uint8Array",
+      "dataByteLength": 100,
+      "bytesPerTexel": 4,
+      "mipsMeta": [],
+      "owners": [],
+      "id": "t28",
+      "rowOrder": "DataTexture native rows (flipY=false)",
+      "uuid": "fa9112de-192c-4165-898f-4385c670cdad",
+      "parts": [
+        {
+          "label": "image.data",
+          "w": 5,
+          "h": 5,
+          "byteOffset": 0,
+          "byteLength": 100
+        }
+      ],
+      "mipChain": [
+        {
+          "mipLevel": 0,
+          "w": 5,
+          "h": 5,
+          "byteOffset": 0,
+          "byteLength": 100
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t29-Data-512x512.bytes.z",
+      "kind": "Data",
+      "bytes": 743769,
+      "sha256": "ce15d8f8059d2b206064dafb8ca2250800b989bb9418fca7997599193317706d",
+      "stage": "baked",
+      "w": 512,
+      "h": 512,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "",
+      "flipY": false,
+      "wrapS": 1000,
+      "wrapT": 1000,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 8,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": "Uint8Array",
+      "dataByteLength": 1048576,
+      "bytesPerTexel": 4,
+      "mipsMeta": [],
+      "owners": [],
+      "id": "t29",
+      "rowOrder": "DataTexture native rows (flipY=false)",
+      "uuid": "a92c4556-9c8e-4653-88d8-d851f79c154c",
+      "parts": [
+        {
+          "label": "image.data",
+          "w": 512,
+          "h": 512,
+          "byteOffset": 0,
+          "byteLength": 1048576
+        }
+      ],
+      "mipChain": [
+        {
+          "mipLevel": 0,
+          "w": 512,
+          "h": 512,
+          "byteOffset": 0,
+          "byteLength": 1048576
+        }
+      ]
+    },
+    {
+      "file": "assets/nyc/v2/tex/all/t30-DataArray-512x256x40.bytes.z",
+      "kind": "DataArray",
+      "bytes": 1027861,
+      "sha256": "bfa286415768295c3c2c5de29b5d25a1db916daa7515d2021722e8200edde217",
+      "stage": "baked",
+      "w": 512,
+      "h": 256,
+      "depth": 40,
+      "fmt": 1023,
+      "type": 1009,
+      "cs": "srgb",
+      "flipY": false,
+      "wrapS": 1000,
+      "wrapT": 1001,
+      "wrapR": 1001,
+      "minFilter": 1008,
+      "magFilter": 1006,
+      "anisotropy": 1,
+      "generateMipmaps": true,
+      "premultiplyAlpha": false,
+      "name": "",
+      "repeat": [
+        1,
+        1
+      ],
+      "offset": [
+        0,
+        0
+      ],
+      "dataCtor": "Uint8Array",
+      "dataByteLength": 20971520,
+      "bytesPerTexel": 4,
+      "mipsMeta": [],
+      "owners": [],
+      "id": "t30",
+      "rowOrder": "DataArray layer-major native rows (flipY=false)",
+      "uuid": "d9573601-29ba-471a-a599-42e8a4ae5fa9",
+      "parts": null,
+      "mipChain": null
+    }
+  ]
+}
