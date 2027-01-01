@@ -338,15 +338,14 @@ package city
         private function _makeMaterials(city:City):void
         {
             var j:int;
-            // Reuse CityBuilder's facade materials: they are already mirrored to
-            // the native channel and already driven by City.setNight(). Creating
-            // a second set of five pushed the native material count past the point
-            // where the D3D12 device hung (0x887a0006) right after the island
-            // appeared; sharing the originals keeps the count at +3 leaves +2
-            // subway instead of +11.
-            for (j = 0; j < CityTextures.FACADE_STYLES && j < city.facades.length; j++)
+            // Batch 42: share CityBuilder's five cached G-buffer facade ShaderMaterial
+            // templates (NycFacadeMaterials cache: zero new material instances or
+            // programs). Outer island walls now carry aBox/aWall like inner ones, and
+            // NycDeferred.walkCollect re-evaluates mesh.visible every frame so this
+            // cell's distance/frustum culling keeps working unchanged.
+            for (j = 0; j < CityTextures.FACADE_STYLES; j++)
             {
-                _facadeMat.push(city.facades[j]);
+                _facadeMat.push(NycFacadeMaterials.facadeStyleMaterial(j));
             }
             for (j = 0; j < 3; j++)
             {
@@ -363,6 +362,25 @@ package city
                 lf.alphaTest = 0.45;
                 lf.side = MeshStandardMaterial.DoubleSide;
                 _leafMat.push(lf);
+            }
+        }
+
+        private function _extrudeGbShell(geo:CityGeo, ring:Array, baseY:Number, topY:Number,
+                                         height:Number, seedVal:Number, isHole:Boolean):void
+        {
+            var n:int = ring.length / 2;
+            var kind:int = isHole ? 2 : 1; // rear / front (outer island: no shop cut in batch 42)
+            for (var i:int = 0; i < n; i++)
+            {
+                var j:int = (i + 1) % n;
+                var ax:Number = Number(ring[i * 2]), az:Number = Number(ring[i * 2 + 1]);
+                var bx:Number = Number(ring[j * 2]), bz:Number = Number(ring[j * 2 + 1]);
+                var dx:Number = bx - ax, dz:Number = bz - az;
+                var width:Number = Math.sqrt(dx * dx + dz * dz);
+                if (width < 0.05) continue;
+                var reverse:Boolean = (Math.abs(dz) >= Math.abs(dx) ? dz : dx) < 0;
+                geo.addFacadeWall(ax, az, bx, bz, baseY, topY, width, topY - 0.22,
+                                  height, seedVal, reverse ? 1 : 0, reverse ? 0 : 1, kind);
             }
         }
 
@@ -548,6 +566,7 @@ package city
                 if (geo == null)
                 {
                     geo = new CityGeo(48000);
+                    geo.enableBoxWall();
                     geos[style] = geo;
                 }
                 var roof:CityGeo = cell.roof as CityGeo;
@@ -556,16 +575,16 @@ package city
                     roof = new CityGeo(48000);
                     cell.roof = roof;
                 }
-                var periodU:Number = CityTextures.facadePeriodU(style);
-                var periodV:Number = CityTextures.facadePeriodV(style);
+                var seedInt:int = Math.round(cx * 31 + cz * 17);
+                var seedVal:Number = (seedInt % 1000) + 0.1 + 0.8 * CityBuilder.mulberry(seedInt);
                 var s:int;
                 for (s = 0; s < shells.length; s++)
                 {
                     var rings:Array = shells[s] as Array;
                     var outer:Array = CityBuilder.ccw(rings[0] as Array, true);
                     if (outer.length < 6) continue;
-                    CityBuilder.extrudeShell(geo, outer, City.SIDEWALK_Y, City.SIDEWALK_Y + height,
-                                             periodU, periodV);
+                    _extrudeGbShell(geo, outer, City.SIDEWALK_Y, City.SIDEWALK_Y + height,
+                                    City.SIDEWALK_Y + height, seedVal, false);
                     roof.addRoofCap(outer, City.SIDEWALK_Y + height, CityTextures.ROOF_UV);
                     if (rings.length > 1)
                     {
@@ -575,8 +594,8 @@ package city
                         {
                             var hole:Array = CityBuilder.ccw(holes[h] as Array, false);
                             if (hole.length < 6) continue;
-                            CityBuilder.extrudeShell(geo, hole, City.SIDEWALK_Y,
-                                                     City.SIDEWALK_Y + height, periodU, periodV);
+                            _extrudeGbShell(geo, hole, City.SIDEWALK_Y,
+                                            City.SIDEWALK_Y + height, City.SIDEWALK_Y + height, seedVal, true);
                         }
                     }
                 }

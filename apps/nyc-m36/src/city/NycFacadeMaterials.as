@@ -47,7 +47,8 @@ package city
 
         public static function makeTemplate(key:String, inst:Boolean, fsBody:String,
                                             uniforms:Object, samplers:Object,
-                                            useNoise:Boolean, boxAttrs:Boolean = false):ShaderMaterial
+                                            useNoise:Boolean, boxAttrs:Boolean = false,
+                                            batchLib:String = ""):ShaderMaterial
         {
             var existing:ShaderMaterial = _registry[key] as ShaderMaterial;
             if (existing != null) return existing;
@@ -58,7 +59,7 @@ package city
             var m:ShaderMaterial = new ShaderMaterial();
             m.name = "GbCustom_" + key;
             m.vertexShader = buildVs(inst, boxAttrs);
-            m.fragmentShader = buildFs(fsBody, useNoise, fsBody.indexOf("uWindowWidth") >= 0, boxAttrs);
+            m.fragmentShader = buildFs(fsBody, useNoise, (fsBody + batchLib).indexOf("uWindowWidth") >= 0, boxAttrs, batchLib);
             var u:Object = {
                 uPrevProj: { value: identityM4() },
                 uPrevView: { value: identityM4() },
@@ -184,6 +185,102 @@ package city
             }, null, false, true);
         }
 
+
+        // Batch 42: surveyed facade style materials (styles 0..4 used by CityBuilder;
+        // style 5 pale limestone/granite ready for批 44 stone towers and landmark boxes).
+        // Footprint-local window layout: modeFlags=3 (boxLocal|footprintLocal), cornerPier
+        // 1.2 m on pre-war styles, 0 on curtain walls (reference facades[] + materials[]).
+        public static function facadeStyleMaterial(style:int):ShaderMaterial
+        {
+            var cached:ShaderMaterial = lookup("facade.style" + style + ".v1");
+            if (cached != null) return cached;
+            var m:ShaderMaterial = makeStyleFacade(style, "facade.style" + style + ".v1", 3);
+            if (!_styleTagLogged) {
+                _styleTagLogged = true;
+                trace("[NycFacade] batch42 five surveyed G-buffer facades active (preWar homeInterior, curtain officeInterior, entrance, canyon/SSR rough-metal)");
+            }
+            return m;
+        }
+
+        // Landmark axis-aligned box twins (landmarks.js:105 boxLocalTwins + 641 facadeBoxes):
+        // modeFlags=1 (boxLocal only, whole-bay layout between corners), seed from aBox.w.
+        public static function facadeBoxMaterial(style:int):ShaderMaterial
+        {
+            var cached:ShaderMaterial = lookup("facade.box.style" + style + ".v1");
+            if (cached != null) return cached;
+            return makeStyleFacade(style, "facade.box.style" + style + ".v1", 1);
+        }
+
+        private static var _styleTagLogged:Boolean = false;
+
+        private static function makeStyleFacade(style:int, key:String, modeFlags:int):ShaderMaterial
+        {
+            if (style < 0 || style > 5) throw new Error("[NycFacadeMaterials] unknown facade style " + style);
+            var lib:String = style == 0 || style == 1 || style == 5
+                ? NycShaderLib.FACADE_LIB_COMMON + NycShaderLib.FACADE_LIB_PREWAR
+                : NycShaderLib.FACADE_LIB_COMMON + NycShaderLib.FACADE_LIB_CURTAIN;
+            var u:Object;
+            var fsBody:String;
+            if (style == 0 || style == 1 || style == 5) {
+                // buildings.js:162-179 & 219-229 exact parameter table (linear colors converted below).
+                var stoneHex:int = style == 0 ? 0xd8cdb8 : (style == 1 ? 0xa45a45 : 0xdad0bc);
+                var trimHex:int = style == 0 ? 0x9e937f : (style == 1 ? 0xcab9a0 : 0xa89e8a);
+                var glassHex:int = style == 0 ? 0x1a2836 : (style == 1 ? 0x16222e : 0x1a2836);
+                var brickShare:Number = style == 0 ? 0.55 : (style == 1 ? 1.0 : 0.0);
+                var winW:Number = style == 0 ? 2.6 : (style == 1 ? 2.4 : 2.5);
+                var flH:Number = style == 0 ? 3.7 : (style == 1 ? 3.5 : 3.6);
+                var litP:Number = style == 0 ? 0.54 : (style == 1 ? 0.56 : 0.58);
+                var warm:Number = style == 0 ? 0.80 : (style == 1 ? 0.86 : 0.82);
+                var seed:Number = style == 0 ? 12.4 : (style == 1 ? 27.8 : 19.31);
+                u = {
+                    uStoneColor: { value: hexToLinearArray(stoneHex) },
+                    uTrimColor: { value: hexToLinearArray(trimHex) },
+                    uWindowGlassColor: { value: hexToLinearArray(glassHex) },
+                    uLitProbability: { value: litP },
+                    uWarmth: { value: warm },
+                    uSeed: { value: seed },
+                    uBrickShare: { value: brickShare },
+                    uWindowWidth: { value: winW },
+                    uFloorHeight: { value: flH }
+                };
+                var cornerPier:Number = 1.2;
+                fsBody = "nycPreWarShade(" + modeFlags + ", " + cornerPier + ");\n";
+            } else {
+                var glassTintHex:int = style == 2 ? 0x1a3a52 : (style == 3 ? 0x242220 : 0x264664);
+                var frameTintHex:int = style == 2 ? 0x3b4c5b : (style == 3 ? 0x3c3631 : 0xb0bcc8);
+                var cWinW:Number = style == 2 ? 2.7 : (style == 3 ? 2.5 : 2.9);
+                var cFlH:Number = style == 2 ? 3.9 : (style == 3 ? 3.8 : 4.1);
+                var cLitP:Number = style == 2 ? 0.60 : (style == 3 ? 0.64 : 0.58);
+                var cWarm:Number = style == 2 ? 0.52 : (style == 3 ? 0.72 : 0.48);
+                var cRefl:Number = style == 2 ? 0.92 : (style == 3 ? 0.88 : 0.95);
+                var cSeed:Number = style == 2 ? 63.5 : (style == 3 ? 81.9 : 94.3);
+                u = {
+                    uGlassTint: { value: hexToLinearArray(glassTintHex) },
+                    uFrameTint: { value: hexToLinearArray(frameTintHex) },
+                    uLitProbability: { value: cLitP },
+                    uWarmth: { value: cWarm },
+                    uReflectivity: { value: cRefl },
+                    uSeed: { value: cSeed },
+                    uWindowWidth: { value: cWinW },
+                    uFloorHeight: { value: cFlH }
+                };
+                fsBody = "nycCurtainShade(" + modeFlags + ");\n";
+            }
+            return makeTemplate(key, false, fsBody, u, null, true, true, lib);
+        }
+
+        private static function hexToLinearArray(hex:int):Array
+        {
+            return [srgbToLinear(((hex >> 16) & 255) / 255.0),
+                    srgbToLinear(((hex >> 8) & 255) / 255.0),
+                    srgbToLinear((hex & 255) / 255.0)];
+        }
+
+        private static function srgbToLinear(c:Number):Number
+        {
+            return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        }
+
         private static function buildVs(inst:Boolean, boxAttrs:Boolean = false):String
         {
             var s:String = "#version 300 es\n" +
@@ -235,7 +332,7 @@ package city
             return s;
         }
 
-        private static function buildFs(fsBody:String, useNoise:Boolean, withCellUniforms:Boolean, boxAttrs:Boolean = false):String
+        private static function buildFs(fsBody:String, useNoise:Boolean, withCellUniforms:Boolean, boxAttrs:Boolean = false, batchLib:String = ""):String
         {
             return "#version 300 es\n" +
                 "precision highp float;\n" +
@@ -266,7 +363,7 @@ package city
                 "}\n" +
                 (withCellUniforms ? "uniform float uWindowWidth;\nuniform float uFloorHeight;\n" +
                     "vec4 aBoxUnused() { return vec4(0.0); }\nvec4 aWallUnused() { return vec4(0.0); }\n" : "") +
-                "void main() {\n" + fsBody + "}\n";
+                batchLib + "void main() {\n" + fsBody + "}\n";
         }
 
         private static function identityM4():Vector.<Number>

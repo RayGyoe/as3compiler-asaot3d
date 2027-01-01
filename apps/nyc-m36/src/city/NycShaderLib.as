@@ -505,6 +505,758 @@ package city
             "}\n" +
             "#endif\n";
 
+        // Batch 42: parallax interiors, home/office room shells, building entrance,
+        // pre-war masonry + ghost signs and curtain-wall surface shaders
+        // (tsl-materials.js:333-548, 1000-1051, 1116-1266, 1267-1665). Fragment-only
+        // (uses derivatives; never concatenate into a vertex shader). Insert via
+        // NycFacadeMaterials.makeTemplate(..., batchLib) after FACADE_CELL.
+        public static const FACADE_LIB_COMMON:String =
+            "\n" +
+            "#ifndef NYC_SHADER_FACADE_LIB_COMMON\n" +
+            "#define NYC_SHADER_FACADE_LIB_COMMON\n" +
+            "\n" +
+            "float nycPickF2(float t, float a, float b) {\n" +
+            "    return mix(a, b, step(0.5, t));\n" +
+            "}\n" +
+            "float nycPickF3(float t, float a, float b, float c) {\n" +
+            "    return mix(mix(a, b, step(1.0 / 3.0, t)), c, step(2.0 / 3.0, t));\n" +
+            "}\n" +
+            "vec3 nycPickV3_5(float t, vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 c4) {\n" +
+            "    vec3 r = mix(c0, c1, step(1.0 / 5.0, t));\n" +
+            "    r = mix(r, c2, step(2.0 / 5.0, t));\n" +
+            "    r = mix(r, c3, step(3.0 / 5.0, t));\n" +
+            "    return mix(r, c4, step(4.0 / 5.0, t));\n" +
+            "}\n" +
+            "vec3 nycPickV3_6(float t, vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 c4, vec3 c5) {\n" +
+            "    vec3 r = mix(c0, c1, step(1.0 / 6.0, t));\n" +
+            "    r = mix(r, c2, step(2.0 / 6.0, t));\n" +
+            "    r = mix(r, c3, step(3.0 / 6.0, t));\n" +
+            "    r = mix(r, c4, step(4.0 / 6.0, t));\n" +
+            "    return mix(r, c5, step(5.0 / 6.0, t));\n" +
+            "}\n" +
+            "vec3 nycPickV3_7(float t, vec3 c0, vec3 c1, vec3 c2, vec3 c3, vec3 c4, vec3 c5, vec3 c6) {\n" +
+            "    vec3 r = mix(c0, c1, step(1.0 / 7.0, t));\n" +
+            "    r = mix(r, c2, step(2.0 / 7.0, t));\n" +
+            "    r = mix(r, c3, step(3.0 / 7.0, t));\n" +
+            "    r = mix(r, c4, step(4.0 / 7.0, t));\n" +
+            "    r = mix(r, c5, step(5.0 / 7.0, t));\n" +
+            "    return mix(r, c6, step(6.0 / 7.0, t));\n" +
+            "}\n" +
+            "\n" +
+            "// tsl-materials.js:333 interiorSlope (rayWorld from camera to glass).\n" +
+            "vec2 nycInteriorSlope(vec3 wp, vec3 camPos, vec3 fwn, float alongZ) {\n" +
+            "    vec3 rayWorld = normalize(wp - camPos);\n" +
+            "    float tSign = mix(-sign(fwn.z), sign(fwn.x), alongZ);\n" +
+            "    float dirX = dot(rayWorld, vec3(-fwn.z, 0.0, fwn.x) * tSign);\n" +
+            "    float dirY = rayWorld.y;\n" +
+            "    float dirZ = max(abs(dot(rayWorld, fwn)), 0.05);\n" +
+            "    return vec2(dirX, dirY) / dirZ;\n" +
+            "}\n" +
+            "\n" +
+            "struct NycRoomHit {\n" +
+            "    vec2 slope;\n" +
+            "    vec2 steep;\n" +
+            "    float width;\n" +
+            "    float height;\n" +
+            "    vec2 origin;\n" +
+            "    vec3 at;\n" +
+            "    float z;\n" +
+            "    float back;\n" +
+            "    float ceiling;\n" +
+            "    float ground;\n" +
+            "    float corners;\n" +
+            "    vec4 room;\n" +
+            "    vec4 more;\n" +
+            "    vec4 paneR;\n" +
+            "};\n" +
+            "\n" +
+            "NycRoomHit nycRoomBehind(vec2 slope, vec2 grid, float cellV, float bayWidth, float floorHeight,\n" +
+            "                         float seed, float bays, float phase, float height, float depth) {\n" +
+            "    NycRoomHit h;\n" +
+            "    h.slope = slope;\n" +
+            "    h.steep = max(abs(slope), vec2(0.001));\n" +
+            "    h.height = height;\n" +
+            "    float up = step(0.0, slope.y);\n" +
+            "    float across = (grid.x + phase) / bays;\n" +
+            "    vec2 cell = floor(grid);\n" +
+            "    vec2 key = vec2(floor(across), cell.y) + vec2(seed);\n" +
+            "    h.width = bayWidth * bays;\n" +
+            "    vec2 origin = vec2((fract(across) - 0.5) * h.width, cellV * floorHeight);\n" +
+            "    h.origin = origin;\n" +
+            "    float toSide = (h.width * 0.5 - origin.x * sign(slope.x)) / h.steep.x;\n" +
+            "    float toFlat = mix(origin.y, height - origin.y, up) / h.steep.y;\n" +
+            "    h.z = min(min(toSide, toFlat), depth);\n" +
+            "    h.at = vec3(origin + slope * h.z, h.z);\n" +
+            "    h.back = step(depth, h.z);\n" +
+            "    float flatHit = step(toFlat, toSide) * (1.0 - h.back);\n" +
+            "    h.ceiling = flatHit * up;\n" +
+            "    h.ground = flatHit - h.ceiling;\n" +
+            "    float side = 1.0 - (h.back + flatHit);\n" +
+            "    vec3 openD = clamp(vec3(h.width * 0.5 - abs(h.at.x), min(h.at.y, height - h.at.y), depth - h.z) * 1.6\n" +
+            "                       + vec3(side, flatHit, h.back), vec3(0.0), vec3(1.0));\n" +
+            "    h.corners = openD.x * openD.y * openD.z * 0.4 + 0.6;\n" +
+            "    h.room = roomCell(key);\n" +
+            "    h.more = roomCell(key + vec2(101.0, 57.0));\n" +
+            "    h.paneR = roomCell(cell + vec2(seed) + vec2(31.0, 173.0));\n" +
+            "    return h;\n" +
+            "}\n" +
+            "\n" +
+            "struct NycRoomResult { vec3 day; vec3 light; };\n" +
+            "\n" +
+            "float nycBand(float p, float a, float b, float w) {\n" +
+            "    return boxCoverage(p, a, b, w * 0.5);\n" +
+            "}\n" +
+            "float nycRow(float p, float period, float share, float w) {\n" +
+            "    return filteredPulse(fract(p / period), 0.0, share, w / period);\n" +
+            "}\n" +
+            "\n" +
+            "// tsl-materials.js:378 homeInterior (apartment: ceiling light / floor lamp, door, picture, sofa, bookcase, drapes or shade).\n" +
+            "NycRoomResult nycHomeInterior(vec2 slope, vec2 grid, float cellV, float bayWidth, float floorHeight,\n" +
+            "                              float seed, vec2 paneUV, vec2 paneSize, vec2 foot, float warmth, float probability) {\n" +
+            "    vec4 storey = roomCell(vec2(floor(grid.y) + 19.0, seed));\n" +
+            "    float bays = step(0.5, storey.x) + 2.0;\n" +
+            "    float depth = 4.8;\n" +
+            "    NycRoomHit h = nycRoomBehind(slope, grid, cellV, bayWidth, floorHeight, seed, bays,\n" +
+            "                                 floor(storey.y * bays), floorHeight * 0.93, depth);\n" +
+            "    vec4 roomR = h.room, more = h.more, rp = h.paneR;\n" +
+            "    vec3 at = h.at;\n" +
+            "\n" +
+            "    float lit = step(1.0 - probability, roomR.x);\n" +
+            "    vec3 tone = mix(nycLampHomeCool(), mix(nycLampHomeWarm(), vec3(1.0000000, 0.59720179, 0.31398871), roomR.w * 0.7), step(1.0 - warmth, more.w));\n" +
+            "    vec3 lamps = tone * (lit * (roomR.z * roomR.z * 0.85 + 0.25) + 0.012);\n" +
+            "\n" +
+            "    vec2 shift = h.slope * 0.1;\n" +
+            "    float u = paneUV.x + shift.x / paneSize.x;\n" +
+            "    float v = paneUV.y + shift.y / paneSize.y;\n" +
+            "    float fu = foot.x / paneSize.x;\n" +
+            "    float fv = foot.y / paneSize.y;\n" +
+            "    float hasShade = step(0.42, roomR.w);\n" +
+            "    float drawn = mix(0.1, 0.3, more.z) + step(0.86, rp.x) * 0.3;\n" +
+            "    float drapes = max(nycBand(u, -9.0, drawn, fu), nycBand(u, 1.0 - drawn, 9.0, fu));\n" +
+            "    float pulled = mix(mix(0.12, 0.6, more.z), rp.y, step(0.6, rp.x)) * step(roomR.w, 0.9);\n" +
+            "    float cover = mix(drapes, nycBand(v, 1.0 - pulled, 9.0, fv), hasShade);\n" +
+            "\n" +
+            "    NycRoomResult res;\n" +
+            "    res.day = vec3(0.0);\n" +
+            "    res.light = vec3(0.0);\n" +
+            "\n" +
+            "    if (cover < 1.0) {\n" +
+            "        float mirror = step(0.5, more.w) * 2.0 - 1.0;\n" +
+            "        vec3 shell = mix(mix(vec3(0.81484657, 0.74540421, 0.62396039), vec3(0.58407842, 0.45641102, 0.29613827), roomR.y), mix(vec3(0.34670406, 0.43415364, 0.39157248), vec3(0.43415364, 0.25415209, 0.17464740), more.x), step(0.72, more.z));\n" +
+            "        if (h.back > 0.5) {\n" +
+            "            float across = at.x * mirror;\n" +
+            "            float door = nycBand(across, 0.7, 1.6, foot.x) * nycBand(at.y, 0.0, 2.1, foot.y);\n" +
+            "            float picture = nycBand(across, -1.5, -0.4, foot.x) * nycBand(at.y, 1.35, 2.1, foot.y);\n" +
+            "            shell = mix(mix(shell, vec3(0.14412847, 0.088655586, 0.051269458), door), mix(vec3(0.025186860, 0.057805430, 0.093058963), vec3(0.32314321, 0.11443537, 0.039546235), rp.w), picture);\n" +
+            "        } else if (h.ground > 0.5) {\n" +
+            "            float rug = nycBand(at.x, h.width * (-0.28), h.width * 0.28, foot.x) * nycBand(at.z, 1.4, 3.6, foot.y / h.steep.y);\n" +
+            "            shell = mix(mix(vec3(0.10461648, 0.046665086, 0.019382361), vec3(0.25415209, 0.12743768, 0.054480276), roomR.y), mix(vec3(0.19461783, 0.043735029, 0.031896033), vec3(0.080219820, 0.13843162, 0.19461783), more.x), rug * 0.85);\n" +
+            "        } else if (h.ceiling > 0.5) {\n" +
+            "            shell = vec3(0.79129794, 0.74540421, 0.65837482);\n" +
+            "        }\n" +
+            "\n" +
+            "        float stand = mix(1.7, 3.0, more.x);\n" +
+            "        if (stand < h.z) {\n" +
+            "            vec2 f = h.origin + h.slope * stand;\n" +
+            "            float acrossF = f.x * mirror;\n" +
+            "            float sofa = nycBand(acrossF, -1.3, 0.5, foot.x) * nycBand(f.y, 0.0, 0.82, foot.y);\n" +
+            "            float bookcase = nycBand(acrossF, 1.5, 2.3, foot.x) * nycBand(f.y, 0.0, 1.95, foot.y) * step(0.5, more.y);\n" +
+            "            shell = mix(shell, mix(vec3(0.070360096, 0.10224173, 0.12213877), vec3(0.15292615, 0.068478170, 0.034339807), roomR.w), max(sofa, bookcase));\n" +
+            "        }\n" +
+            "\n" +
+            "        vec3 lampAt = mix(vec3(mirror * 0.95, 1.55, stand), vec3(0.0, h.height - 0.35, depth * 0.5), step(0.45, more.y));\n" +
+            "        vec3 toLamp = at - lampAt;\n" +
+            "        vec2 lampSeen = (h.origin + h.slope * lampAt.z) - lampAt.xy;\n" +
+            "        float bulb = nycBand(lampSeen.x, -0.2, 0.2, foot.x) * nycBand(lampSeen.y, -0.14, 0.14, foot.y) * step(lampAt.z, h.z);\n" +
+            "        float falloff = 1.9 / (dot(toLamp, toLamp) * 0.75 + 1.0) + 0.16;\n" +
+            "        shell *= h.corners;\n" +
+            "        res.day = shell * (1.1 / (at.z * at.z * 0.3 + 1.0) + 0.12);\n" +
+            "        res.light = shell * (falloff + bulb * 3.0);\n" +
+            "    }\n" +
+            "    if (cover > 0.0) {\n" +
+            "        float pleats = sin(u * 44.0 + rp.z * 6.0) * 0.22 * nycSmoothDown(0.045, 0.015, fu) + 0.9;\n" +
+            "        vec3 cloth = mix(mix(mix(vec3(0.65140564, 0.56471151, 0.41254261), vec3(0.14702727, 0.20155625, 0.23839757), step(0.5, more.x)), vec3(0.29613827, 0.11697067, 0.068478170), step(0.8, more.x)) * pleats,\n" +
+            "                         vec3(0.77582222, 0.70837578, 0.56471151), hasShade);\n" +
+            "        res.day = mix(res.day, cloth, cover);\n" +
+            "        res.light = mix(res.light, cloth * mix(0.2, mix(0.28, 0.5, v), hasShade), cover);\n" +
+            "    }\n" +
+            "    res.light *= lamps;\n" +
+            "    return res;\n" +
+            "}\n" +
+            "\n" +
+            "// tsl-materials.js:437 officeInterior (open-plan ceiling lights, carpet, desks/screens, blinds).\n" +
+            "NycRoomResult nycOfficeInterior(vec2 slope, vec2 grid, float cellV, float bayWidth, float floorHeight,\n" +
+            "                                float seed, vec2 paneUV, vec2 paneSize, vec2 foot, float warmth, float probability) {\n" +
+            "    vec4 storey = roomCell(vec2(floor(grid.y) + 19.0, seed));\n" +
+            "    float bays = step(0.5, storey.x) * 2.0 + 3.0;\n" +
+            "    float depth = 8.5;\n" +
+            "    NycRoomHit h = nycRoomBehind(slope, grid, cellV, bayWidth, floorHeight, seed, bays,\n" +
+            "                                 floor(storey.y * bays), floorHeight * 0.97, depth);\n" +
+            "    vec4 roomR = h.room, more = h.more, rp = h.paneR;\n" +
+            "    vec3 at = h.at;\n" +
+            "\n" +
+            "    float lit = step(1.0 - probability * (storey.z * storey.z * 2.25 + 0.25), roomR.x);\n" +
+            "    vec3 tone = mix(nycLampOfficeCool(), nycLampOfficeWarm(), step(1.0 - warmth, storey.y * 0.75 + roomR.y * 0.25));\n" +
+            "    vec3 lamps = tone * (lit * (roomR.z * 0.6 + 0.35) + 0.015);\n" +
+            "\n" +
+            "    float v = paneUV.y + h.slope.y * 0.08 / paneSize.y;\n" +
+            "    float pulled = mix(max(more.w - 0.45, 0.03), rp.y * rp.y, step(0.7, rp.x));\n" +
+            "    float cover = nycBand(v, 1.0 - pulled, 9.0, foot.y / paneSize.y);\n" +
+            "\n" +
+            "    NycRoomResult res;\n" +
+            "    res.day = vec3(0.0);\n" +
+            "    res.light = vec3(0.0);\n" +
+            "\n" +
+            "    if (cover < 1.0) {\n" +
+            "        vec3 shell = vec3(0.53947949, 0.52099557, 0.47932018);\n" +
+            "        float lamplight = mix(0.85, 0.4, at.z / depth);\n" +
+            "        float deep = foot.y / h.steep.y;\n" +
+            "        if (h.ceiling > 0.5) {\n" +
+            "            float panels = nycRow(at.x + more.z, 2.4, 0.26, foot.x) * mix(nycRow(at.z, 2.4, 0.5, deep), 1.0, step(0.5, storey.w));\n" +
+            "            shell = vec3(0.58407842, 0.57112483, 0.53327640);\n" +
+            "            lamplight += panels * 3.4;\n" +
+            "        } else {\n" +
+            "            if (h.back > 0.5) {\n" +
+            "                vec3 accent = mix(mix(vec3(0.10946171, 0.17464740, 0.23074005), vec3(0.33245154, 0.17464740, 0.080219820), step(0.35, more.x)), vec3(0.18447499, 0.22322796, 0.14412847), step(0.7, more.x));\n" +
+            "                float doors = nycRow(at.x + more.z * 3.0, 4.2, 0.22, foot.x) * nycBand(at.y, 0.0, 2.1, foot.y);\n" +
+            "                shell = mix(mix(shell, mix(accent, vec3(0.26225066, 0.15896084, 0.084376212), step(0.6, roomR.y)), step(0.4, more.y)), vec3(0.068478170, 0.057805430, 0.051269458), doors);\n" +
+            "            } else if (h.ground > 0.5) {\n" +
+            "                shell = mix(vec3(0.074213568, 0.084376212, 0.095307467), vec3(0.14412847, 0.12213877, 0.099898728), storey.w);\n" +
+            "            }\n" +
+            "            float deskH = 0.74;\n" +
+            "            float toDesk = (h.origin.y - deskH) / h.steep.y;\n" +
+            "            if (h.slope.y < 0.0 && toDesk > 0.0 && toDesk < h.z) {\n" +
+            "                vec2 deskP = h.origin + h.slope * toDesk;\n" +
+            "                float desks = nycRow(deskP.x + more.w, 3.0, 0.94, foot.x) * nycRow(toDesk - 0.9, 2.6, 0.55, deep);\n" +
+            "                shell = mix(shell, mix(vec3(0.48514994, 0.33245154, 0.18782077), vec3(0.68668531, 0.67244316, 0.63075714), step(0.5, storey.w)), desks);\n" +
+            "            }\n" +
+            "            vec2 sP = h.origin + h.slope * 1.6;\n" +
+            "            if (h.z > 1.6 && sP.y < 1.5 && sP.y > 0.5) {\n" +
+            "                float slot = (sP.x + more.w) / 1.5;\n" +
+            "                vec4 things = roomCell(vec2(floor(slot) + seed, seed + floor(grid.y) + 211.0));\n" +
+            "                float screens = filteredPulse(fract(slot), 0.2, 0.62, foot.x / 1.5) * nycBand(sP.y, deskH, things.x * 0.3 + 1.0, foot.y)\n" +
+            "                    * step(0.3, things.y);\n" +
+            "                shell = mix(shell, vec3(0.042311411, 0.048171824, 0.057805430), screens);\n" +
+            "            }\n" +
+            "        }\n" +
+            "        shell *= h.corners;\n" +
+            "        res.day = shell * (1.1 / (at.z * 0.35 + 1.0));\n" +
+            "        res.light = shell * lamplight;\n" +
+            "    }\n" +
+            "    if (cover > 0.0) {\n" +
+            "        float slats = filteredPulse(fract(v * paneSize.y / 0.07), 0.0, 0.3, foot.y / 0.07) * (-0.45) + 1.13;\n" +
+            "        vec3 cloth = vec3(0.55201140, 0.53327640, 0.47932018) * slats;\n" +
+            "        res.day = mix(res.day, cloth, cover);\n" +
+            "        res.light = mix(res.light, cloth * 0.42, cover);\n" +
+            "    }\n" +
+            "    res.light *= lamps;\n" +
+            "    return res;\n" +
+            "}\n" +
+            "\n" +
+            "// tsl-materials.js:516 interiorBehind (traced only where glazing coverage > 0; far cross-fade to window clusters).\n" +
+            "NycRoomResult nycInteriorBehind(bool isHome, float coverage, vec2 grid, float cellV, float bayWidth, float floorHeight,\n" +
+            "                                vec2 paneUV, vec2 paneShare, float boxSeed, float uSeed, float warmth, float probability,\n" +
+            "                                vec2 slope, vec2 fw, float glow) {\n" +
+            "    NycRoomResult res;\n" +
+            "    res.day = vec3(0.0);\n" +
+            "    res.light = vec3(0.0);\n" +
+            "    if (coverage > 0.0) {\n" +
+            "        float own = floor(uSeed) + boxSeed;\n" +
+            "        float far = smoothstep(0.3, 0.8, max(fw.x, fw.y));\n" +
+            "        if (far < 1.0) {\n" +
+            "            vec2 footM = fw * vec2(bayWidth, floorHeight);\n" +
+            "            if (isHome) {\n" +
+            "                res = nycHomeInterior(slope, grid, cellV, bayWidth, floorHeight, own, paneUV, vec2(bayWidth, floorHeight) * paneShare, footM, warmth, probability);\n" +
+            "            } else {\n" +
+            "                res = nycOfficeInterior(slope, grid, cellV, bayWidth, floorHeight, own, paneUV, vec2(bayWidth, floorHeight) * paneShare, footM, warmth, probability);\n" +
+            "            }\n" +
+            "        }\n" +
+            "        if (far > 0.0) {\n" +
+            "            vec3 distDay = isHome ? vec3(0.22322796, 0.19120168, 0.14412847) : vec3(0.20155625, 0.20155625, 0.18782077);\n" +
+            "            float distLight = isHome ? 0.34 : 0.36;\n" +
+            "            float wide = isHome ? 1.0 : 3.0;\n" +
+            "            vec3 lw = isHome ? nycLampHomeWarm() : nycLampOfficeWarm();\n" +
+            "            vec3 lc = isHome ? nycLampHomeCool() : nycLampOfficeCool();\n" +
+            "            res.day = mix(res.day, distDay, far);\n" +
+            "            res.light = mix(res.light, distantWindowLight(glow, grid, fw, probability, own, warmth, lw, lc, wide) * distLight, far);\n" +
+            "        }\n" +
+            "    }\n" +
+            "    return res;\n" +
+            "}\n" +
+            "\n" +
+            "// tsl-materials.js:1000 createBuildingEntrance. Call outside non-uniform branches (uses fwidth at top).\n" +
+            "struct NycEntrance {\n" +
+            "    float mask;\n" +
+            "    vec3 color;\n" +
+            "    vec3 emissive;\n" +
+            "    float roughness;\n" +
+            "    float relief;\n" +
+            "};\n" +
+            "\n" +
+            "NycEntrance nycBuildingEntrance(NycFacadeCell f, vec3 trimCol, vec3 fwn, bool localEntrance, bool modern, float glow, float alongZ) {\n" +
+            "    NycEntrance e;\n" +
+            "    float width = localEntrance ? nycEntranceWidth(f.wallW) : 28.0;\n" +
+            "    float horizontal = localEntrance ? f.wallS : f.uCoord * mix(sign(fwn.z), -sign(fwn.x), alongZ);\n" +
+            "    float grid = horizontal / width;\n" +
+            "    float x = localEntrance ? nycEntranceX(f.wallS, f.wallW) : (fract(grid) - 0.5) * width;\n" +
+            "    float y = f.vCoord - 0.22;\n" +
+            "    vec2 fwE = vec2(fwidth(horizontal), fwidth(f.vCoord));\n" +
+            "    float doubleDoor = step(modern ? 5.0 : 18.0, width);\n" +
+            "    float halfWidth = min(mix(0.56, 0.95, doubleDoor), width * 0.5 - 0.28);\n" +
+            "    float height = localEntrance ? min(2.48, f.vCoord + f.fromTop - 0.74) : 2.48;\n" +
+            "    float grounded = localEntrance ? 1.0 - step(0.35, f.vCoord + f.fromTop - f.wallH) : 1.0;\n" +
+            "    e.mask = nycBand(x, -(halfWidth + 0.20), halfWidth + 0.20, fwE.x)\n" +
+            "        * nycBand(y, 0.0, height + 0.20, fwE.y) * grounded * step(NYC_WALL_SHOP + 0.5, f.kind)\n" +
+            "        * (1.0 - max(max(f.back, f.isRoof), f.coping)) * step(1.3, width) * step(1.7, height);\n" +
+            "\n" +
+            "    e.color = vec3(0.0);\n" +
+            "    e.emissive = vec3(0.0);\n" +
+            "    e.roughness = 0.0;\n" +
+            "    e.relief = 0.0;\n" +
+            "    if (e.mask > 0.001) {\n" +
+            "        float recess = nycBand(x, -(halfWidth + 0.07), halfWidth + 0.07, fwE.x)\n" +
+            "            * nycBand(y, 0.06, height + 0.07, fwE.y);\n" +
+            "        float leaf = nycBand(x, -halfWidth, halfWidth, fwE.x) * nycBand(y, 0.10, height, fwE.y);\n" +
+            "        float leafX = mix(x, abs(x) - halfWidth * 0.5, doubleDoor);\n" +
+            "        float leafWidth = mix(halfWidth, halfWidth * 0.5, doubleDoor);\n" +
+            "        float inset = nycBand(leafX, -(leafWidth - 0.10), leafWidth - 0.10, fwE.x);\n" +
+            "        float glass = inset * nycBand(y, height * 0.48, height - 0.16, fwE.y) * leaf;\n" +
+            "        float panel = inset * nycBand(y, 0.25, height * 0.40, fwE.y) * leaf;\n" +
+            "        float handleX = mix(halfWidth - 0.13, 0.12, doubleDoor);\n" +
+            "        float handle = nycBand(mix(x, abs(x), doubleDoor), handleX - 0.02, handleX + 0.02, fwE.x)\n" +
+            "            * nycBand(y, 0.98, 1.34, fwE.y) * leaf;\n" +
+            "        float seam = nycBand(x, -0.018, 0.018, fwE.x) * doubleDoor * leaf;\n" +
+            "        float glazing = glass * (1.0 - max(handle, seam));\n" +
+            "        float choice = hash2D(vec2(f.boxSeed, floor(grid)));\n" +
+            "        vec3 paint = modern ? vec3(0.021219010, 0.026241222, 0.031896033) : mix(vec3(0.066625939, 0.038204372, 0.023153366), vec3(0.019382361, 0.046665086, 0.033104767), step(0.5, choice));\n" +
+            "        vec3 painted = mix(mix(paint, paint * 0.62, panel), vec3(0.0069954102, 0.0097212173, 0.011612245), seam);\n" +
+            "        vec3 doorColor = mix(mix(painted, vec3(0.016807376, 0.029556834, 0.025186860), glazing), vec3(0.38132601, 0.38132601, 0.32777810), handle);\n" +
+            "        e.color = mix(mix(trimCol * 0.85, vec3(0.0051815167, 0.0074990320, 0.0074990320), recess), doorColor, leaf);\n" +
+            "        e.emissive = vec3(1.0000000, 0.67244316, 0.35153260) * glazing * 0.09 * glow;\n" +
+            "        e.roughness = mix(mix(0.72, 0.43, leaf), 0.16, max(glazing, handle));\n" +
+            "        e.relief = recess * (-0.025) + leaf * 0.009 - panel * 0.004 + handle * 0.012;\n" +
+            "    }\n" +
+            "    return e;\n" +
+            "}\n" +
+            "#endif\n";
+
+        public static const FACADE_LIB_PREWAR:String =
+            "\n" +
+            "float nycGhostLetters(float su, float sv, float signW, float signH, vec2 signFw, float tone, float v0, float v1, float lineNo) {\n" +
+            "    float glyphW = signH * ((v1 - v0) * 0.64);\n" +
+            "    float n = floor(signW * 0.86 / glyphW);\n" +
+            "    float gx = (su * signW - (signW - n * glyphW) * 0.5) / glyphW;\n" +
+            "    float fy = (sv - v0) / (v1 - v0);\n" +
+            "    float wx = signFw.x * signW / glyphW;\n" +
+            "    float wy = signFw.y / (v1 - v0);\n" +
+            "    float fx = fract(gx);\n" +
+            "    float h1 = hash2D(vec2(floor(gx) + lineNo * 31.0, tone * 91.0));\n" +
+            "    float h2 = hash2D(vec2(floor(gx) + lineNo * 31.0 + 7.0, tone * 53.0));\n" +
+            "    float verticals = max(\n" +
+            "        max(filteredPulse(fx, 0.1, 0.28, wx) * step(0.22, h1), filteredPulse(fx, 0.41, 0.59, wx) * step(h1, 0.22)),\n" +
+            "        filteredPulse(fx, 0.72, 0.9, wx) * step(0.45, h2)\n" +
+            "    );\n" +
+            "    float bars = max(\n" +
+            "        max(filteredPulse(fy, 0.0, 0.17, wy) * step(0.35, fract(h1 * 7.0)), filteredPulse(fy, 0.42, 0.58, wy) * step(0.5, fract(h2 * 5.0))),\n" +
+            "        filteredPulse(fy, 0.83, 1.0, wy) * step(0.4, fract(h1 * 3.0))\n" +
+            "    ) * filteredPulse(fx, 0.1, 0.9, wx);\n" +
+            "    float inText = boxCoverage(gx, 0.0, n, wx * 0.5) * boxCoverage(fy, 0.0, 1.0, wy * 0.5) * step(0.1, fract(h2 * 11.0));\n" +
+            "    return max(verticals, bars) * inText;\n" +
+            "}\n" +
+            "\n" +
+            "uniform vec3 uStoneColor;\n" +
+            "uniform vec3 uTrimColor;\n" +
+            "uniform vec3 uWindowGlassColor;\n" +
+            "uniform float uLitProbability;\n" +
+            "uniform float uWarmth;\n" +
+            "uniform float uSeed;\n" +
+            "uniform float uBrickShare;\n" +
+            "\n" +
+            "struct NycMasonry { vec3 colour; float rough; float relief; };\n" +
+            "\n" +
+            "float nycJoints(float x, float y, float l, float h, float jointW, vec2 w) {\n" +
+            "    float jx = jointW / l * 0.5;\n" +
+            "    float jy = jointW / h * 0.5;\n" +
+            "    return 1.0 - filteredPulse(fract(x), jx, 1.0 - jx, w.x / l) * filteredPulse(fract(y), jy, 1.0 - jy, w.y / h);\n" +
+            "}\n" +
+            "\n" +
+            "NycMasonry nycMasonry(float u, float v, vec2 footUV, float isRoof, float windowOpening, float uFloorHeight,\n" +
+            "                      float gridV, float front, float back, float isBrick, float blank, float tone, vec4 look,\n" +
+            "                      vec3 tBrick, vec3 tMortar, vec3 tStone) {\n" +
+            "    NycMasonry m;\n" +
+            "    m.colour = vec3(0.0);\n" +
+            "    m.rough = 0.8;\n" +
+            "    m.relief = 0.0;\n" +
+            "    vec2 foot = max(footUV, vec2(0.0001));\n" +
+            "    vec2 gx = vec2(dFdx(u), dFdx(v));\n" +
+            "    vec2 gy = vec2(dFdy(u), dFdy(v));\n" +
+            "    if (isRoof < 0.5 && windowOpening < 1.0) {\n" +
+            "        vec4 broad = tableNoise(uNoise, vec2(u * 0.16, v * 0.11) + look.xy * 61.0);\n" +
+            "        vec4 grain = tableNoiseFiltered(uNoise, vec2(u, v) * vec2(4.9, 9.0), gx * vec2(4.9, 9.0), gy * vec2(4.9, 9.0));\n" +
+            "        float fine = 1.0 - smoothstep(0.006, 0.012, max(foot.x, foot.y));\n" +
+            "        float weather = (broad.x - 0.5) * 0.2;\n" +
+            "        if (isBrick > 0.5) {\n" +
+            "            float rowB = v / 0.0677;\n" +
+            "            float course = floor(rowB);\n" +
+            "            float brickL = mix(0.203, 0.1015, step(4.5, mod(course, 6.0)));\n" +
+            "            float colB = u / brickL + mod(course, 2.0) * 0.5;\n" +
+            "            float each = 1.0 - smoothstep(0.5, 1.0, max(foot.x / 0.203, foot.y / 0.0677));\n" +
+            "            vec4 cell = vec4(0.5);\n" +
+            "            if (each > 0.0) cell = tableCell(uNoise, vec2(floor(colB), course));\n" +
+            "            float mortar = nycJoints(colB, rowB, brickL, 0.0677, 0.01, foot) * 0.95;\n" +
+            "            float shade = ((cell.x - 0.5) * 0.34 - step(0.93, cell.y) * 0.3) * each + (grain.x - 0.5) * 0.22 + weather + 1.0;\n" +
+            "            float warmB = (cell.z - 0.5) * 0.14 * each;\n" +
+            "            vec3 brick = tBrick;\n" +
+            "            if (back > 0.5) {\n" +
+            "                brick = mix(mix(vec3(0.14995979, 0.054480276, 0.036889450), vec3(0.22696587, 0.084376212, 0.049706566), fract(tone * 7.31)),\n" +
+            "                            mix(vec3(0.27467731, 0.20155625, 0.12213877), vec3(0.36625260, 0.27467731, 0.16826940), fract(tone * 5.17)), step(0.58, tone));\n" +
+            "            }\n" +
+            "            brick *= vec3(warmB + 1.0, 1.0, 1.0 - warmB) * shade;\n" +
+            "            float parged = 0.0;\n" +
+            "            if (blank > 0.5) {\n" +
+            "                float patchM = smoothstep(0.6, 0.76, broad.y);\n" +
+            "                parged = max(step(0.74, fract(tone * 3.7)), patchM * 0.85);\n" +
+            "            }\n" +
+            "            m.colour = mix(mix(brick, tMortar * (weather + 1.0), mortar), vec3(0.27467731, 0.25818285, 0.23074005) * (weather + 1.0), parged);\n" +
+            "            m.rough = 0.86;\n" +
+            "            if (fine > 0.0) {\n" +
+            "                float relief = nycJoints(colB, rowB, brickL, 0.0677, 0.01, foot * 2.0) * (-0.005) + cell.w * 0.0012 + grain.y * 0.001;\n" +
+            "                m.relief = relief * fine * (1.0 - parged);\n" +
+            "            }\n" +
+            "        } else {\n" +
+            "            float blockH = uFloorHeight / 6.0;\n" +
+            "            float rowS = v / blockH;\n" +
+            "            float courseS = floor(rowS);\n" +
+            "            float colS = u / 1.24 + mod(courseS, 2.0) * 0.5;\n" +
+            "            float eachS = 1.0 - smoothstep(0.35, 0.8, max(foot.x, foot.y));\n" +
+            "            vec4 cellS = tableCell(uNoise, vec2(floor(colS), courseS + 57.0));\n" +
+            "            float rustic = step(gridV, 1.0) * front;\n" +
+            "            float wide = mix(0.012, 0.075, rustic);\n" +
+            "            float joint = nycJoints(colS, rowS, 1.24, blockH, wide, foot);\n" +
+            "            float shadeS = (cellS.x - 0.5) * 0.11 * eachS + (grain.x - 0.5) * 0.1 + weather * 0.8 + 1.0;\n" +
+            "            float warmS = (cellS.y - 0.5) * 0.05 * eachS;\n" +
+            "            m.colour = tStone * shadeS * vec3(warmS + 1.0, 1.0, 1.0 - warmS) * (1.0 - joint * 0.5);\n" +
+            "            float reliefS = nycJoints(colS, rowS, 1.24, blockH, wide, foot * 2.0) * mix(-0.004, -0.02, rustic) + grain.y * 0.0012 * fine;\n" +
+            "            m.rough = 0.76;\n" +
+            "            m.relief = reliefS;\n" +
+            "        }\n" +
+            "    }\n" +
+            "    return m;\n" +
+            "}\n" +
+            "\n" +
+            "// Pre-war masonry facade FS (createPreWarBuildingMaterial): writes all 6 G-buffer MRTs.\n" +
+            "void nycPreWarShade(int modeFlags, float cornerPier) {\n" +
+            "    NycFacadeCell f = nycFacadeCell(vWorld, vLocalPos, normalize(vLocalNormal), normalize(vWorldNormalRaw),\n" +
+            "                                    vBox, vWall, uWindowWidth, uFloorHeight, modeFlags, cornerPier);\n" +
+            "    vec3 fwn = normalize(vWorldNormalRaw);\n" +
+            "    float alongZ = nycFacadeAlongZ(normalize(vLocalNormal));\n" +
+            "    bool footprintLocal = (modeFlags & 2) != 0;\n" +
+            "    float isRoof = f.isRoof;\n" +
+            "    float uCoord = f.uCoord;\n" +
+            "    float vCoord = f.vCoord;\n" +
+            "    float gridV = f.gridV;\n" +
+            "    vec2 cellId = f.cellId;\n" +
+            "    vec2 cellUV = f.cellUV;\n" +
+            "    vec2 fw = f.fw;\n" +
+            "    float isGroundFloor = f.isGroundFloor;\n" +
+            "    float solid = f.solid;\n" +
+            "    float back = f.back;\n" +
+            "    float blank = f.blank;\n" +
+            "    float tone = f.tone;\n" +
+            "    float coping = f.coping;\n" +
+            "    float wallS = f.wallS, wallW = f.wallW, wallH = f.wallH, exposedHeight = f.exposedHeight, fromTop = f.fromTop, boxSeed = f.boxSeed;\n" +
+            "    float openM = 1.0 - solid;\n" +
+            "    float front = 1.0 - back;\n" +
+            "\n" +
+            "    vec4 look = vLook;\n" +
+            "    float dress = fract(look.w * 9.7);\n" +
+            "    float piers = footprintLocal ? step(0.66, fract(look.z * 5.7)) * front : 0.0;\n" +
+            "    float effHalfX = footprintLocal ? mix(nycPickF3(fract(look.y * 3.9), 0.25, 0.28, 0.21), 0.15, piers) : 0.25;\n" +
+            "    float effHalfY = footprintLocal ? mix(nycPickF2(fract(look.x * 6.1), 0.21, 0.17), 0.19, piers) : 0.21;\n" +
+            "\n" +
+            "    float wallX = filteredPulse(cellUV.x, effHalfX, 1.0 - effHalfX, fw.x) * openM;\n" +
+            "    float wallY = filteredPulse(cellUV.y, effHalfY, 1.0 - effHalfY, fw.y);\n" +
+            "    float fascia = footprintLocal ? 0.0 : isGroundFloor * filteredPulse(cellUV.y, 0.86, 1.0, fw.y);\n" +
+            "    float acRand = roomCell(cellId + vec2(uSeed * 1.3 + 7.1, 91.7)).x;\n" +
+            "    float hasAC = step(0.88, acRand) * (1.0 - f.floor0) * (1.0 - isRoof) * openM;\n" +
+            "    float inACBox = boxCoverage(cellUV.x, 0.31, 0.69, fw.x * 0.5) * boxCoverage(cellUV.y, effHalfY, effHalfY + 0.22, fw.y * 0.5) * hasAC;\n" +
+            "\n" +
+            "    float windowOpening = wallX * wallY * (1.0 - isRoof) * (1.0 - fascia);\n" +
+            "    vec2 slope = nycInteriorSlope(vWorld, uCamPos, fwn, alongZ);\n" +
+            "    vec2 glassUV = cellUV + slope * 0.2 / vec2(f.bayWidth, uFloorHeight);\n" +
+            "    float small = smoothstep(0.25, 0.6, max(fw.x, fw.y));\n" +
+            "    float inFrame = mix(boxCoverage(glassUV.x, effHalfX, 1.0 - effHalfX, fw.x * 0.5)\n" +
+            "        * boxCoverage(glassUV.y, effHalfY, 1.0 - effHalfY, fw.y * 0.5), 0.92, small);\n" +
+            "    vec2 winUV = clamp((glassUV - vec2(effHalfX, effHalfY)) / (vec2(1.0) - vec2(effHalfX, effHalfY) * 2.0), vec2(0.0), vec2(1.0));\n" +
+            "    float barX = boxCoverage(glassUV.x, 0.5 - 0.008, 0.5 + 0.008, fw.x * 0.5);\n" +
+            "    float uprights = max(barX * step(0.5, fract(look.w * 5.3)) * (1.0 - piers),\n" +
+            "                         boxCoverage(abs(glassUV.x - 0.5) + 0.37, 0.5 - 0.009, 0.5 + 0.009, fw.x * 0.5) * piers);\n" +
+            "    float grille = f.floor0 * step(0.45, fract(look.y * 8.3)) * filteredPulse(fract(uCoord / 0.13), 0.0, 0.14, fw.x * f.bayWidth / 0.13);\n" +
+            "    float sashMask = max(max(boxCoverage(glassUV.y - 0.02, 0.5 - 0.011, 0.5 + 0.011, fw.y * 0.5), uprights), footprintLocal ? grille : 0.0);\n" +
+            "    float glazing = mix(boxCoverage(glassUV.x, effHalfX + 0.024, 1.0 - 0.024 - effHalfX, fw.x * 0.5)\n" +
+            "        * boxCoverage(glassUV.y, effHalfY + 0.017, 1.0 - 0.017 - effHalfY, fw.y * 0.5) * (1.0 - sashMask), 0.76, small) * windowOpening * (1.0 - inACBox);\n" +
+            "    vec2 behindGrid = vec2(floor(f.gridU) + glassUV.x, floor(gridV) + glassUV.y);\n" +
+            "    vec2 paneShare = footprintLocal ? (vec2(1.0) - vec2(effHalfX, effHalfY) * 2.0) : vec2(0.54);\n" +
+            "    NycRoomResult roomR = nycInteriorBehind(true, glazing, behindGrid, glassUV.y, f.bayWidth, uFloorHeight,\n" +
+            "                                            winUV, paneShare, boxSeed, uSeed, uWarmth, uLitProbability * 0.62, slope, fw, uInteriorGlow);\n" +
+            "    NycEntrance entrance = nycBuildingEntrance(f, uTrimColor, fwn, modeFlags != 0, false, uInteriorGlow, alongZ);\n" +
+            "\n" +
+            "    float COURSE = 0.968;\n" +
+            "    float coursePhase = fract(gridV / 6.0);\n" +
+            "    float stringCourse = max(filteredPulse(coursePhase, COURSE, 1.0, fw.y / 6.0),\n" +
+            "                             footprintLocal ? boxCoverage(gridV, 0.93, 1.0, fw.y * 0.5) : 0.0) * front * (1.0 - isRoof);\n" +
+            "    float spandrel = wallX * (1.0 - wallY) * piers * step(1.0, gridV) * (1.0 - stringCourse) * (1.0 - isRoof);\n" +
+            "\n" +
+            "    float brickOnly = step(0.99, uBrickShare);\n" +
+            "    vec3 reds = nycPickV3_6(look.y, uStoneColor, vec3(0.19461783, 0.059511238, 0.038204372), vec3(0.26635560, 0.088655586, 0.057805430), vec3(0.13013648, 0.039546235, 0.028426040), vec3(0.32314321, 0.12213877, 0.064803267), vec3(0.23074005, 0.080219820, 0.049706566));\n" +
+            "    vec3 buffs = nycPickV3_7(look.y, vec3(0.45078578, 0.33245154, 0.18782077), vec3(0.35153260, 0.23455058, 0.12213877), vec3(0.40197778, 0.35153260, 0.26225066), vec3(0.27467731, 0.088655586, 0.054480276), vec3(0.56471151, 0.50888132, 0.39157248), vec3(0.18116424, 0.088655586, 0.049706566), vec3(0.31854678, 0.17788842, 0.10224173));\n" +
+            "    vec3 stoneTone = mix(mix(uStoneColor, vec3(0.45078578, 0.42326767, 0.36130678), look.y * 0.75), uTrimColor, brickOnly);\n" +
+            "    vec3 tBrick = mix(buffs, reds, brickOnly);\n" +
+            "    vec3 tMortar = mix(vec3(0.076185381, 0.066625939, 0.057805430), vec3(0.36625260, 0.32777810, 0.26635560), step(0.3, fract(look.z * 9.1)));\n" +
+            "    float isBrick = max(step(look.x, uBrickShare) * (1.0 - step(gridV, 1.0) * step(0.4, look.z)), back);\n" +
+            "\n" +
+            "    // Derivatives computed at top-level (uniform control flow) for bump and roof.\n" +
+            "    vec2 footUV = vec2(fwidth(uCoord), fwidth(vCoord));\n" +
+            "    float fwUCoord = footUV.x;\n" +
+            "    float maxFoot = max(footUV.x, footUV.y);\n" +
+            "    vec2 roofGx = vec2(dFdx(vWorld.x), dFdx(vWorld.z));\n" +
+            "    vec2 roofGy = vec2(dFdy(vWorld.x), dFdy(vWorld.z));\n" +
+            "    vec3 roofCol = flatRoof(look, vWorld.xz, roofGx, roofGy, uNoise);\n" +
+            "    NycMasonry masonryM = nycMasonry(uCoord, vCoord, footUV, isRoof, windowOpening, uFloorHeight,\n" +
+            "                                     gridV, front, back, isBrick, blank, tone, look, tBrick, tMortar, stoneTone);\n" +
+            "    vec3 roof = mix(vec3(0.0), roofCol, isRoof);\n" +
+            "\n" +
+            "    // --- color ---\n" +
+            "    float oneMinusEffX = 1.0 - effHalfX;\n" +
+            "    float oneMinusEffY = 1.0 - effHalfY;\n" +
+            "    vec3 acColor = vec3(0.0);\n" +
+            "    if (inACBox > 0.0) {\n" +
+            "        vec2 acUV = clamp(vec2((cellUV.x - 0.31) / 0.38, (cellUV.y - effHalfY) / 0.22), vec2(0.0), vec2(1.0));\n" +
+            "        float acGrille = smoothstep(0.08, 0.16, acUV.x) * (1.0 - smoothstep(0.84, 0.92, acUV.x))\n" +
+            "            * smoothstep(0.14, 0.22, acUV.y) * (1.0 - smoothstep(0.84, 0.92, acUV.y));\n" +
+            "        float acSlats = fract(acUV.y * 6.0);\n" +
+            "        vec3 acPlastic = mix(vec3(0.87136712, 0.85499261, 0.80695226), vec3(0.59061884, 0.56471151, 0.50288646), fract(acRand * 7.3));\n" +
+            "        acColor = acPlastic * mix(1.0, mix(0.38, 0.75, acSlats), acGrille);\n" +
+            "    }\n" +
+            "    float streak = tableNoise(uNoise, vec2(uCoord * 1.7, vCoord * 0.06) + look.zw * 31.0).x;\n" +
+            "    float streaks = mix(0.5, smoothstep(0.35, 0.85, streak), 1.0 - smoothstep(0.5, 1.0, fwUCoord * 1.7));\n" +
+            "    float sootDirt = streaks * mix(0.24, 0.1, smoothstep(10.0, 160.0, vCoord)) + nycSmoothDown(1.8, 0.2, vCoord) * 0.22;\n" +
+            "\n" +
+            "    float lintelShadow = smoothstep(oneMinusEffY - 0.14, oneMinusEffY, glassUV.y) * 0.58;\n" +
+            "    float jambShadow = (1.0 - smoothstep(0.0, 0.08, min(glassUV.x - effHalfX, oneMinusEffX - glassUV.x))) * 0.35;\n" +
+            "    vec3 dressed = stoneTone * 0.94;\n" +
+            "    vec2 wallFw = fw * vec2(f.bayWidth, uFloorHeight);\n" +
+            "    vec3 masonryWeathered = masonryM.colour;\n" +
+            "    float courses = stringCourse;\n" +
+            "    float panels = spandrel;\n" +
+            "    float bricks = isBrick;\n" +
+            "\n" +
+            "    if (windowOpening < 1.0 && isRoof < 0.5) {\n" +
+            "        float acUnderShadow = boxCoverage(cellUV.x, 0.29, 0.71, fw.x * 0.5)\n" +
+            "            * boxCoverage(cellUV.y, effHalfY - 0.09, effHalfY, fw.y * 0.5) * hasAC * 0.42;\n" +
+            "        float sillSpan = boxCoverage(cellUV.x, effHalfX - 0.045, oneMinusEffX + 0.045, fw.x * 0.5) * openM * (1.0 - fascia) * (1.0 - piers);\n" +
+            "        float isSillTop = boxCoverage(cellUV.y, effHalfY - 0.032, effHalfY, fw.y * 0.5) * sillSpan;\n" +
+            "        float isSillUnderShadow = boxCoverage(cellUV.y, effHalfY - 0.075, effHalfY - 0.032, fw.y * 0.5) * sillSpan;\n" +
+            "        float overWindow = boxCoverage(cellUV.y, oneMinusEffY, oneMinusEffY + 0.058, fw.y * 0.5) * sillSpan * front;\n" +
+            "        float soldiers = footprintLocal ? step(0.35, dress) * step(dress, 0.7) : 0.0;\n" +
+            "        float surround = footprintLocal ? step(0.7, dress) * front * sillSpan * boxCoverage(cellUV.y, effHalfY, oneMinusEffY + 0.04, fw.y * 0.5) : 0.0;\n" +
+            "        float lintel = max(overWindow * bricks * (1.0 - soldiers), surround);\n" +
+            "        float onEnd = overWindow * bricks * soldiers;\n" +
+            "        float frieze = footprintLocal\n" +
+            "            ? boxCoverage(fromTop, 0.42, 1.0, fw.y * uFloorHeight * 0.5) * front * step(0.5, fract(look.x * 11.3)) * (1.0 - isRoof) : 0.0;\n" +
+            "        float ledgeShade = smoothstep(COURSE - 0.02, COURSE, coursePhase) * step(coursePhase, COURSE) * 0.3 * front\n" +
+            "            + ((modeFlags & 1) != 0 ? boxCoverage(fromTop, 0.32, 0.5, fw.y * uFloorHeight * 0.5) * 0.3 : 0.0);\n" +
+            "\n" +
+            "        float signW = max(min(wallW - 3.0, 18.0), 0.1);\n" +
+            "        float signH = max(min(min(min(wallH * 0.3, signW * 0.42), 6.5), exposedHeight - 1.8), 0.1);\n" +
+            "        float hasSign = blank * (1.0 - step(0.74, fract(tone * 3.7)))\n" +
+            "            * step(0.8, fract(tone * 13.7 + boxSeed * 0.618)) * step(5.0, signW) * step(2.6, signH);\n" +
+            "        float su = (wallS - (wallW - signW) * 0.5) / signW;\n" +
+            "        float sv = (fromTop - 1.2) / signH;\n" +
+            "        vec2 signFw = vec2(wallFw.x / signW, wallFw.y / signH);\n" +
+            "        float panelM = boxCoverage(su, 0.0, 1.0, signFw.x * 0.5) * boxCoverage(sv, 0.0, 1.0, signFw.y * 0.5) * hasSign;\n" +
+            "        vec4 signPaint = vec4(0.0);\n" +
+            "        if (panelM > 0.001) {\n" +
+            "            float pal = fract(tone * 29.3);\n" +
+            "            vec3 groundC = mix(mix(vec3(0.65140564, 0.58407842, 0.42326767), vec3(0.23839757, 0.040915197, 0.024157632), step(0.5, pal)), vec3(0.024157632, 0.033104767, 0.051269458), step(0.8, pal));\n" +
+            "            vec3 inkC = mix(mix(vec3(0.14702727, 0.023153366, 0.014443844), vec3(0.72305513, 0.64447968, 0.46778380), step(0.5, pal)), vec3(0.66538730, 0.52711513, 0.23839757), step(0.8, pal));\n" +
+            "            float border = 1.0 - filteredPulse(su, 0.02, 0.98, signFw.x) * filteredPulse(sv, 0.045, 0.955, signFw.y);\n" +
+            "            float letters = max(nycGhostLetters(su, sv, signW, signH, signFw, tone, 0.14, 0.56, 0.0),\n" +
+            "                                nycGhostLetters(su, sv, signW, signH, signFw, tone, 0.66, 0.86, 1.0));\n" +
+            "            float flake = smoothstep(0.5, 0.74, tableNoise(uNoise, vec2(wallS * 0.7, fromTop * 1.1) + tone * 31.0).x);\n" +
+            "            float coverS = mix(0.34, 0.66, fract(tone * 7.7)) * (1.0 - flake * 0.9) * panelM;\n" +
+            "            signPaint = vec4(mix(groundC, inkC, max(letters, border)), coverS);\n" +
+            "        }\n" +
+            "\n" +
+            "        vec3 wallTint = mix(masonryWeathered, signPaint.xyz, signPaint.w);\n" +
+            "        float trimMix = max(max(max(courses, lintel), max(isSillTop, fascia)), max(coping, frieze));\n" +
+            "        vec3 trimmed = mix(wallTint, dressed, trimMix);\n" +
+            "        if (footprintLocal && (frieze + onEnd + panels > 0.0)) {\n" +
+            "            float blocksD = filteredPulse(fract(uCoord / 0.34), 0.0, 0.55, wallFw.x / 0.34);\n" +
+            "            float dentils = boxCoverage(fromTop, 0.42, 0.68, wallFw.y * 0.5);\n" +
+            "            trimmed *= 1.0 - frieze * (dentils * (1.0 - blocksD) * 0.55 + boxCoverage(fromTop, 0.68, 0.76, wallFw.y * 0.5) * 0.3);\n" +
+            "            float uprightD = filteredPulse(fract(uCoord / 0.0677), 0.0, 0.14, wallFw.x / 0.0677);\n" +
+            "            trimmed = mix(trimmed, mix(tBrick * 0.9, tMortar, uprightD), onEnd);\n" +
+            "            vec3 panelC = nycPickV3_6(fract(look.w * 3.3), vec3(0.043735029, 0.035601315, 0.026241222), vec3(0.049706566, 0.10224173, 0.080219820), stoneTone * 0.85, vec3(0.023153366, 0.026241222, 0.029556834), trimmed * 0.82, trimmed * 0.82);\n" +
+            "            float pyP = fract(cellUV.y + effHalfY);\n" +
+            "            float heightP = effHalfY * 2.0;\n" +
+            "            float moulding = boxCoverage(cellUV.x, effHalfX + 0.05, oneMinusEffX - 0.05, fw.x * 0.5) * boxCoverage(pyP, heightP * 0.2, heightP * 0.8, fw.y * 0.5);\n" +
+            "            float edgeP = boxCoverage(cellUV.x, effHalfX + 0.02, oneMinusEffX - 0.02, fw.x * 0.5);\n" +
+            "            trimmed = mix(trimmed, panelC * mix(1.12, 0.84, moulding) * mix(0.6, 1.0, edgeP), panels);\n" +
+            "        }\n" +
+            "        masonryWeathered = mix(trimmed, vec3(0.068478170, 0.054480276, 0.036889450), sootDirt)\n" +
+            "            * (1.0 - ledgeShade) * (1.0 - isSillUnderShadow * 0.42) * (1.0 - acUnderShadow);\n" +
+            "    }\n" +
+            "\n" +
+            "    float pooledDirt = (1.0 - smoothstep(0.0, 0.32, winUV.y)) * 0.36;\n" +
+            "    float upperGrime = clamp(0.52 + sootDirt * 0.35 + pooledDirt, 0.0, 0.90);\n" +
+            "    float recessShade = 1.0 - max(lintelShadow, jambShadow);\n" +
+            "    vec3 upperGlassBase = mix(roomR.day * vec3(0.46778380, 0.56471151, 0.52099557), uWindowGlassColor, upperGrime);\n" +
+            "    vec3 glassCol = upperGlassBase * recessShade;\n" +
+            "    vec3 frameCol = vec3(0.0);\n" +
+            "    if (windowOpening > 0.0) {\n" +
+            "        frameCol = nycPickV3_5(look.w, vec3(0.58407842, 0.55201140, 0.46778380), vec3(0.035601315, 0.029556834, 0.024157632), vec3(0.019382361, 0.029556834, 0.024157632), vec3(0.26635560, 0.27889426, 0.29177065), vec3(0.068478170, 0.034339807, 0.019382361)) * recessShade;\n" +
+            "    }\n" +
+            "    vec3 wallOrRoof = mix(masonryWeathered, roof, isRoof);\n" +
+            "    vec3 masonryTone = mix(stoneTone, tBrick, isBrick * front);\n" +
+            "    vec3 reveal = mix(masonryTone * mix(0.6, 0.34, step(oneMinusEffY, glassUV.y)), dressed * 0.8, step(glassUV.y, effHalfY));\n" +
+            "    vec3 iron = vec3(0.0085681256, 0.0097212173, 0.010329823);\n" +
+            "    vec3 withFrames = mix(wallOrRoof, mix(reveal, mix(frameCol, iron, footprintLocal ? grille : 0.0), inFrame), windowOpening);\n" +
+            "    vec3 withGlass = mix(withFrames, glassCol, clamp(glazing / max(windowOpening, 0.001), 0.0, 1.0) * windowOpening);\n" +
+            "    vec3 alb = mix(mix(withGlass, acColor, inACBox), entrance.color, entrance.mask);\n" +
+            "\n" +
+            "    // --- roughness / metalness ---\n" +
+            "    float pooledRough = (1.0 - smoothstep(0.0, 0.32, winUV.y)) * 0.3;\n" +
+            "    float glassRough = 0.1 + pooledRough;\n" +
+            "    float roughWall = mix(mix(masonryM.rough, 0.55, spandrel), 0.45, windowOpening * inFrame);\n" +
+            "    float rough = mix(mix(mix(roughWall, glassRough, glazing), entrance.roughness, entrance.mask), 0.88, isRoof);\n" +
+            "    float metal = glazing * 0.06;\n" +
+            "\n" +
+            "    // --- normal (bumpNormal called at uniform control flow) ---\n" +
+            "    float camDist = length(vWorld - uCamPos);\n" +
+            "    float detailFade = (1.0 - smoothstep(16.0, 150.0, camDist)) * (1.0 - isRoof) * (1.0 - smoothstep(0.03, 0.1, maxFoot));\n" +
+            "    vec2 ramp = fw * 2.0;\n" +
+            "    float totalHeight = 0.0;\n" +
+            "    if (detailFade > 0.0) {\n" +
+            "        float inX = filteredPulse(cellUV.x, effHalfX, 1.0 - effHalfX, ramp.x) * openM * (1.0 - fascia);\n" +
+            "        float inY = filteredPulse(cellUV.y, effHalfY, 1.0 - effHalfY, ramp.y);\n" +
+            "        float isWindow = inX * inY;\n" +
+            "        float sillLedge = filteredPulse(cellUV.y, effHalfY - 0.032, effHalfY, ramp.y) * inX * 0.016;\n" +
+            "        float corniceLedge = filteredPulse(coursePhase, COURSE, 1.0, ramp.y / 6.0) * front * 0.03;\n" +
+            "        float acBoxB = filteredPulse(cellUV.x, 0.31, 0.69, ramp.x) * filteredPulse(cellUV.y, effHalfY, effHalfY + 0.22, ramp.y) * hasAC;\n" +
+            "        float acLouverHeight = fract((cellUV.y - effHalfY) / 0.22 * 6.0) * 0.012 * (1.0 - smoothstep(0.012, 0.025, maxFoot));\n" +
+            "        float wallHeight = masonryM.relief * (1.0 - max(coping, spandrel)) + spandrel * (-0.018) + 0.03 + sillLedge + corniceLedge + coping * 0.024;\n" +
+            "        totalHeight = mix(wallHeight, acLouverHeight * acBoxB, isWindow);\n" +
+            "    }\n" +
+            "    float bHeight = mix(totalHeight, entrance.relief, entrance.mask) * detailFade;\n" +
+            "    vec3 nrmV = bumpNormal(bHeight, vViewPos, normalize(vNormalV));\n" +
+            "\n" +
+            "    // --- emissive ---\n" +
+            "    vec3 em = roomR.light;\n" +
+            "    if (glazing > 0.0) {\n" +
+            "        vec3 viewDirE = normalize(uCamPos - vWorld);\n" +
+            "        float fresnel = pow(clamp(1.0 - abs(dot(viewDirE, fwn)), 0.0, 1.0), 1.8);\n" +
+            "        float transmission = 1.0 - fresnel * 0.82;\n" +
+            "        em *= transmission * glazing * uInteriorGlow * 0.76;\n" +
+            "    }\n" +
+            "    em = mix(em, entrance.emissive, entrance.mask);\n" +
+            "    nycWriteGb(alb, nrmV, rough, metal, em, 1.0);\n" +
+            "}\n";
+
+        public static const FACADE_LIB_CURTAIN:String =
+            "\n" +
+            "uniform vec3 uGlassTint;\n" +
+            "uniform vec3 uFrameTint;\n" +
+            "uniform float uLitProbability;\n" +
+            "uniform float uWarmth;\n" +
+            "uniform float uReflectivity;\n" +
+            "uniform float uSeed;\n" +
+            "uniform mat4 viewMatrix;\n" +
+            "\n" +
+            "void nycCurtainShade(int modeFlags) {\n" +
+            "    float mullionThickness = 0.075;\n" +
+            "    float spandrelRatio = 0.20;\n" +
+            "    NycFacadeCell f = nycFacadeCell(vWorld, vLocalPos, normalize(vLocalNormal), normalize(vWorldNormalRaw),\n" +
+            "                                    vBox, vWall, uWindowWidth, uFloorHeight, modeFlags, 0.0);\n" +
+            "    vec3 fwn = normalize(vWorldNormalRaw);\n" +
+            "    vec3 normalGeom = normalize(vNormalW);\n" +
+            "    float alongZ = nycFacadeAlongZ(normalize(vLocalNormal));\n" +
+            "    float isRoof = f.isRoof, vCoord = f.vCoord, gridV = f.gridV, solid = f.solid, coping = f.coping;\n" +
+            "    vec2 cellId = f.cellId, cellUV = f.cellUV, fw = f.fw;\n" +
+            "\n" +
+            "    vec2 winUV = clamp(vec2((cellUV.x - mullionThickness) / max(0.01, 1.0 - 2.0 * mullionThickness),\n" +
+            "                            (cellUV.y - spandrelRatio) / max(0.01, 1.0 - spandrelRatio - mullionThickness)),\n" +
+            "                       vec2(0.0), vec2(1.0));\n" +
+            "    float isGlassPane = filteredPulse(cellUV.x, mullionThickness * 0.5, 1.0 - mullionThickness * 0.5, fw.x)\n" +
+            "        * filteredPulse(cellUV.y, spandrelRatio + 0.015, 1.0 - mullionThickness * 0.5, fw.y)\n" +
+            "        * (1.0 - isRoof) * (1.0 - solid) * (1.0 - coping);\n" +
+            "    vec2 slope = nycInteriorSlope(vWorld, uCamPos, fwn, alongZ);\n" +
+            "    NycRoomResult roomR = nycInteriorBehind(false, isGlassPane, vec2(f.gridU, f.gridV), f.cellUV.y, f.bayWidth, uFloorHeight,\n" +
+            "                                            winUV, vec2(0.8), f.boxSeed, uSeed, uWarmth, uLitProbability * 0.65, slope, fw, uInteriorGlow);\n" +
+            "    NycEntrance entrance = nycBuildingEntrance(f, uFrameTint, fwn, modeFlags != 0, true, uInteriorGlow, alongZ);\n" +
+            "    float floorIdx = floor(gridV);\n" +
+            "    float isMechFloor = (1.0 - step(1.0, mod(floorIdx + uSeed, 16.0))) * step(4.0, floorIdx);\n" +
+            "    vec4 look = vLook;\n" +
+            "    vec3 frameTone = uFrameTint * (look.x * 0.5 + 0.72);\n" +
+            "    vec3 glassTone = mix(uGlassTint, mix(vec3(0.015208514, 0.033104767, 0.028426040), vec3(0.024157632, 0.019382361, 0.014443844), step(0.5, look.z)), look.y * 0.6);\n" +
+            "\n" +
+            "    float fwVCoord = fwidth(vCoord);\n" +
+            "    vec2 roofGx = vec2(dFdx(vWorld.x), dFdx(vWorld.z));\n" +
+            "    vec2 roofGy = vec2(dFdy(vWorld.x), dFdy(vWorld.z));\n" +
+            "    float louverStripes = filteredPulse(fract(vCoord / 0.28), 0.0, 0.5, fwVCoord / 0.28);\n" +
+            "    vec3 roofCol = flatRoof(look, vWorld.xz, roofGx, roofGy, uNoise);\n" +
+            "    vec3 roof = mix(vec3(0.0), roofCol, isRoof);\n" +
+            "\n" +
+            "    // --- color ---\n" +
+            "    float pooledDirt = (1.0 - smoothstep(spandrelRatio, spandrelRatio + 0.22, cellUV.y)) * 0.32;\n" +
+            "    float grime = clamp(0.56 + pooledDirt, 0.0, 0.92);\n" +
+            "    vec3 glazedBase = mix(roomR.day * vec3(0.46778380, 0.56471151, 0.52099557), glassTone, grime);\n" +
+            "    vec3 glassColor = glazedBase + vec3(0.45641102, 0.55201140, 0.60382734) * uReflectivity * 0.3;\n" +
+            "    vec3 spandrelDark = frameTone * 0.52;\n" +
+            "    vec3 frameBase = mix(frameTone, spandrelDark, filteredPulse(cellUV.y, 0.0, spandrelRatio, fw.y));\n" +
+            "    vec3 facadeCol = mix(frameBase, glassColor, isGlassPane * (1.0 - isMechFloor));\n" +
+            "    vec3 mechCol = mix(frameTone * 0.36, frameTone * 0.76, louverStripes);\n" +
+            "    vec3 finalWall = mix(facadeCol, mechCol, isMechFloor * (1.0 - isRoof));\n" +
+            "    vec3 withCap = mix(finalWall, mix(frameTone, vec3(0.58407842, 0.61720656, 0.65140564), 0.45), coping);\n" +
+            "    vec3 alb = mix(mix(withCap, roof, isRoof), entrance.color, entrance.mask);\n" +
+            "\n" +
+            "    // --- roughness / metalness ---\n" +
+            "    float isFrameR = 1.0 - filteredPulse(cellUV.x, mullionThickness, 1.0 - mullionThickness, fw.x)\n" +
+            "        * filteredPulse(cellUV.y, spandrelRatio, 1.0, fw.y);\n" +
+            "    float sillDirt = (1.0 - smoothstep(spandrelRatio, spandrelRatio + 0.18, cellUV.y)) * 0.18;\n" +
+            "    float glassOrFrame = mix(0.05 + sillDirt, 0.54, max(max(isFrameR, isRoof), solid));\n" +
+            "    float rough = mix(mix(mix(glassOrFrame, 0.36, coping), entrance.roughness, entrance.mask), 0.88, isRoof);\n" +
+            "    float metal = 0.72 * (1.0 - isRoof);\n" +
+            "\n" +
+            "    // --- normal (bump + per-pane thermal bend, all view space, uniform flow for bumpNormal) ---\n" +
+            "    float camDist = length(vWorld - uCamPos);\n" +
+            "    float detailFade = (1.0 - smoothstep(18.0, 140.0, camDist)) * (1.0 - isRoof) * (1.0 - smoothstep(0.03, 0.1, max(fw.x, fw.y)));\n" +
+            "    vec2 ramp = max(fw * 2.0, vec2(0.02));\n" +
+            "    float inPaneN = filteredPulse(cellUV.x, mullionThickness + 0.01, 0.99 - mullionThickness, ramp.x)\n" +
+            "        * filteredPulse(cellUV.y, spandrelRatio + 0.01, 0.99 - mullionThickness, ramp.y)\n" +
+            "        * (1.0 - solid) * (1.0 - coping);\n" +
+            "    float mullionRelief = (1.0 - inPaneN) * 0.014 + coping * 0.01;\n" +
+            "    vec2 tilt = (roomCell(cellId + vec2(uSeed, 3.7)).xy - 0.5) * 0.012\n" +
+            "        + (cellUV - 0.5) * vec2(0.014, 0.01);\n" +
+            "    tilt *= inPaneN * (1.0 - isRoof) * (1.0 - smoothstep(0.15, 0.6, max(fw.x, fw.y)));\n" +
+            "    vec3 alongW = normalize(cross(vec3(0.0, 1.0, 0.0), normalGeom) + vec3(1e-5, 0.0, 0.0));\n" +
+            "    vec3 upV = mat3(viewMatrix) * vec3(0.0, 1.0, 0.0);\n" +
+            "    vec3 alongV = mat3(viewMatrix) * alongW;\n" +
+            "    vec3 bend = normalize(alongV) * tilt.x + normalize(upV) * tilt.y;\n" +
+            "    vec3 bNrmV = normalize(bumpNormal(mix(mullionRelief, entrance.relief, entrance.mask) * detailFade, vViewPos, normalize(vNormalV)) + bend);\n" +
+            "\n" +
+            "    // --- emissive ---\n" +
+            "    float inPaneE = filteredPulse(cellUV.x, mullionThickness + 0.015, 1.0 - mullionThickness - 0.015, fw.x)\n" +
+            "        * filteredPulse(cellUV.y, spandrelRatio + 0.02, 1.0 - mullionThickness * 0.5, fw.y);\n" +
+            "    float paneMask = inPaneE * (1.0 - isRoof) * (1.0 - isMechFloor) * (1.0 - solid) * (1.0 - coping);\n" +
+            "    vec3 viewDirE = normalize(uCamPos - vWorld);\n" +
+            "    float fresnel = pow(clamp(1.0 - abs(dot(viewDirE, normalGeom)), 0.0, 1.0), 2.0);\n" +
+            "    float transmission = 1.0 - fresnel * 0.75;\n" +
+            "    vec3 emission = roomR.light * transmission * paneMask * uInteriorGlow * 0.72;\n" +
+            "    vec3 em = mix(emission, entrance.emissive, entrance.mask);\n" +
+            "    nycWriteGb(alb, bNrmV, rough, metal, em, 1.0);\n" +
+            "}\n";
+
         public static function commonWithEnv():String
         {
             return COMMON + ENV_BRDF;
