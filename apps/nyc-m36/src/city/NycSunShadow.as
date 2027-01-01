@@ -482,6 +482,29 @@ package city
             u["uCsmData1"]["value"] = _csmData1U;
         }
 
+        // Drop cached casters and stand-in proxies so next render rebuilds from the live scene.
+        // Used when asynchronous batch-44 exact geometry replaces retired batch-28/41 mesh layers.
+        public function invalidateShadowCasters():void
+        {
+            for (var i:int = 0; i < _proxies.length; i++) {
+                var pm:Mesh = _proxies[i];
+                if (pm != null && pm.geometry != null) {
+                    var pa:BufferAttribute = pm.geometry.getAttribute("position") as BufferAttribute;
+                    if (pa != null) pa.array = new Vector.<Number>(0, true);
+                    var ia:BufferAttribute = pm.geometry.getIndex();
+                    if (ia != null) ia.array = new Vector.<Number>(0, true);
+                }
+            }
+            _proxies = new Vector.<Mesh>();
+            _proxySphere = new Vector.<Number>();
+            _proxySide = new Vector.<int>();
+            _directCasters = new Vector.<Mesh>();
+            _directSphere = new Vector.<Number>();
+            _directInst = new Vector.<Boolean>();
+            _standInSourceCount = 0;
+            proxiesBuilt = false;
+        }
+
         public function render(scene:Scene, camera:Camera, ls:Object, enabled:Boolean):void
         {
             ensureResources();

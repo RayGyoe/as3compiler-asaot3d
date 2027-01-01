@@ -21,7 +21,7 @@ function buildHookSource() {
       renderer, scene, lightingSystem, cityGrid, cityBlocks, streetLight, screenLight,
       streetDetails, trafficSystem, highwayTraffic, controllerManager, cameraSystem,
       rendering, renderPipeline, colorGrade, ui, THREE, billboards, audioSystem,
-      heightMap, screens, channelLight, CHANNEL_COUNT
+      heightMap, screens, channelLight, CHANNEL_COUNT, landmarkColliders
     } = h;
     const origCamUpdate = cameraSystem.update.bind(cameraSystem);
     let frozen = false;
@@ -79,7 +79,7 @@ function buildHookSource() {
     }
 
     window.__ab = {
-      THREE, renderer, scene, camera: cameraSystem.camera,
+      THREE, renderer, scene, camera: cameraSystem.camera, landmarkColliders, cityBlocks,
       inspectLightData() {
         const hm = heightMap;
         const sl = screenLight ? {
@@ -284,7 +284,7 @@ async function startAbServer({ refDir, cacheDir, port = 0 }) {
         }
         const tailRe = /\r?\n\}\r?\n\r?\ninitApp\(\);\s*$/;
         if (!tailRe.test(js)) throw new Error('main.js initApp tail anchor not found');
-        const hookArgs = 'window.__abInstall({ renderer, scene, lightingSystem, cityGrid, cityBlocks, streetLight, screenLight, streetDetails, trafficSystem, highwayTraffic, controllerManager, cameraSystem, rendering, renderPipeline, colorGrade, ui, THREE, billboards, audioSystem, heightMap, screens, channelLight, CHANNEL_COUNT });';
+        const hookArgs = 'window.__abInstall({ renderer, scene, lightingSystem, cityGrid, cityBlocks, streetLight, screenLight, streetDetails, trafficSystem, highwayTraffic, controllerManager, cameraSystem, rendering, renderPipeline, colorGrade, ui, THREE, billboards, audioSystem, heightMap, screens, channelLight, CHANNEL_COUNT, landmarkColliders });';
         js = js.replace(tailRe, '\n  ' + hookArgs + '\n}\n\ninitApp();\n');
         js = buildHookSource() + '\n' + js;
         res.writeHead(200, { 'Content-Type': MIME['.js'] });

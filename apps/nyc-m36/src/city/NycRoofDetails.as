@@ -240,18 +240,19 @@ package city
             }
 
             var drawCalls:int = 0;
-            drawCalls += addInstanced(root, unitBoxGeo(), NycFacadeMaterials.corniceStoneMaterial(), "cornices-b41", cornXf, cornSz); // prefix matches CityReflection cornice filter
-            drawCalls += addInstanced(root, buildTrestleGeo(), NycFacadeMaterials.waterTowerLegMaterial(), "water-tower-legs-b41", legXf, legSz);
-            drawCalls += addInstanced(root, buildBarrelGeo(), NycFacadeMaterials.waterTowerBarrelMaterial(), "water-tower-barrels-b41", barXf, barSz);
-            drawCalls += addInstanced(root, buildCapGeo(), NycFacadeMaterials.waterTowerCapMaterial(), "water-tower-caps-b41", coneXf, coneSz);
-            drawCalls += addInstanced(root, unitBoxGeo(), NycFacadeMaterials.hvacDetailMaterial(), "hvac-units-b41", hvXf, hvSz);
-
-            if ((shedXf.length >> 2) > 0) {
-                var shedMat:MeshStandardMaterial = new MeshStandardMaterial();
-                shedMat.color.setHex(0x214f37);
-                shedMat.roughness = 0.6;
-                shedMat.metalness = 0.25;
-                drawCalls += addInstanced(root, unitBoxGeo(), shedMat, "scaffold-sheds-b41", shedXf, shedSz);
+            if (!CityB44.replacesLegacy) {
+                drawCalls += addInstanced(root, unitBoxGeo(), NycFacadeMaterials.corniceStoneMaterial(), "cornices-b41", cornXf, cornSz);
+                drawCalls += addInstanced(root, buildTrestleGeo(), NycFacadeMaterials.waterTowerLegMaterial(), "water-tower-legs-b41", legXf, legSz);
+                drawCalls += addInstanced(root, buildBarrelGeo(), NycFacadeMaterials.waterTowerBarrelMaterial(), "water-tower-barrels-b41", barXf, barSz);
+                drawCalls += addInstanced(root, buildCapGeo(), NycFacadeMaterials.waterTowerCapMaterial(), "water-tower-caps-b41", coneXf, coneSz);
+                drawCalls += addInstanced(root, unitBoxGeo(), NycFacadeMaterials.hvacDetailMaterial(), "hvac-units-b41", hvXf, hvSz);
+                if ((shedXf.length >> 2) > 0) {
+                    var shedMat:MeshStandardMaterial = new MeshStandardMaterial();
+                    shedMat.color.setHex(0x214f37);
+                    shedMat.roughness = 0.6;
+                    shedMat.metalness = 0.25;
+                    drawCalls += addInstanced(root, unitBoxGeo(), shedMat, "scaffold-sheds-b41", shedXf, shedSz);
+                }
             }
 
             var res:Object = {

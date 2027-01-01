@@ -40,6 +40,24 @@ package city
             return _keys.slice();
         }
 
+        // Drop registry slots whose owning meshes were retired (frees budget for later async layers;
+        // GPU program cache is keyed by material instance, which is never drawn again once unreferenced).
+        public static function releaseRetiredKeys(keys:Array):int
+        {
+            if (keys == null) return 0;
+            var freed:int = 0;
+            for (var i:int = 0; i < keys.length; i++) {
+                var k:String = String(keys[i]);
+                if (_registry[k] == null) continue;
+                delete _registry[k];
+                for (var j:int = _keys.length - 1; j >= 0; j--) {
+                    if (_keys[j] == k) _keys.splice(j, 1);
+                }
+                freed++;
+            }
+            return freed;
+        }
+
         public static function lookup(key:String):ShaderMaterial
         {
             return _registry[key] as ShaderMaterial;

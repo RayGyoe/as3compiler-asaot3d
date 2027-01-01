@@ -310,25 +310,31 @@ package city
             _leafMat = [];
 
             _makeMaterials(city);
-            _buildWater();
+            if (!CityB44.replacesLegacy) _buildWater();
             _buildLand(city);
             _buildBlocks(city);
             _buildParks(city);
-            var pk:Group = new CityPark().build(city, _geo);
-            out.add(pk);
+            if (!CityB44.replacesLegacy) {
+                var pk:Group = new CityPark().build(city, _geo);
+                out.add(pk);
+            }
             _buildPiers(city);
             _buildBuildings(city);
-            _buildTrees(city);
+            // Outer approximate trees also defer to batch 45 (alongside BoroughIslandTrees)
+            // to avoid holding ~400+ MB of CPU Vector doubles plus forward VBOs on 32-bit.
+            if (!CityB44.replacesLegacy) _buildTrees(city);
             _buildSubway(city);
             _buildOuter(city);
 
             // Batch 29: the eleven Midtown landmark models and the four East River
             // bridges. Both are outside the per-cell cull records on purpose:
             // they are a fixed, small set of merged material chunks.
-            var lm:Group = new CityLandmarks().build(city, _geo);
-            out.add(lm);
-            var br:Group = new CityBridges().build(city, _geo);
-            out.add(br);
+            if (!CityB44.replacesLegacy) {
+                var lm:Group = new CityLandmarks().build(city, _geo);
+                out.add(lm);
+                var br:Group = new CityBridges().build(city, _geo);
+                out.add(br);
+            }
 
             trace("[CityIsland] buildings " + _bldBuilt + " in " + _bldCells + " cells ("
                   + _bldMeshes + " meshes), trees " + _treeBuilt + " in " + _treeMeshes
@@ -623,23 +629,25 @@ package city
                 var hd:Number = (Number(c.maxZ) - Number(c.minZ)) * 0.5;
                 var rad:Number = Math.sqrt(hw * hw + hd * hd) + 2.0;
                 var cgeos:Array = c.geos as Array;
-                var j:int;
-                for (j = 0; j < CityTextures.FACADE_STYLES; j++)
-                {
-                    var sg:CityGeo = cgeos[j] as CityGeo;
-                    if (sg == null || sg.isEmpty) continue;
-                    _addCell(sg, _facadeMat[j] as Material, "island-buildings" + j,
-                             Number(c.minX), Number(c.maxX), Number(c.minZ), Number(c.maxZ),
-                             BLD_LIMIT, BLD_SHADOW, true);
-                    _bldMeshes++;
-                }
-                var rg:CityGeo = c.roof as CityGeo;
-                if (rg != null && !rg.isEmpty)
-                {
-                    _addCell(rg, roofMat, "island-roofs",
-                             Number(c.minX), Number(c.maxX), Number(c.minZ), Number(c.maxZ),
-                             BLD_LIMIT, BLD_SHADOW, true);
-                    _bldMeshes++;
+                if (!CityB44.replacesLegacy) {
+                    var j:int;
+                    for (j = 0; j < CityTextures.FACADE_STYLES; j++)
+                    {
+                        var sg:CityGeo = cgeos[j] as CityGeo;
+                        if (sg == null || sg.isEmpty) continue;
+                        _addCell(sg, _facadeMat[j] as Material, "island-buildings" + j,
+                                 Number(c.minX), Number(c.maxX), Number(c.minZ), Number(c.maxZ),
+                                 BLD_LIMIT, BLD_SHADOW, true);
+                        _bldMeshes++;
+                    }
+                    var rg:CityGeo = c.roof as CityGeo;
+                    if (rg != null && !rg.isEmpty)
+                    {
+                        _addCell(rg, roofMat, "island-roofs",
+                                 Number(c.minX), Number(c.maxX), Number(c.minZ), Number(c.maxZ),
+                                 BLD_LIMIT, BLD_SHADOW, true);
+                        _bldMeshes++;
+                    }
                 }
                 _bldCells++;
             }
@@ -748,6 +756,67 @@ package city
             geo.addQuadCoords(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, 0, 1, 0);
         }
 
+
+        // Batch 44: retire the approximate island building/roof shells once exact
+        // surveyed/TOWER reference facades (b44-city.binz) are ready. Prunes _recs so
+        // CityIsland.update() never re-enables retired meshes, and detaches the old
+        // simplified landmark group (replaced by exact reference lmPbr/OWTC/crown/metSign).
+        public function retireB44Layers():int
+        {
+            var killed:int = 0;
+            if (_recs != null) {
+                var keep:Array = [];
+                for (var i:int = 0; i < _recs.length; i++) {
+                    var r:Object = _recs[i];
+                    var nm:String = r.m != null ? (r.m as Mesh).name : "";
+                    if (nm != null && (nm.indexOf("island-buildings") == 0 || nm.indexOf("island-roofs") == 0)) {
+                        var m:Mesh = r.m as Mesh;
+                        m.visible = false;
+                        if (m.parent != null) m.parent.remove(m);
+                        clearGeometryCpu(m);
+                        killed++;
+                    } else keep.push(r);
+                }
+                _recs = keep;
+            }
+            if (root != null) {
+                for (var j:int = root.children.length - 1; j >= 0; j--) {
+                    var ch:Object3D = root.children[j] as Object3D;
+                    if (ch is Group && ch.name == "landmarks") {
+                        ch.visible = false;
+                        clearGroupCpu(ch as Group);
+                        root.remove(ch);
+                        killed++;
+                    }
+                }
+            }
+            return killed;
+        }
+
+        private static function clearGroupCpu(g:Group):void
+        {
+            for (var i:int = 0; i < g.children.length; i++) {
+                var c:Object3D = g.children[i] as Object3D;
+                if (c is Mesh) clearGeometryCpu(c as Mesh);
+                else if (c is Group) clearGroupCpu(c as Group);
+            }
+        }
+
+        // NSR caches VertexBuffer3D by BufferAttribute in a strong Dictionary; emptying the
+        // CPU Vector of retired, never-drawn-again geometries lets GC reclaim it before BDF decode.
+        private static function clearGeometryCpu(m:Mesh):void
+        {
+            var g:BufferGeometry = m.geometry;
+            if (g == null) return;
+            // BufferGeometry exposes attributes via known names; enumerate common + ours safely.
+            var names:Array = ["position", "normal", "uv", "color", "aBox", "aWall", "aShopWall", "aShop"];
+            for (var k:int = 0; k < names.length; k++) {
+                var a:BufferAttribute = g.getAttribute(names[k]) as BufferAttribute;
+                if (a != null) a.array = new Vector.<Number>(0, true);
+            }
+            var ix:BufferAttribute = g.getIndex() as BufferAttribute;
+            if (ix != null) ix.array = new Vector.<Number>(0, true);
+        }
 
         private function _buildOuter(city:City):void
         {

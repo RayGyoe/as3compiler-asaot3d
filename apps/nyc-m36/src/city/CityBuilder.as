@@ -1505,7 +1505,7 @@ package city
             for (j = 0; j < CityTextures.FACADE_STYLES; j++)
             {
                 var facadeMat:ShaderMaterial = NycFacadeMaterials.facadeStyleMaterial(j);
-                addChunks(root, geos[j], facadeMat, "buildings-gb" + j, true, true);
+                if (!CityB44.replacesLegacy) addChunks(root, geos[j], facadeMat, "buildings-gb" + j, true, true);
             }
 
             // Batch 43 replaces this legacy ground-floor strip with createStorefrontMaterial
@@ -1523,7 +1523,7 @@ package city
             escapeMaterial.color.setHex(0x3a3f46);
             escapeMaterial.roughness = 0.86;
             escapeMaterial.metalness = 0.0;
-            addChunks(root, escapeGeo, escapeMaterial, "fire-escapes", true, true);
+            if (!CityB44.replacesLegacy) addChunks(root, escapeGeo, escapeMaterial, "fire-escapes", true, true);
 
             var roofMaterial:MeshStandardMaterial = new MeshStandardMaterial();
             // 0x6f6b63 read as a black slab from the Empire State deck: a roof is
@@ -1540,7 +1540,7 @@ package city
             // island roofs; inner-island roof caps render procedural flatRoof()
             // (roofing felt rolls, tar laps, pond rings, patches) in G-buffer.
             _city.roofs = roofMaterial;
-            addChunks(root, roofGeo, NycFacadeMaterials.roofFlatMaterial(), "roofs-b41-flatroof", true, true);
+            if (!CityB44.replacesLegacy) addChunks(root, roofGeo, NycFacadeMaterials.roofFlatMaterial(), "roofs-b41-flatroof", true, true);
 
             // Bounds for the scene culling debug and the acceptance log.
             _city.wallTriangles = 0;
@@ -2354,7 +2354,8 @@ package city
                 }
             }
             lastStorefrontQuadCount = quads;
-            addChunks(root, shopGeo, NycFacadeMaterials.storefrontMaterial(), "storefronts-b43", false, true);
+            var b43ShopM:Material = NycFacadeMaterials.storefrontMaterial();
+            if (!CityB44.replacesLegacy) addChunks(root, shopGeo, b43ShopM, "storefronts-b43", false, true);
 
             // Awning instances (ref storefront-details.js awningGeometry + wallAnchor).
             var list:Array = NycRoofDetails.lastAwnings;

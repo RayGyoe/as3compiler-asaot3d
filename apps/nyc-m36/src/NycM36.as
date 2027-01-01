@@ -63,6 +63,7 @@ package
 {
     import flash.display.Bitmap;
     import flash.filesystem.File;
+    import flash.system.System;
     import flash.filesystem.FileMode;
     import flash.filesystem.FileStream;
     import flash.events.MouseEvent;
@@ -78,12 +79,15 @@ package
     import asaot.three.app.Stage3DApp;
     import asaot.three.cameras.PerspectiveCamera;
     import asaot.three.core.Box3;
+    import asaot.three.core.BufferAttribute;
+    import asaot.three.core.BufferGeometry;
     import asaot.three.core.Object3D;
     import asaot.three.geometries.SphereGeometry;
     import asaot.three.materials.MeshBasicMaterial;
     import asaot.three.math.Color;
     import asaot.three.math.Vector3;
     import asaot.three.objects.Mesh;
+    import asaot.three.objects.Group;
     import asaot.three.scenes.Scene;
     import asaot.three.textures.Texture;
 
@@ -106,6 +110,7 @@ package
     import flash.display3D.Context3DNative;
 import city.NycTables;
     import city.NycGroundTex;
+    import city.CityB44;
     import city.CityAudio;
     import city.CityTextures;
     import city.Controllers;
@@ -140,6 +145,13 @@ import city.NycTables;
 
         private var _data:CityData;
         private var _island:CityIsland;
+        private var _b44:CityB44 = null;
+        private var _b44RetireDone:Boolean = false;
+        private var _b44Started:Boolean = false;
+        private var _b44Mounted:Boolean = false;
+        private var _islandFinished:Boolean = false;
+        private var _b44Finalized:Boolean = false;
+        public var b44StatsPublic:Object = null;
         private var _islandLoadAt:int = 0;
         private var _city:City;
         private var _sky:SkyRig;
@@ -440,6 +452,7 @@ import city.NycTables;
                 }, function(errG:Error):void {
                     logLine("[NycGroundTex] FAILED: " + errG.message);
                 });
+                // startB44() deferred until island build finishes to avoid overlapping VA peaks.
             }
             if (nr != null)
             {
@@ -501,7 +514,111 @@ import city.NycTables;
             _islandLoadAt = getTimer();
             _island.load("app:/assets/nyc/island.bin",
                 function(isl:CityIsland):void { self.onIslandReady(isl); },
-                function(e:Object):void { self.logLine("NycM36 island error: " + e); });
+                function(e:Object):void {
+                    self.logLine("NycM36 island error: " + e);
+                    self._islandFinished = true;
+                    self.startB44();
+                    self.maybeFinalizeB44Scene();
+                });
+        }
+
+        private function startB44():void
+        {
+            var self:NycM36 = this;
+            if (_b44Started || _context == null) return;
+            _b44Started = true;
+            _b44 = new CityB44();
+            _b44.load(_context, function():void { self.retireForB44(); },
+                function(b:CityB44):void {
+                    _scene.add(b.root);
+                    _b44Mounted = true;
+                    b44StatsPublic = b.summary();
+                    logLine("[CityB44] mounted " + b.statsText);
+                    maybeFinalizeB44Scene();
+                }, function(errB:Error):void {
+                    logLine("[CityB44] FAILED: " + errB.message);
+                });
+        }
+
+        private function retireForB44():void
+        {
+            _b44RetireDone = true;
+            var prefixes:Array = ["buildings-gb", "roofs-b41-flatroof", "fire-escapes", "storefronts-b43",
+                "cornices-b41", "water-tower-legs-b41", "water-tower-barrels-b41", "water-tower-caps-b41",
+                "hvac-units-b41", "scaffold-sheds-b41", "island-water"];
+            var removed:int = 0;
+            if (_city != null && _city.root != null) removed = retireMatchingChildren(_city.root, prefixes);
+            var islK:int = _island != null ? _island.retireB44Layers() : 0;
+            System.gc();
+            var freedKeys:int = NycFacadeMaterials.releaseRetiredKeys(
+                ["roof.flat.v1", "stone.cornice.v1", "wt.barrel.v1", "wt.cap.v1", "wt.leg.v1", "hvac.detail.v1"]);
+            logLine("[CityB44] retired legacy meshes city=" + removed + " island=" + islK +
+                " freedProgramSlots=" + freedKeys + " facadePrograms=" + NycFacadeMaterials.programCount());
+            logB44RegisteredKeys();
+        }
+
+        private static function retireMatchingChildren(parent:Object3D, prefixes:Array):int
+        {
+            var count:int = 0;
+            for (var j:int = parent.children.length - 1; j >= 0; j--) {
+                var ch:Object3D = parent.children[j] as Object3D;
+                if (ch == null) continue;
+                var nm:String = ch.name != null ? ch.name : "";
+                var hit:Boolean = (nm == "landmarks" && ch is Group);
+                for (var p:int = 0; !hit && p < prefixes.length; p++) {
+                    if (nm.indexOf(String(prefixes[p])) == 0) { hit = true; break; }
+                }
+                if (hit) {
+                    ch.visible = false;
+                    clearRetiredSubtreeCpu(ch);
+                    parent.remove(ch);
+                    count++;
+                } else {
+                    count += retireMatchingChildren(ch, prefixes);
+                }
+            }
+            return count;
+        }
+
+        private static function clearRetiredSubtreeCpu(n:Object3D):void
+        {
+            if (n is Mesh) clearRetiredGeoCpu(n as Mesh);
+            for (var i:int = 0; i < n.children.length; i++) clearRetiredSubtreeCpu(n.children[i] as Object3D);
+        }
+
+        private static function logB44RegisteredKeys():void
+        {
+            trace("[CityB44] NycFacadeMaterials keys(" + NycFacadeMaterials.programCount() + "): " +
+                NycFacadeMaterials.registeredKeys().join(", "));
+        }
+
+        private static function clearRetiredGeoCpu(m:Mesh):void
+        {
+            var g:BufferGeometry = m.geometry;
+            if (g == null) return;
+            var names:Array = ["position", "normal", "uv", "color", "aBox", "aWall", "aShopWall", "aShop"];
+            for (var k:int = 0; k < names.length; k++) {
+                var a:BufferAttribute = g.getAttribute(names[k]) as BufferAttribute;
+                if (a != null) a.array = new Vector.<Number>(0, true);
+            }
+            var ix:BufferAttribute = g.getIndex() as BufferAttribute;
+            if (ix != null) ix.array = new Vector.<Number>(0, true);
+        }
+
+        private function maybeFinalizeB44Scene():void
+        {
+            if (_b44Finalized || !_b44Mounted || !_islandFinished) return;
+            _b44Finalized = true;
+            retireForB44();
+            if (_sunShadow != null) _sunShadow.invalidateShadowCasters();
+            System.gc();
+            b44StatsPublic = _b44.summary();
+            logLine("[CityB44] finalized scene+shadow programs=" + NycFacadeMaterials.programCount());
+        }
+
+        public function b44Info():Object
+        {
+            return _b44 != null ? _b44.summary() : null;
         }
 
         private function onIslandReady(isl:CityIsland):void
@@ -510,6 +627,11 @@ import city.NycTables;
             if (_city == null) return;
             var t0:int = getTimer();
             _island.build(_city);
+            if (_b44RetireDone) {
+                var postK:int = _island.retireB44Layers();
+                if (postK > 0) logLine("[CityB44] island post-ready retired=" + postK);
+                System.gc();
+            }
             var tBuild:int = getTimer() - t0;
             if (_island.root != null)
             {
@@ -522,6 +644,9 @@ import city.NycTables;
             logLine("NycM36 island: " + _island.stats()
                     + " native materials " + (_native != null ? _native.count : 0)
                     + " ms(load " + (getTimer() - _islandLoadAt) + ", build " + tBuild + ")");
+            _islandFinished = true;
+            startB44();
+            maybeFinalizeB44Scene();
         }
 
         // ------------------------------------------------------------------ clock
@@ -908,6 +1033,12 @@ import city.NycTables;
                 var il:Number = Math.sqrt(ifx * ifx + ifz * ifz);
                 if (il > 1e-6) { ifx /= il; ifz /= il; }
                 _island.update(ip.x, ip.z, ifx, ifz, _camera as PerspectiveCamera);
+            }
+            if (_b44 != null && _b44.ready)
+            {
+                var bp:Vector3 = _camera.position;
+                if (!_b44Started && _elapsed > 15.0) { _islandFinished = true; startB44(); }
+                _b44.update(_camera, (_abPose != null ? 0.0 : _elapsed), bp.x, bp.z);
             }
             if (_sound != null && _ctl != null && _cam != null)
             {
