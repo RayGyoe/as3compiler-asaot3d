@@ -94,6 +94,7 @@ package city
         public var streetLight:NycStreetLight = null;
         public var screenLight:NycScreenLight = null;
         public var tables:NycTables = null;
+        public var gbCustomMeshCount:int = 0;
                 public var skyEnabled:Boolean = true;
 
         private var _fwdLinMats:Dictionary = new Dictionary();
@@ -206,6 +207,7 @@ package city
             var lsCnt:int = 0;
             for (var lsKey:String in lightMat.samplers) lsCnt++;
             trace("[NycDeferred] batch40 lightMat sampler slots=" + lsCnt);
+            trace("[NycDeferred] batch41 custom G-buffer program cache active, templates=" + NycFacadeMaterials.programCount() + "/" + NycFacadeMaterials.MAX_PROGRAMS);
             sky = new NycSky(context, _n);
             post = new NycPost(renderer, context);
         }
@@ -312,7 +314,7 @@ package city
             }
             if (!_loggedStats) {
                 _loggedStats = true;
-                trace("[NycDeferred] first frame stats: size=" + width + "x" + height + " gbMeshes=" + gbMeshCount + " fwdMeshes=" + fwdMeshCount + " driver=" + _c.driverInfo);
+                trace("[NycDeferred] first frame stats: size=" + width + "x" + height + " gbMeshes=" + gbMeshCount + " gbCustom=" + gbCustomMeshCount + " fwdMeshes=" + fwdMeshCount + " driver=" + _c.driverInfo);
             }
 
             _c.setDepthTest(true, "lessEqual");
@@ -343,11 +345,21 @@ package city
             var nextModels:Dictionary = new Dictionary();
 
             var n:int = _gbList.length;
+            gbCustomMeshCount = 0;
             for (var i:int = 0; i < n; i++) {
                 var mesh:Mesh = _gbList[i] as Mesh;
                 var src:ShaderMaterial = mesh.material as ShaderMaterial;
                 var kind:int = instKindOf(mesh);
                 var gm:ShaderMaterial = _gbMats[kind] as ShaderMaterial;
+                if (src != null && src.name != null && src.name.indexOf("GbCustom_") == 0) {
+                    gm = src;
+                    fillCustomGbUniforms(gm, prevProjV, prevViewV, mesh, nextModels, camera, opts);
+                    _c.setCulling(AGALRenderer.cullingFor(src.side));
+                    _c.setDepthTest(true, "lessEqual");
+                    _nr.drawNative(mesh, gm);
+                    gbCustomMeshCount++;
+                    continue;
+                }
                 copyGbUniforms(src, gm);
                 fillGbVelocityUniforms(gm, prevProjV, prevViewV, curProjV, mesh, nextModels);
                 gm.uniforms["uForwardSurface"]["value"] = 0.0;
@@ -394,6 +406,36 @@ package city
             u["uPrevModel"]["value"] = pm != null ? pm : mesh.matrixWorld.elements;
             var curM:Vector.<Number> = copyVec16(mesh.matrixWorld.elements);
             nextModels[mesh] = curM;
+        }
+
+        // Batch 41: per-material custom G-buffer programs (NycFacadeMaterials).
+        // The shared template material IS drawn directly (one program per key);
+        // only frame/mesh state (velocity, camera pos, interior glow, noise table)
+        // is refreshed per draw so per-building look stays in vertex attributes.
+        private function fillCustomGbUniforms(gm:ShaderMaterial, prevProjV:Vector.<Number>, prevViewV:Vector.<Number>,
+                                             mesh:Mesh, nextModels:Dictionary, camera:Camera, opts:Object):void
+        {
+            var u:Object = gm.uniforms;
+            u["uPrevProj"]["value"] = prevProjV;
+            u["uPrevView"]["value"] = prevViewV;
+            var pm:Vector.<Number> = _gbPrevModel[mesh] as Vector.<Number>;
+            u["uPrevModel"]["value"] = pm != null ? pm : mesh.matrixWorld.elements;
+            nextModels[mesh] = copyVec16(mesh.matrixWorld.elements);
+            if (u["uCamPos"] != null && camera != null) {
+                var ce:Vector.<Number> = camera.matrixWorld.elements;
+                put3(u, "uCamPos", ce[12], ce[13], ce[14]);
+            }
+            var ls:Object = (opts != null && opts["lightState"] != null) ? opts["lightState"] : null;
+            if (ls == null) ls = LightPresets.presetState(0, null);
+            if (u["uInteriorGlow"] != null && ls != null && ls["interiorGlow"] !== undefined) {
+                u["uInteriorGlow"]["value"] = Number(ls["interiorGlow"]);
+            }
+            if (u["uRoadWetness"] != null && ls != null && ls["roadWetness"] !== undefined) {
+                u["uRoadWetness"]["value"] = Number(ls["roadWetness"]);
+            }
+            if (u["uNoise"] != null) {
+                u["uNoise"]["value"] = (tables != null && tables.noiseTable != null) ? tables.noiseTable : _dfgFallback;
+            }
         }
 
         private static function isForwardTraceSurface(mesh:Mesh, sm:ShaderMaterial):Boolean
@@ -943,9 +985,10 @@ package city
         {
             var sm:ShaderMaterial = mat as ShaderMaterial;
             if (sm == null || sm.uniforms == null) return false;
+            if (mat.transparent || !mat.depthWrite) return false;
+            if (sm.name != null && sm.name.indexOf("GbCustom_") == 0) return true;
             var u:Object = sm.uniforms;
             if (u["uRoughness"] == null || u["uHasMap"] == null || u["uColor"] == null) return false;
-            if (mat.transparent || !mat.depthWrite) return false;
             var mn:String = (mat.name != null) ? mat.name.toLowerCase() : "";
             if (isForwardName(mn)) return false;
             var meshN:String = (mesh.name != null) ? mesh.name.toLowerCase() : "";

@@ -1444,10 +1444,6 @@ package city
             // tile cannot fake, because it has to stick OUT of the wall. Same wall
             // walk as the storefront strip, a deterministic subset of the bays.
             var awningGeo:CityGeo = new CityGeo(58000);
-            // Rooftop water towers: the one silhouette that says "New York" from
-            // the air, and the cheapest one to fake (a tank + a conical lid + a
-            // dark leg band, six sides).
-            var towerGeo:CityGeo = new CityGeo(24000);
             // Fire escapes (README gap batch 7): thin iron balconies on a street-facing
             // wall of pre-war masonry buildings. One extra mesh, built once with the
             // city -- nothing per-frame.
@@ -1494,7 +1490,6 @@ package city
                     extrudeShell(geo, outer, City.SIDEWALK_Y, City.SIDEWALK_Y + height, periodU, periodV);
                     storeShell(storeGeo, awningGeo, outer, City.SIDEWALK_Y, height);
                     roofGeo.addRoofCap(outer, City.SIDEWALK_Y + height, CityTextures.ROOF_UV);
-                    maybeWaterTower(towerGeo, outer, height, i);
                     maybeFireEscape(escapeGeo, outer, City.SIDEWALK_Y, height, style, i);
 
                     var holes:Array = rings[1] as Array;
@@ -1509,162 +1504,12 @@ package city
             }
 
 
-            // ---- Rooftop details (batch 21): cornices, HVAC chillers, sidewalk
-            // sheds -- all instanced from one unit box each via iXform/iSize (D310).
-            var cornXf:Vector.<Number> = new Vector.<Number>();
-            var cornSz:Vector.<Number> = new Vector.<Number>();
-            var hvacXf:Vector.<Number> = new Vector.<Number>();
-            var hvacSz:Vector.<Number> = new Vector.<Number>();
-            var shedXf:Vector.<Number> = new Vector.<Number>();
-            var shedSz:Vector.<Number> = new Vector.<Number>();
-            var maxCorn:int = 7000;
-            var maxHvac:int = 1600;
-            var maxShed:int = 300;
+            // Batch 41: reference addBuildingDetails roof placement (128 m reserve grid +
+            // roofSpot polygon checks), 3-part 12-side cedar water towers, weathered
+            // stone cornices and fan/louver HVAC in G-buffer instanced draws.
+            var b41RoofStats:Object = NycRoofDetails.buildAndAdd(_data, root);
+            _city.drawMeshes += int(b41RoofStats["drawCalls"]);
 
-            var rd:int;
-            for (rd = 0; rd < n; rd++)
-            {
-                if (CityLandmarks.isReserved(_data.minX[rd], _data.minZ[rd],
-                                             _data.maxX[rd], _data.maxZ[rd])) continue;
-                var rb:Object = _data.buildings[rd];
-                var rh:Number = Number(rb["h"]);
-                if (rh < 6) continue;
-                var ryear:int = int(rb["y"]);
-                var rshells:Array = rb["s"] as Array;
-                var rring:Array = ccw((rshells[0] as Array)[0] as Array, true);
-                var rc:int = rring.length / 2;
-                if (rc < 3) continue;
-                var rminX:Number = Number.MAX_VALUE, rmaxX:Number = -Number.MAX_VALUE;
-                var rminZ:Number = Number.MAX_VALUE, rmaxZ:Number = -Number.MAX_VALUE;
-                var kk:int;
-                for (kk = 0; kk < rc; kk++)
-                {
-                    var qx:Number = Number(rring[kk * 2]);
-                    var qz:Number = Number(rring[kk * 2 + 1]);
-                    if (qx < rminX) rminX = qx;
-                    if (qx > rmaxX) rmaxX = qx;
-                    if (qz < rminZ) rminZ = qz;
-                    if (qz > rmaxZ) rmaxZ = qz;
-                }
-                var rcx:Number = (rminX + rmaxX) * 0.5;
-                var rcz:Number = (rminZ + rmaxZ) * 0.5;
-                style = facadeStyle(rcx, rcz, ryear);
-                var masonry:Boolean = style < 2;
-                var rrand:Function = roofRng(Math.round(rcx * 31 + rcz * 17));
-                rrand();                      // the tone draw facadeStyle consumed
-                var roofY:Number = City.SIDEWALK_Y + rh;
-                var rw:Number = rmaxX - rminX;
-                var rdp:Number = rmaxZ - rminZ;
-
-                // Cornices (masonry only): up to 16 roof edges of >= 4 m, a
-                // 0.55 x 0.65 m trim box hung 0.6*h under the roof line
-                // (reference addBuildingDetails cornices, MAX_CORNICES 7000).
-                var ce:int;
-                var done:int = 0;
-                if (masonry)
-                {
-                    for (ce = 0; ce < rc && done < 16; ce++)
-                    {
-                        if ((cornXf.length >> 2) >= maxCorn) break;
-                        var cj:int = (ce + 1) % rc;
-                        var cax:Number = Number(rring[ce * 2]);
-                        var caz:Number = Number(rring[ce * 2 + 1]);
-                        var cbx:Number = Number(rring[cj * 2]);
-                        var cbz:Number = Number(rring[cj * 2 + 1]);
-                        var cdx:Number = cbx - cax;
-                        var cdz:Number = cbz - caz;
-                        var clen:Number = Math.sqrt(cdx * cdx + cdz * cdz);
-                        if (clen < 4.0) continue;
-                        var cnx:Number = cdz / clen;
-                        var cnz:Number = -cdx / clen;
-                        _inst(cornXf, cornSz, (cax + cbx) * 0.5 - cnx * 0.1, roofY - 0.33,
-                              (caz + cbz) * 0.5 - cnz * 0.1, Math.atan2(-cnx, -cnz),
-                              clen - 0.1, 0.55, 0.65);
-                        done++;
-                    }
-                }
-
-                // HVAC chiller (reference: rand() < 0.35; w, d 2.4..5.0 m; h 2.4
-                // masonry / 3.4 glass), clamped inside the roof rectangle.
-                var hvW:Number = 2.4 + rrand() * 2.6;
-                var hvD:Number = 2.4 + rrand() * 2.6;
-                var hvRoll:Number = rrand();
-                if (hvRoll < 0.35 && (hvacXf.length >> 2) < maxHvac && rw >= hvW + 1.0 && rdp >= hvD + 1.0)
-                {
-                    var hvH:Number = masonry ? 2.4 : 3.4;
-                    var hxm:Number = hvW * 0.5 + 0.5;
-                    var hzm:Number = hvD * 0.5 + 0.5;
-                    var hxp:Number = Math.max(rminX + hxm, Math.min(rmaxX - hxm, rcx - rw * 0.14));
-                    var hzp:Number = Math.max(rminZ + hzm, Math.min(rmaxZ - hzm, rcz + rdp * 0.12));
-                    _inst(hvacXf, hvacSz, hxp, roofY + hvH * 0.5, hzp, 0, hvW, hvH, hvD);
-                }
-
-                // Sidewalk construction shed (reference: one per building with
-                // rand() < 0.06; 3.8 m deep, up to 8.5 m long, deck at 3.6 m).
-                if ((shedXf.length >> 2) < maxShed && rrand() < 0.06)
-                {
-                    var sbest:int = -1;
-                    var sbestLen:Number = 0;
-                    var sbestNx:Number = 0;
-                    var sbestNz:Number = 0;
-                    var se:int;
-                    for (se = 0; se < rc; se++)
-                    {
-                        var sj:int = (se + 1) % rc;
-                        var sax:Number = Number(rring[se * 2]);
-                        var saz:Number = Number(rring[se * 2 + 1]);
-                        var sbx:Number = Number(rring[sj * 2]);
-                        var sbz:Number = Number(rring[sj * 2 + 1]);
-                        var sdx:Number = sbx - sax;
-                        var sdz:Number = sbz - saz;
-                        var slen:Number = Math.sqrt(sdx * sdx + sdz * sdz);
-                        if (slen < 4.0 || slen <= sbestLen) continue;
-                        var snx:Number = sdz / slen;
-                        var snz:Number = -sdx / slen;
-                        // 2.6 m out from the wall must be open sidewalk.
-                        if (_data.blocked((sax + sbx) * 0.5 + snx * 2.6, (saz + sbz) * 0.5 + snz * 2.6, 0.4)) continue;
-                        sbest = se;
-                        sbestLen = slen;
-                        sbestNx = snx;
-                        sbestNz = snz;
-                    }
-                    if (sbest >= 0)
-                    {
-                        var ske:int = (sbest + 1) % rc;
-                        var smx:Number = (Number(rring[sbest * 2]) + Number(rring[ske * 2])) * 0.5;
-                        var smz:Number = (Number(rring[sbest * 2 + 1]) + Number(rring[ske * 2 + 1])) * 0.5;
-                        _inst(shedXf, shedSz, smx + sbestNx * 2.0, 3.82, smz + sbestNz * 2.0,
-                              Math.atan2(-sbestNx, -sbestNz), 3.8, 0.85, Math.min(8.5, sbestLen - 0.5));
-                    }
-                }
-            }
-
-            if (cornXf.length > 0)
-            {
-                var cornMat:MeshStandardMaterial = new MeshStandardMaterial();
-                cornMat.color.setHex(0xc8bca6);
-                cornMat.roughness = 0.78;
-                cornMat.metalness = 0.08;
-                _addInstanced(root, _unitBox(), cornMat, "cornices", cornXf, cornSz, true, true);
-            }
-            if (hvacXf.length > 0)
-            {
-                var hvacMat:MeshStandardMaterial = new MeshStandardMaterial();
-                hvacMat.color.setHex(0x7c848c);
-                hvacMat.roughness = 0.52;
-                hvacMat.metalness = 0.45;
-                _addInstanced(root, _unitBox(), hvacMat, "hvac-units", hvacXf, hvacSz, true, true);
-            }
-            if (shedXf.length > 0)
-            {
-                var shedMat:MeshStandardMaterial = new MeshStandardMaterial();
-                shedMat.color.setHex(0x214f37);
-                shedMat.roughness = 0.6;
-                shedMat.metalness = 0.25;
-                _addInstanced(root, _unitBox(), shedMat, "scaffold-sheds", shedXf, shedSz, true, true);
-            }
-            trace("[CityBuilder] roof details: " + (cornXf.length >> 2) + " cornices, "
-                  + (hvacXf.length >> 2) + " HVAC, " + (shedXf.length >> 2) + " scaffold sheds");
             trace("[CityBuilder] facades: " + styleCount[0] + "/" + styleCount[1] + "/"
                   + styleCount[2] + "/" + styleCount[3] + "/" + styleCount[4]
                   + " (limestone/brick/teal/bronze/silver)");
@@ -1718,14 +1563,6 @@ package city
             awningMaterial.metalness = 0.0;
             addChunks(root, awningGeo, awningMaterial, "awnings", true, true);
 
-            var towerMaterial:MeshStandardMaterial = new MeshStandardMaterial();
-            // Cedar tanks weather to a grey-brown; a bright tank would read as a
-            // vent box, which is exactly the thing this is meant to stop looking like.
-            towerMaterial.color.setHex(0x6d6152);
-            towerMaterial.roughness = 0.92;
-            towerMaterial.metalness = 0.0;
-            addChunks(root, towerGeo, towerMaterial, "water-towers", true, true);
-
             var escapeMaterial:MeshStandardMaterial = new MeshStandardMaterial();
             // Dark wrought iron, lifted off pure black so the sun still shapes it
             // (the glass-bucket lesson: a 0.05-albedo metal with no env probe reads
@@ -1746,8 +1583,11 @@ package city
             roofMaterial.color.setHex(0xffffff);
             roofMaterial.roughness = 0.95;
             roofMaterial.map = CityTextures.roof();
+            // _city.roofs stays the MeshStandardMaterial used by CityIsland's outer
+            // island roofs; inner-island roof caps render procedural flatRoof()
+            // (roofing felt rolls, tar laps, pond rings, patches) in G-buffer.
             _city.roofs = roofMaterial;
-            addChunks(root, roofGeo, roofMaterial, "roofs", true, true);
+            addChunks(root, roofGeo, NycFacadeMaterials.roofFlatMaterial(), "roofs-b41-flatroof", true, true);
 
             // Bounds for the scene culling debug and the acceptance log.
             _city.wallTriangles = 0;
@@ -1796,44 +1636,6 @@ package city
                 t = (t + CityBuilder.mulberryImul(t ^ (t >>> 7), 61 | t)) ^ t;
                 return ((t ^ (t >>> 14)) >>> 0) / 4294967296.0;
             };
-        }
-
-        // One water tower per eligible roof. Eligibility is deliberately narrow:
-        // only masonry-height buildings (a 300 m curtain-wall tower has plant rooms,
-        // not a cedar tank) with a roof wide enough that the tank is not hanging over
-        // the parapet, and only every fourth one so a block does not look combed.
-        private function maybeWaterTower(geo:CityGeo, ring:Array, height:Number, index:int):void
-        {
-            if (height < 18 || height > 145) return;
-            if ((index % 4) != 0) return;
-            var n:int = ring.length / 2;
-            if (n < 3) return;
-            var minX:Number = Number.MAX_VALUE, maxX:Number = -Number.MAX_VALUE;
-            var minZ:Number = Number.MAX_VALUE, maxZ:Number = -Number.MAX_VALUE;
-            var i:int;
-            for (i = 0; i < n; i++)
-            {
-                var px:Number = Number(ring[i * 2]);
-                var pz:Number = Number(ring[i * 2 + 1]);
-                if (px < minX) minX = px;
-                if (px > maxX) maxX = px;
-                if (pz < minZ) minZ = pz;
-                if (pz > maxZ) maxZ = pz;
-            }
-            var sx:Number = maxX - minX;
-            var sz:Number = maxZ - minZ;
-            if (sx < 11 || sz < 11) return;
-            var cx:Number = (minX + maxX) * 0.5;
-            var cz:Number = (minZ + maxZ) * 0.5;
-            // Nudged off-centre, like a real one squatting on the rear of the roof.
-            cx += sx * 0.18;
-            cz -= sz * 0.14;
-            var roofY:Number = City.SIDEWALK_Y + height;
-            var radius:Number = 2.4 + ((index % 3) * 0.35);
-            // Frame: a dark stand the tank sits on, so it does not grow out of the roof.
-            geo.addPrism(cx, cz, roofY, roofY + 3.2, radius * 0.62, 6);
-            geo.addPrism(cx, cz, roofY + 3.2, roofY + 8.0, radius, 6);
-            geo.addCone(cx, cz, roofY + 8.0, roofY + 9.9, radius * 1.06, 6);
         }
 
         // Fire escape: a stack of iron landings on a STREET-FACING wall of a
