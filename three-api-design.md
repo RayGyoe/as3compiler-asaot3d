@@ -411,7 +411,7 @@ bufferViews → accessors → primitives → meshes → nodes → scene），不
 - 压缩扩展：`KHR_draco_mesh_compression`、`EXT_meshopt_compression`、`KHR_texture_basisu`、`EXT_texture_webp`/`avif`。
 - 动画/蒙皮/形变：`skins`、`animations`、morph targets（`JOINTS_0`/`WEIGHTS_0` 直接跳过）。
 - ~~贴图槽缺口：`emissiveTexture`、`occlusionTexture`~~ → **已补齐**（M8 后续，见 §13.1）。
-- ~~`KHR_texture_transform`~~ → **已补齐**（L3/D166，§31.8）；`KHR_materials_*`（clearcoat/transmission/ior/…）、`EXT_mesh_gpu_instancing` 仍不落。
+- ~~`KHR_texture_transform`~~ → **已补齐**（L3/D166，§31.8）；~~`KHR_materials_emissive_strength`~~ → **已补齐**（`GLTFLoader.as` emissive 段：`emissiveStrength` → `material.emissiveIntensity`，§28.3）；`KHR_materials_*`（clearcoat/transmission/ior/…，emissive_strength 除外）、`EXT_mesh_gpu_instancing` 仍不落。
 - 透明：`alphaMode` 的 `transparent`/`opacity`/`depthWrite` 已按 API 形状写入材质，但 seam 的标准程序
   尚未做 alpha test/混合 pass，因此 **BLEND/MASK 的视觉结果与 OPAQUE 相同**（诚实声明，不静默）。
   - **订正（M10，§15.2）**：AGAL 标准程序此后已落透明 pass（`AGALRenderer.as:822-827` / `:889-897`）与 `alphaTest`
@@ -2642,7 +2642,7 @@ AIR：`./apps/panel-m24/build.sh air` 编译 196,498 B，`adl` 起窗 `Stage3DAp
 | `scene.backgroundBlurriness` | ❌ | 中：背景抢焦点 |
 | `ACESFilmicToneMapping` | ✅ M10 | — |
 | `envMapIntensity` 逐材质 | ✅ M9 | — |
-| `KHR_materials_emissive_strength` | ❌ | DamagedHelmet 的发光标牌差一点 |
+| `KHR_materials_emissive_strength` | ✅ 本轮已实现（`GLTFLoader.as` emissive 段：`emissiveStrength` → `material.emissiveIntensity`；探针 `gltf-smoke-m8` 新增 6 断言 PASS） | — |
 | `KHR_materials_clearcoat` / `transmission` / `sheen` / `iridescence` / `volume` / `specular` | ❌ | 只有带这些扩展的模型才看得出 |
 | Draco / meshopt / basisu 压缩 | ❌（已登记） | 只影响能否加载，不影响观感 |
 | `Box3.setFromObject` + `fitCameraToSelection` | ✅ `Box3.setFromObject/getSize/getCenter` | 我们的 demo 可以照抄这段 |
@@ -5164,7 +5164,7 @@ CSM；`colorWrite` / `stencilWrite` / `polygonOffset` / `alphaToCoverage` / `dep
 各向异性过滤、`MirroredRepeatWrapping` 退化（Stage3D 无状态，§22.8）；多 UV 集（§23.8）；线框 / 加色 pass 的雾（§25.9）；
 GPU 蒙皮 / GPU morph（§17.8，需相对常量寻址或 float 纹理，本后端没有）；hover 高亮与 `InstancedMesh/SkinnedMesh` 的 `raycast`（§19.7）；
 PMREM 语义的 CubeUV mip 链 / 真 LOD / 并行烘焙（§35.8：`PrefilterJob` 只分帧，128 px 单线程 4–17 ms）。
-加载器：Draco / meshopt / basisu / EXT_texture_webp / `EXT_mesh_gpu_instancing` / `KHR_materials_*`（§13）；`manager.abortController`（§31.7）；
+加载器：Draco / meshopt / basisu / EXT_texture_webp / `EXT_mesh_gpu_instancing` / `KHR_materials_*`（§13；`KHR_materials_emissive_strength` 已完成）；`manager.abortController`（§31.7）；
 动画：`AdditiveAnimationBlendMode` / `warp` / `halt` / `Composite` / `uncache*`（§17.8）。
 
 **建议顺序**：① §45.2 kit 实例化公共 API（**已完成**，§46）→ ② §45.3 色调映射族（AGAL + native 共享片段）→
