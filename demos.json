@@ -1,5 +1,5 @@
 {
-  "generated": "2026-12-31T02:30:40.399Z",
+  "generated": "2027-01-02T16:31:01.190Z",
   "font": "fonts/Arial.ttf",
   "groups": [
     {
@@ -529,16 +529,16 @@
       "group": "showcase",
       "blurb": "外滩·陆家嘴·豫园·外白渡桥·武康路｜Blender 15 地标建模 + 49k OSM 建筑｜灯光秀+500 无人机编队、游船轮渡+船笛、平流雾穿云与黄梅雨夜、行人/驾车/单车/直升机/游船 5 模式与中文面板小地图（纯原生着色器直通）",
       "status": "ok",
-      "bytes": 27944482,
-      "ms": 59511,
-      "assets": 2,
+      "bytes": 29108636,
+      "ms": 65098,
+      "assets": 3,
       "files": [
         "index.data",
         "index.html",
         "index.js",
         "index.wasm"
       ],
-      "wallMs": 59550
+      "wallMs": 65145
     },
     {
       "dir": "endtime-m37",
