@@ -51,6 +51,7 @@
 //   L                 toggle window glow + street lights
 //   G                 toggle the sun shadow cascade (CityShadow R32F map)
 //   R                 toggle the planar road reflection
+//   F8                toggle batch-36 deferred rendering (default on)
 //   T                 cycle the tone-mapping operator (ACES / AgX / Neutral / ...)
 //   S                 ambience alias (batch 13 made S the drive brake; kept)
 //   Shift+1..9        teleport to the 9 reference TELEPORT_LOCATIONS
@@ -62,6 +63,7 @@ package
 {
     import flash.display.Bitmap;
     import flash.filesystem.File;
+    import flash.system.System;
     import flash.filesystem.FileMode;
     import flash.filesystem.FileStream;
     import flash.events.MouseEvent;
@@ -77,12 +79,15 @@ package
     import asaot.three.app.Stage3DApp;
     import asaot.three.cameras.PerspectiveCamera;
     import asaot.three.core.Box3;
+    import asaot.three.core.BufferAttribute;
+    import asaot.three.core.BufferGeometry;
     import asaot.three.core.Object3D;
     import asaot.three.geometries.SphereGeometry;
     import asaot.three.materials.MeshBasicMaterial;
     import asaot.three.math.Color;
     import asaot.three.math.Vector3;
     import asaot.three.objects.Mesh;
+    import asaot.three.objects.Group;
     import asaot.three.scenes.Scene;
     import asaot.three.textures.Texture;
 
@@ -101,6 +106,12 @@ package
     import city.CityProbe;
     import city.CityReflection;
     import city.CityShadow;
+    import city.NycDeferred;
+    import flash.display3D.Context3DNative;
+import city.NycTables;
+    import city.NycGroundTex;
+    import city.CityB44;
+    import city.CityTrees;
     import city.CityAudio;
     import city.CityTextures;
     import city.Controllers;
@@ -135,6 +146,16 @@ package
 
         private var _data:CityData;
         private var _island:CityIsland;
+        private var _b44:CityB44 = null;
+        private var _trees:CityTrees = null;
+        private var _treesStarted:Boolean = false;
+        public var treesMounted:Boolean = false;
+        private var _b44RetireDone:Boolean = false;
+        private var _b44Started:Boolean = false;
+        private var _b44Mounted:Boolean = false;
+        private var _islandFinished:Boolean = false;
+        private var _b44Finalized:Boolean = false;
+        public var b44StatsPublic:Object = null;
         private var _islandLoadAt:int = 0;
         private var _city:City;
         private var _sky:SkyRig;
@@ -152,12 +173,15 @@ package
         // to the scene. sun.castShadow stays FALSE so AGALRenderer's own shadow
         // prepass (broken on D3D12) never runs; this pass owns the map instead.
         private var _shadow:CityShadow = null;
-        private var _shadowsOn:Boolean = false;
+        private var _sunShadow:NycSunShadow = null;
+        private var _shadowsOn:Boolean = true;
         private var _appliedShadowIntensity:Number = -1;
         // The wet road's planar reflection (CityReflection): a mirror-camera pass
         // into a half-res colour target the asphalt samples in screen space. R toggles.
         private var _reflection:CityReflection = null;
         private var _reflectionOn:Boolean = true;
+        private var _planarMirrorForce:Boolean = false;
+        private var _planarMirrorOff:Boolean = false;
         // Curtain-wall reflection probe (CityProbe): four 256 px faces around an
         // anchor near the camera, re-rendered only when the anchor moves > 45 m or
         // the sky changed by > 0.5 h. The glass bucket samples them along
@@ -233,6 +257,18 @@ package
         private var _lightTo:Object = null;
         private var _lightT:Number = 1;
         private var _lightDur:Number = 2.0;
+        // Batch 36: P1 deferred pipeline (6-MRT G-buffer + samples<=1 lighting +
+        // shared-depth Forward). Default ON once NycTables (PMREM + DFG) is loaded;
+        // F8 toggles live; NycM36Ab.json "deferred":false disables.
+        private var _deferred:NycDeferred = null;
+        private var _tables:NycTables = null;
+        private var _pmremFromIdx:int = 0;
+        private var _pmremToIdx:int = 0;
+        private var _pmremT:Number = 1;
+        private var _pmremDur:Number = 1;
+        private var _tablesReady:Boolean = false;
+        private var _deferredF8Down:Boolean = false;
+        public var deferredEnabled:Boolean = true;
 
 
 
@@ -373,8 +409,55 @@ package
             // The shadow pass draws casters through the native renderer and binds
             // its own render target, so it needs both handles. Created once.
             var nr:NativeShaderRenderer = renderer as NativeShaderRenderer;
-            if (nr != null) _shadow = new CityShadow(nr, _context);
+            if (nr != null) { _shadow = new CityShadow(nr, _context); _sunShadow = new NycSunShadow(nr, _context); }
             if (nr != null) _reflection = new CityReflection(nr, _context);
+            if (nr != null)
+            {
+                try
+                {
+                    _deferred = new NycDeferred(nr, _context);
+                    var isWebSL:Boolean = _context != null && _context.driverInfo != null && _context.driverInfo.toLowerCase().indexOf("webgl") >= 0;
+                    var slBase:String = isWebSL ? "./assets/nyc/v2/" : ("file:///" + File.applicationDirectory.resolvePath("assets/nyc/v2").nativePath.replace(/\\/g, "/") + "/");
+                    _deferred.loadScreenLight(slBase, function(sl:Object):void {
+                        logLine("[NycScreenLight] ready after loadScreenLight"); }, function(msg:String):void {
+                        logLine("[NycScreenLight] load failed: " + msg); });
+                    var isWebB:Boolean = _context != null && _context.driverInfo != null
+                        && _context.driverInfo.toLowerCase().indexOf("webgl") >= 0;
+                    var tabBase:String = isWebB ? "./assets/nyc/v2/" : ("file:///" + File.applicationDirectory.resolvePath("assets/nyc/v2").nativePath.replace(/\\/g, "/"));
+                    trace("[NycDeferred] init on context=" + (_context.driverInfo || "?") + " base=" + tabBase);
+                    _tables = NycTables.loadFromBase(_context, tabBase, function(inst:NycTables):void
+                    {
+                        _tablesReady = true;
+                        if (_sunShadow != null && _tables != null) _sunShadow.bindHeightMap(_tables);
+                        if (_deferred != null) _deferred.tables = _tables;
+                        logLine("[NycDeferred] NycTables ready: PMREM + DFG + heightmap loaded from " + tabBase);
+                        if (_deferred != null && _deferred.post != null)
+                            _deferred.post.applyPreset(_lightPreset >= 0 ? _lightPreset : 0);
+                        NycTables.loadPresetEnvs(Context3DNative.fromContext(_context), tabBase, inst, function(inst2:NycTables):void {
+                            logLine("[NycDeferred] preset PMREM atlases (midday/twilight/midnight) ready");
+                        }, function(err2:Error):void {
+                            logLine("[NycDeferred] preset PMREM load failed (golden fallback): " + err2.message);
+                        });
+                    }, function(err:Error):void
+                    {
+                        logLine("[NycDeferred] NycTables load FAILED: " + err.message);
+                    }, true);
+                }
+                catch (eDef:Error)
+                {
+                    trace("[NycDeferred] init EXCEPTION: " + eDef.message);
+                    _deferred = null;
+                }
+            }
+            // Batch 43: offline ground / storefront / signage texture pack upload.
+            if (_context != null) {
+                NycGroundTex.load(_context, function():void {
+                    logLine("[NycGroundTex] b43 textures ready");
+                }, function(errG:Error):void {
+                    logLine("[NycGroundTex] FAILED: " + errG.message);
+                });
+                // startB44() deferred until island build finishes to avoid overlapping VA peaks.
+            }
             if (nr != null)
             {
                 _probe = new CityProbe(nr, _context);
@@ -435,7 +518,130 @@ package
             _islandLoadAt = getTimer();
             _island.load("app:/assets/nyc/island.bin",
                 function(isl:CityIsland):void { self.onIslandReady(isl); },
-                function(e:Object):void { self.logLine("NycM36 island error: " + e); });
+                function(e:Object):void {
+                    self.logLine("NycM36 island error: " + e);
+                    self._islandFinished = true;
+                    self.startB44();
+                    self.maybeFinalizeB44Scene();
+                });
+        }
+
+        private function startB44():void
+        {
+            var self:NycM36 = this;
+            if (_b44Started || _context == null) return;
+            _b44Started = true;
+            _b44 = new CityB44();
+            _b44.load(_context, function():void { self.retireForB44(); },
+                function(b:CityB44):void {
+                    _scene.add(b.root);
+                    _b44Mounted = true;
+                    b44StatsPublic = b.summary();
+                    logLine("[CityB44] mounted " + b.statsText);
+                    maybeFinalizeB44Scene();
+                }, function(errB:Error):void {
+                    logLine("[CityB44] FAILED: " + errB.message);
+                });
+        }
+
+        private function retireForB44():void
+        {
+            _b44RetireDone = true;
+            var prefixes:Array = ["buildings-gb", "roofs-b41-flatroof", "fire-escapes", "storefronts-b43",
+                "cornices-b41", "water-tower-legs-b41", "water-tower-barrels-b41", "water-tower-caps-b41",
+                "hvac-units-b41", "scaffold-sheds-b41", "island-water"];
+            var removed:int = 0;
+            if (_city != null && _city.root != null) removed = retireMatchingChildren(_city.root, prefixes);
+            var islK:int = _island != null ? _island.retireB44Layers() : 0;
+            System.gc();
+            var freedKeys:int = NycFacadeMaterials.releaseRetiredKeys(
+                ["roof.flat.v1", "stone.cornice.v1", "wt.barrel.v1", "wt.cap.v1", "wt.leg.v1", "hvac.detail.v1"]);
+            logLine("[CityB44] retired legacy meshes city=" + removed + " island=" + islK +
+                " freedProgramSlots=" + freedKeys + " facadePrograms=" + NycFacadeMaterials.programCount());
+            logB44RegisteredKeys();
+        }
+
+        private static function retireMatchingChildren(parent:Object3D, prefixes:Array):int
+        {
+            var count:int = 0;
+            for (var j:int = parent.children.length - 1; j >= 0; j--) {
+                var ch:Object3D = parent.children[j] as Object3D;
+                if (ch == null) continue;
+                var nm:String = ch.name != null ? ch.name : "";
+                var hit:Boolean = (nm == "landmarks" && ch is Group);
+                for (var p:int = 0; !hit && p < prefixes.length; p++) {
+                    if (nm.indexOf(String(prefixes[p])) == 0) { hit = true; break; }
+                }
+                if (hit) {
+                    ch.visible = false;
+                    clearRetiredSubtreeCpu(ch);
+                    parent.remove(ch);
+                    count++;
+                } else {
+                    count += retireMatchingChildren(ch, prefixes);
+                }
+            }
+            return count;
+        }
+
+        private static function clearRetiredSubtreeCpu(n:Object3D):void
+        {
+            if (n is Mesh) clearRetiredGeoCpu(n as Mesh);
+            for (var i:int = 0; i < n.children.length; i++) clearRetiredSubtreeCpu(n.children[i] as Object3D);
+        }
+
+        private static function logB44RegisteredKeys():void
+        {
+            trace("[CityB44] NycFacadeMaterials keys(" + NycFacadeMaterials.programCount() + "): " +
+                NycFacadeMaterials.registeredKeys().join(", "));
+        }
+
+        private static function clearRetiredGeoCpu(m:Mesh):void
+        {
+            var g:BufferGeometry = m.geometry;
+            if (g == null) return;
+            var names:Array = ["position", "normal", "uv", "color", "aBox", "aWall", "aShopWall", "aShop"];
+            for (var k:int = 0; k < names.length; k++) {
+                var a:BufferAttribute = g.getAttribute(names[k]) as BufferAttribute;
+                if (a != null) a.array = new Vector.<Number>(0, true);
+            }
+            var ix:BufferAttribute = g.getIndex() as BufferAttribute;
+            if (ix != null) ix.array = new Vector.<Number>(0, true);
+        }
+
+        private function maybeFinalizeB44Scene():void
+        {
+            if (_b44Finalized || !_b44Mounted || !_islandFinished) return;
+            _b44Finalized = true;
+            retireForB44();
+            if (_sunShadow != null) _sunShadow.invalidateShadowCasters();
+            System.gc();
+            b44StatsPublic = _b44.summary();
+            logLine("[CityB44] finalized scene+shadow programs=" + NycFacadeMaterials.programCount());
+            startTrees();
+        }
+
+        private function startTrees():void
+        {
+            if (_treesStarted || _context == null) return;
+            _treesStarted = true;
+            var self:NycM36 = this;
+            _trees = new CityTrees();
+            _trees.load(_context, _sunShadow, function(t:CityTrees):void {
+                _scene.add(t.root);
+                treesMounted = true;
+                if (_sunShadow != null) _sunShadow.invalidateShadowCasters();
+                System.gc();
+                logLine("[CityTrees] mounted " + t.statsText);
+                logLine("[CityTrees] finalized");
+            }, function(errT:Error):void {
+                logLine("[CityTrees] FAILED: " + errT.message);
+            });
+        }
+        
+        public function b44Info():Object
+        {
+            return _b44 != null ? _b44.summary() : null;
         }
 
         private function onIslandReady(isl:CityIsland):void
@@ -444,6 +650,11 @@ package
             if (_city == null) return;
             var t0:int = getTimer();
             _island.build(_city);
+            if (_b44RetireDone) {
+                var postK:int = _island.retireB44Layers();
+                if (postK > 0) logLine("[CityB44] island post-ready retired=" + postK);
+                System.gc();
+            }
             var tBuild:int = getTimer() - t0;
             if (_island.root != null)
             {
@@ -456,6 +667,9 @@ package
             logLine("NycM36 island: " + _island.stats()
                     + " native materials " + (_native != null ? _native.count : 0)
                     + " ms(load " + (getTimer() - _islandLoadAt) + ", build " + tBuild + ")");
+            _islandFinished = true;
+            startB44();
+            maybeFinalizeB44Scene();
         }
 
         // ------------------------------------------------------------------ clock
@@ -517,6 +731,23 @@ package
         private function startLightPreset(id:int, seconds:Number):void
         {
             var target:Object = LightPresets.presetState(id, null);
+            if (_deferred != null && _deferred.post != null) {
+                if (seconds > 0) {
+                    _deferred.post.transitionTo(id, seconds);
+                } else {
+                    _deferred.post.applyPreset(id);
+                }
+            }
+            if (_lightPreset < 0 || !(seconds > 0)) {
+                _pmremFromIdx = id;
+                _pmremToIdx = id;
+                _pmremT = 1;
+            } else {
+                _pmremFromIdx = _pmremToIdx;
+                _pmremToIdx = id;
+                _pmremT = 0;
+                _pmremDur = seconds;
+            }
             _lightPreset = id;
             if (_lightCur == null || !(seconds > 0))
             {
@@ -826,6 +1057,18 @@ package
                 if (il > 1e-6) { ifx /= il; ifz /= il; }
                 _island.update(ip.x, ip.z, ifx, ifz, _camera as PerspectiveCamera);
             }
+            if (_b44 != null && _b44.ready)
+            {
+                var bp:Vector3 = _camera.position;
+                if (!_b44Started && _elapsed > 15.0) { _islandFinished = true; startB44(); }
+                _b44.update(_camera, (_abPose != null ? 0.0 : _elapsed), bp.x, bp.z);
+            }
+            if (_trees != null && _trees.isReady)
+            {
+                var tvp:Vector3 = _camera.position;
+                var tls:Object = (_lightCur != null) ? _lightCur : LightPresets.presetState(0, null);
+                _trees.update(tvp.x, tvp.y, tvp.z, (_abPose != null ? 0.0 : _elapsed), false, tls);
+            }
             if (_sound != null && _ctl != null && _cam != null)
             {
                 var acp:Vector3 = _camera.position;
@@ -868,7 +1111,20 @@ package
             if (_native != null)
             {
                 _native.envMap = _sky.skyTexture;
-                if (_shadow != null)
+                if (_sunShadow != null)
+                {
+                    if (_tablesReady && _tables != null) _sunShadow.bindHeightMap(_tables);
+                    _sunShadow.shadowIntensity = (_sky != null && _sky.sun != null) ? _sky.sun.shadow.intensity : 1.0;
+                    var shLs:Object = (_lightCur != null) ? _lightCur : LightPresets.presetState(0, null);
+                    _sunShadow.render(_scene, _camera, shLs, _shadowsOn);
+                    _native.shadowMap = _sunShadow.map0;
+                    _native.shadowMatrix = _sunShadow.cascadeMatrix(0);
+                    _native.shadowOn = false;
+                    _native.shadowNormalBias = _sunShadow.normalBias;
+                    _native.shadowIntensity = _sunShadow.shadowIntensity;
+                    _native.shadowTexel = _sunShadow.texel;
+                }
+                else if (_shadow != null)
                 {
                     _shadow.render(_scene, _sky.sun, _shadowsOn);
                     _native.shadowMap = _shadow.map;
@@ -905,8 +1161,68 @@ package
                 }
                 _native.sync(_sky, renderer.toneMappingExposure);
                 if (_reflection != null)
-                    _reflection.render(_scene, _camera, _native, _reflectionOn,
+                {
+                    var roadSsr:Boolean = _deferred != null && deferredEnabled && _tablesReady
+                        && _deferred.reflections != null && _deferred.reflections.ready
+                        && _deferred.reflectionsEnabled && _deferred.ssrEnabled && !_planarMirrorForce;
+                    _reflection.render(_scene, _camera, _native, _reflectionOn && !roadSsr && !_planarMirrorOff,
                                        stage.stageWidth, stage.stageHeight);
+                }
+            }
+            if (_deferred != null && deferredEnabled && _tablesReady)
+            {
+                if (!_ownsFrame) logLine("[NycDeferred] ACTIVE: 6-MRT G-buffer + samples<=1 lighting + shared depth Forward");
+                _ownsFrame = true;
+                var dls:Object = (_lightCur != null) ? _lightCur : LightPresets.presetState(0, null);
+                var dtm:int = (_native != null && _native.materials.length > 0) ? int(_native.materials[0].uniforms["uToneMode"].value) : 4;
+                if (_pmremT < 1) {
+                    _pmremT += dt / Math.max(0.001, _pmremDur);
+                    if (_pmremT > 1) _pmremT = 1;
+                }
+                var pIdxA:int = _pmremT >= 1 ? _pmremToIdx : _pmremFromIdx;
+                var pmA:Object = (_tables != null) ? _tables.presetAtlas(pIdxA) : null;
+                var pmB:Object = (_tables != null) ? _tables.presetAtlas(_pmremToIdx) : null;
+                var pmBlend:Number = _pmremT >= 1 ? 0.0 : (_pmremT * _pmremT * (3.0 - 2.0 * _pmremT));
+                var dOpts:Object = {
+                    lightState: dls,
+                    envAtlas: pmA,
+                    envAtlasA: pmA,
+                    envAtlasB: pmB,
+                    envBlend: pmBlend,
+                    dfgLut: (_tables != null) ? _tables.dfgLut : null,
+                    shadowMap: (_shadow != null) ? _shadow.map : null,
+                    shadowOn: (_shadowsOn && _sunShadow != null && _sunShadow.ready),
+                    sunShadow: _sunShadow,
+                    shadowMatrix: (_shadow != null) ? _shadow.matrix : null,
+                    shadowBias: (_sky != null && _sky.sun != null) ? _sky.sun.shadow.bias : 0,
+                    shadowNormalBias: (_sky != null && _sky.sun != null) ? _sky.sun.shadow.normalBias : 0,
+                    shadowIntensity: (_sky != null && _sky.sun != null) ? _sky.sun.shadow.intensity : 1,
+                    shadowTexel: (_shadow != null) ? _shadow.texel : (1.0 / 2048),
+                    tables: _tables,
+                    dt: dt,
+                    time: (_abPose != null ? 0.0 : _elapsed),
+                    backW: stage.stageWidth,
+                    backH: stage.stageHeight
+                };
+                var domeVis:Boolean = true;
+                if (_sky != null && _sky.dome != null) { domeVis = _sky.dome.visible; _sky.dome.visible = false; }
+                try
+                {
+                    _deferred.render(_scene, _camera, dOpts);
+                    if (_sky != null && _sky.dome != null) _sky.dome.visible = domeVis;
+                }
+                catch (eDr:Error)
+                {
+                    if (_sky != null && _sky.dome != null) _sky.dome.visible = domeVis;
+                    trace("[NycDeferred] render EXCEPTION: " + eDr.message);
+                    _deferred = null;
+                    deferredEnabled = false;
+                    _ownsFrame = false;
+                }
+            }
+            else
+            {
+                _ownsFrame = false;
             }
         }
 
@@ -924,6 +1240,8 @@ package
                 var txt:String = fs.readUTFBytes(f.size);
                 fs.close();
                 var spec:Object = JSON.parse(txt);
+                if (spec != null && spec["deferred"] === false) deferredEnabled = false;
+                if (spec != null && spec["shadows"] !== undefined) _shadowsOn = Boolean(spec["shadows"]);
                 if (spec != null && spec["pos"] != null && spec["lookPos"] != null)
                 {
                     _abPose = spec;
@@ -976,6 +1294,22 @@ package
                 _abChromeDone = true;
                 if (_hudShown) toggleHud();
             }
+            if (_sunShadow != null)
+            {
+                if (_abPose["csm"] !== undefined) _sunShadow.csmActive = Boolean(_abPose["csm"]);
+                if (_abPose["shade"] !== undefined) _sunShadow.shadeActive = Boolean(_abPose["shade"]);
+                if (_abPose["proxyCasters"] !== undefined) _sunShadow.drawProxies = Boolean(_abPose["proxyCasters"]);
+                if (_abPose["directCasters"] !== undefined) _sunShadow.drawDirect = Boolean(_abPose["directCasters"]);
+            }
+            if (_deferred != null)
+            {
+                if (_abPose["ao"] !== undefined) _deferred.aoEnabled = Boolean(_abPose["ao"]);
+                if (_abPose["streetLight"] !== undefined) _deferred.streetLightEnabled = Boolean(_abPose["streetLight"]);
+                if (_abPose["screenLight"] !== undefined) _deferred.screenLightEnabled = Boolean(_abPose["screenLight"]);
+                if (_abPose["reflections"] !== undefined) _deferred.reflectionsEnabled = Boolean(_abPose["reflections"]);
+                if (_abPose["ssr"] !== undefined) _deferred.ssrEnabled = Boolean(_abPose["ssr"]);
+                if (_abPose["planarMirror"] !== undefined) { _planarMirrorForce = _abPose["planarMirror"] === true; _planarMirrorOff = _abPose["planarMirror"] === false; }
+            }
             if (_abPose["dynamic"] === false)
             {
                 if (_traffic != null && _traffic.root != null) _traffic.root.visible = false;
@@ -987,6 +1321,13 @@ package
         private function handleKeys():void
         {
             if (keys == null) return;
+            var f8Down:Boolean = keys.isDown(Keyboard.F8);
+            if (f8Down && !_deferredF8Down)
+            {
+                deferredEnabled = !deferredEnabled;
+                logLine("[NycDeferred] deferredEnabled=" + deferredEnabled);
+            }
+            _deferredF8Down = f8Down;
             // Batch 25: the reference main.js key map (main.js:590-636).
             // 1-4 modes, 5-0 cameras, V cycle camera (Shift+V back), H hud,
             // N sound, B honk (batch 27), M map; ours on top: [ ] hour, P light

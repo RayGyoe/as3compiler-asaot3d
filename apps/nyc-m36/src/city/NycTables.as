@@ -34,6 +34,11 @@ package city
         public var dfgLut:Texture;
         public var pmremSynth:Texture;
         public var pmremGolden:Texture;
+        // Batch 37: optional preset PMREM atlases for midday/twilight/midnight, loaded
+        // in background after loadFromBase completes (golden is already resident).
+        public var pmremMidday:Texture;
+        public var pmremTwilight:Texture;
+        public var pmremMidnight:Texture;
 
         public var hmW:int = 0;
         public var hmH:int = 0;
@@ -112,6 +117,70 @@ package city
         }
 
         // Each request owns its own helper method scope, so listeners never share loop vars.
+        public function presetAtlas(idx:int):Texture
+        {
+            if (idx == 1 && pmremMidday != null) return pmremMidday;
+            if (idx == 2 && pmremTwilight != null) return pmremTwilight;
+            if (idx == 3 && pmremMidnight != null) return pmremMidnight;
+            return pmremGolden;
+        }
+
+        // Non-blocking extension of batch 35's loader: adds the 3 remaining preset
+        // PMREM atlases without changing loadFromBase's contract or probe counts.
+        public static function loadPresetEnvs(c3n:Context3DNative, baseUrl:String, inst:NycTables, onReady:Function, onError:Function):void
+        {
+            if (baseUrl.length == 0 || baseUrl.charAt(baseUrl.length - 1) != "/") baseUrl += "/";
+            var rels:Array = [
+                "env/ibl-midday.rgba16f.z",
+                "env/ibl-twilight.rgba16f.z",
+                "env/ibl-midnight.rgba16f.z"
+            ];
+            var payloads:Array = new Array(rels.length);
+            var state:Array = [0, false];
+
+            function fail(msg:String):void
+            {
+                if (state[1]) return;
+                state[1] = true;
+                if (onError != null) onError(new Error(msg));
+            }
+
+            function onOne(idx:int, label:String, payload:Object):void
+            {
+                if (state[1]) return;
+                payloads[idx] = payload;
+                state[0] = int(state[0]) + 1;
+                if (int(state[0]) == rels.length && !state[1])
+                {
+                    try
+                    {
+                        var slots:Array = ["pmremMidday", "pmremTwilight", "pmremMidnight"];
+                        for (var k:int = 0; k < 3; k++)
+                        {
+                            var raw:ByteArray = payloads[k] as ByteArray;
+                            if (raw == null || raw.length != 1024 * 512 * 8)
+                                throw new Error("preset PMREM byte length mismatch for " + rels[k] + ": " + (raw == null ? -1 : raw.length));
+                            var tex:Texture = c3n.createTexture(1024, 512, "rgbaHalfFloat", false, false);
+                            raw.position = 0;
+                            c3n.uploadTextureRegion(tex, 0, 0, 1024, 512, raw, 0);
+                            inst[slots[k]] = tex;
+                        }
+                        c3n.setBackBuffer();
+                        if (onReady != null) onReady(inst);
+                    }
+                    catch (e:Error)
+                    {
+                        fail("preset PMREM upload failed: " + e.message);
+                    }
+                }
+            }
+
+            for (var i:int = 0; i < rels.length; i++)
+            {
+                fetchOne(i, baseUrl + String(rels[i]), false, String(rels[i]), onOne, fail);
+            }
+        }
+
         private static function fetchOne(idx:int, url:String, isText:Boolean, label:String, onOne:Function, onFail:Function):void
         {
             var loader:URLLoader = new URLLoader();

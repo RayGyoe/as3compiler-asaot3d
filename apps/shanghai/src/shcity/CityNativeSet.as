@@ -109,6 +109,13 @@ package shcity
         public var fogLayerColor:Array = [0.72, 0.78, 0.84];
         public var rain:Number = 0.0;
 
+        // Linear HDR + CSM/PCSS controls (driven by ShPost pipeline in Shanghai.as).
+        public var hdrLinear:Boolean = false;
+        public var ledHdrBoost:Number = 3.6;
+        public var unlitHdrBoost:Number = 1.35;
+        public var sunShadow:ShSunShadow = null;
+        public var sunShadowOn:Boolean = false;
+
         // The unlit half: sky dome, billboards, lamp heads, subway mouths, crowns.
         // Kept apart from `materials` because `sync()` fills a different (smaller)
         // uniform set for them -- a lit mirror has twenty uniforms, an unlit one ten.
@@ -205,7 +212,8 @@ package shcity
                 uFxA:             { value: new Vector.<Number>(4, false) },
                 uFxB:             { value: new Vector.<Number>(4, false) },
                 uFxC:             { value: new Vector.<Number>(4, false) },
-                uFogLayerColor:   { value: [0.72, 0.78, 0.84] }
+                uFogLayerColor:   { value: [0.72, 0.78, 0.84] },
+                uHdrLinearOut: { value: 0 }, uLedHdrBoost: { value: 3.6 }
             };
             // Sampler mode from the TEXTURE, not from a guess: a road tiled across
             // 1.8 km needs repeat + a mip chain or it aliases into moire, while the
@@ -228,7 +236,9 @@ package shcity
             samplers["uProbeNx"] = "clamp/linear/none";
             samplers["uProbePz"] = "clamp/linear/none";
             samplers["uProbeNz"] = "clamp/linear/none";
+            ShSunShadow.addSamplerSlots(samplers);
             m.samplers = samplers;
+            ShSunShadow.addUniformSlots(m.uniforms);
 
             materials.push(m);
             _sources.push(std);
@@ -320,7 +330,8 @@ package shcity
                 uFogOn:     { value: 0 },
                 uFogColor:  { value: [0, 0, 0] },
                 uFogNear:   { value: 1 },
-                uFogFar:    { value: 1000 }
+                uFogFar:    { value: 1000 },
+                uHdrLinearOut: { value: 0 }, uUnlitHdrBoost: { value: 1.35 }
             };
             var samplers:Object = {};
             var mapMode:String = CityNative.samplerModeFor(basic.map);
@@ -447,7 +458,10 @@ package shcity
                 // Shadow term. The matrix uniform takes the stable Vector reference
                 // CityShadow rewrites in place, so this allocates nothing per frame.
                 u["uShadowMap"].value = shadowMap;
-                u["uShadowOn"].value = shadowOn ? 1 : 0;
+                u["uShadowOn"].value = (shadowOn && !(sunShadowOn && sunShadow != null)) ? 1 : 0;
+                u["uHdrLinearOut"].value = hdrLinear ? 1 : 0;
+                u["uLedHdrBoost"].value = ledHdrBoost;
+                if (sunShadow != null) sunShadow.fillUniforms(u, sunShadowOn);
                 u["uShadowBias"].value = shadowBias;
                 u["uShadowNormalBias"].value = shadowNormalBias;
                 u["uShadowTexel"].value = shadowTexel;
@@ -494,6 +508,8 @@ package shcity
                 put3(bu, "uFogColor", fogR, fogG, fogB);
                 bu["uFogNear"].value = fogNear;
                 bu["uFogFar"].value = fogFar;
+                bu["uHdrLinearOut"].value = hdrLinear ? 1 : 0;
+                bu["uUnlitHdrBoost"].value = unlitHdrBoost;
                 // No tone-mapping uniforms here: the unlit shader declares neither
                 // toneMappingExposure nor uToneMode (the unlit pass is deliberately not
                 // tone mapped). A uniform the compiler drops cannot be set --

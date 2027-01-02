@@ -57,13 +57,20 @@
 | `[` / `]` | 时钟 −1 小时 / +1 小时 |
 | `J` / `K` | 灯光秀+无人机联动开关 / 无人机编队单独开关 |
 | `B` / `N` | 船笛（首次按 `B` 自动尝试开启声音）/ 船笛与雨声总开关（默认关） |
-| `L` / `F` / `R` / `G` / `T` | 景观暖金泛光 / 平流雾层 / 江面平面反射 / 阴影 / 色调映射模式 |
+| `L` / `F` / `R` / `G` / `T` | 景观暖金泛光 / 平流雾层 / 江面平面反射 / 阳光与 CSM 阴影（近中景代理 + 远景高度图遮荫） / 后处理调色风格或 tone 模式 |
 | `M` / `H` | 左下角实时小地图开关 / 隐藏或显示中文面板与小地图（纯显示切换） |
+| `Z` | 循环镜头风格：标准跟随 → 第一人称 POV（步行/驾驶舱/机头视角，带速度 FOV）→ 低角度动感；在非玩家模式按下自动进入模式 2 |
+| `U` | 黄浦江航拍自动导演：绕外滩—陆家嘴江面平滑巡航（任意 WASD/鼠标操作自动接管退出） |
+| `Tab`（或工具栏「地图 Tab」） | 打开/关闭全屏上海城市地图；滚轮以光标为中心缩放、拖拽平移、点左侧地标或地图空白处平滑飞行传送，`Esc` / `Tab` / 关闭按钮退出（模态期间屏蔽移动与机位快捷键） |
+| `O` / `F8` / `F9` | 环境光遮蔽 GTAO 开关 / 线性 HDR 后处理总开关（关闭时回退旧直出路径） / 纯观景 HUD 显隐 |
 
 ### 中文 asaotui 面板与小地图
 - 右侧紧凑固定行高面板（约 600 px 高，无 `ScrollViewWidget`，不需要 `aboveContent` 滚动 chrome）：时刻滑杆、5 个预设一键直达、8 个开关按钮、5 种玩家模式 + 自由观景、10 大机位一键切换、鸣笛按钮，实时用 `＞` 标记当前选中项。
 - 面板按钮显式固定 `23 px` 高度、`fontSize: 11` 且激活标记使用**全角 `＞`（U+FF1E）**：ASCII `>` 会触发 SkParagraph 切换到西文回退字体导致整行 line-height 跳高、把底部按钮挤出屏幕，使用 CJK 内部字形彻底消除这一问题。
 - 左下角小地图（`ShMinimap`）一次性把 `city.bin` 水面、公园、分级道路、金色地标烘焙成 `BitmapData` 底图，每帧仅重绘轻量 overlay（黄色相机视向扇形、青色船只实时位置、无人机编队锚点圆环），**点击小地图任意位置自由相机直接传送至该处**。
+
+- 屏幕 HUD（`shcity/ShHud.as`，纯显示层不拦截拖拽，仅顶部 5 个胶囊按钮可点）：顶部品牌 + 按帧率分色 FPS 角标、可点击顶部工具栏（镜头/航拍/地图/环境光/HDR）、右下速度/海拔仪表卡（10 Hz 节流）、底部随模式切换的上下文按键提示条、左上地标/位置徽标与顶部 2 秒淡出的操作 toast。
+- 全屏城市地图（`shcity/ShCityMap.as`，`Tab` 打开）：首次打开时一次性烘焙 2048×2048 底图（公园、18 m 以上建筑体块、黄浦江/苏州河水系、三档分级道路），平移缩放只对 `Bitmap` 做矩阵变换、绝不重绘位图；金色地标标签带 4 向候选避让防重叠，叠加相机视向扇形、比例尺与视口裁剪；点击传送走平滑相机飞行（`startFlyTo`）。
 
 ## 3. 数据、Blender 模型与许可
 
@@ -105,9 +112,15 @@ node apps/shanghai/tools/run-dump.cjs --out ../temp/sh-demo.bmp --view 0 --prese
 ```
 `Shanghai.exe` 正常启动时（`assets/shanghai/boot.txt` 不存在）默认进入 `view 0 + preset 1 + 显示中文面板与小地图`。
 
+shade.bin（8 m 城市高度网格，`ShSunShadow` 远景日照遮荫用，`city.bin` 就绪后可离线重生成，默认参数直接读 `assets/shanghai/city.bin` 并写 `assets/shanghai/shade.bin`）：
+
+```bash
+node apps/shanghai/tools/gen-shade-height.cjs
+```
+
 ### ⑤ Web 打包、官方 verify 与真 Chrome 键盘验收
 ```bash
-# 生成 76 KB 子集字体（依赖 Python fontTools）
+# 生成约 91 KB 子集字体（自动扫描 src 下所有 .as 的中文字符，依赖 Python fontTools）
 python apps/shanghai/tools/subset_ui_font.py
 
 # 包装构建（内部调用 build-web.cjs --only shanghai，随后把子集字体追加进 FONT_URLS，不改动 build-web.cjs）
@@ -117,11 +130,29 @@ node apps/shanghai/tools/build-sh-web.cjs
 node tools/verify-web.cjs --only shanghai --shots
 
 # 真 Chrome（默认 headed 有头模式，--headless 可切无头）CDP 真键盘事件验收：
-# 覆盖 J/K/V/L/B/N/1..5/0/Shift+5/P/[、W 持续按压、M/H 像素差断言与零异常断言（23 项）
+# 覆盖 J/K/V/L/B/N/1..5/0/Shift+5/P/[、M/H 像素差断言，以及 Tab/Esc 全屏地图、Z/U 镜头与航拍、O GTAO、shade.bin 加载与零异常断言（29 项）
 node apps/shanghai/tools/verify-web-input.cjs
 ```
 
-## 5. 实测验收记录（2026-12-31，含贴图与细节精修轮）
+## 5. 实测验收记录
+
+### 5.1 最新实测（2027-01-03：对标 `nyc-m36` 的线性 HDR 与体验层对齐）
+
+- **线性 HDR 主链**：场景先渲到 `rgbaHalfFloat` 线性 RT（默认 `renderScale = 0.85` 内部解析度，末端经 FSR1 EASU/RCA 上采样到背缓冲），物理天空 `ShSky`（大气散射、太阳盘与程序化云层、按时刻曝光自适应）、深度预 pass 驱动 `ShAo`（GTAO 屏幕空间环境光遮蔽）、`ShPost`（Bloom + AgX/ACES 类色调映射 + 5 种预设 LOOK + 暗角/锐化）。
+- **双级联 CSM + 远景城市高度图阴影（`ShSunShadow`）**：近中景 PCSS 代理几何级联（`G` 键开关），远景与全城静态遮荫由离线生成的 `assets/shanghai/shade.bin`（`SHH1`，2213×2019，8 m 网格）提供，原生与 Web 均自动加载（Web 打包进 `index.data` 并解压成高度纹理）。
+- **为什么单独做纯 native 深度预 pass**：城市场景混用了 `CityNative`/`ShaderMaterial`（native 通道）与少量 `MeshStandardMaterial` 地面/江面（agal 非 native 通道）。后端 `setRenderTargets(..., nativeDepth)` 下两类 draw 使用的 DSV 不同会导致深度错配；因此管线用纯 native 预 pass 写 `_sceneDepth` 供天空/ GTAO 采样，主 `RenderTarget` 色彩 pass 用 `setRenderToTexture` 统一 `rtDepth` 供两类材质做深度测试。平面镜反射改为持久 sRGB RT + 30 Hz 隔帧更新，主材质在线性 HDR 尾段按 `srgbToLinear` 转回后线性混合。
+- `nativeMaterials` 仍保持 **85**（预算 ≤90），`CityNative` 片元 sampler 数 **13**（≤16 WebGL2 上限）。
+
+**原生 D3D12 实测（`Shanghai.exe` AOT 编译，`build.sh aot` 通过）**
+- 70 秒跨预设连续长测（`ASC_GPU_DUMP` 回读分辨率 2139×1295，`renderScale=0.85` + FSR1 上采样，中文 asaotui 面板 + 新 HUD + 小地图全开）：从璀璨灯秀夜景出发，运行中四次按 `P` 依次切换至平流雾晨光/黄梅雨夜/正午晴空/晴好黄昏预设，`msAvg` 稳定在 **17.31–19.19 ms（52.1–57.8 FPS）**；3600 帧窗口内活跃车辆最高 2945 辆 + 公交 166 辆，全程 `redCross=0`、**0 shader 编译失败、0 `Stage3DApp frame error`、0 device-lost**。
+- 真 Win32 窗口发键实测：`Tab` 打开全屏地图（`Shanghai city map open` 日志与回读画面确认）、`Esc` 关闭（`Shanghai city map closed`）、`Z` 切至驾驶舱第一人称 POV（`Shanghai camera style 1`）、`U` 开启航拍导演（`Shanghai aerial director on`）、`F8` 关闭并重新开启 HDR 后处理（`Shanghai HDR post off` → `on`），回切画面完整恢复。
+- `nativeMaterials` 仍为 **85**（预算 ≤90），未改动 NYC、`kit`、`seam` 或编译器共享后端代码。
+
+**Web（WASM + WebGL2，真 Chrome 默认 headed 实测）**
+- `node apps/shanghai/tools/build-sh-web.cjs` 构建通过（输出目录约 27.76 MB 未压缩口径，含新增后处理模块与 `shade.bin` 预加载数据包）；子集中文字体 `Shanghai-UI.ttf` 约 **90.7 KB（395 码点）** 自动扫描全部 `src/**/*.as` 中文字符串，新 HUD、toast 与全屏地图中文标注在 Web 上正常显示。
+- 扩展后的 `apps/shanghai/tools/verify-web-input.cjs`（原 23 项全部保留 + 新增 6 项）**29/29 PASS**：新增断言覆盖 `Tab` 打开全屏地图（日志 + 前后截图平均像素差 74.36 > 20）、`Esc` 关闭地图日志、`Z` 切 POV 镜头日志、`U` 航拍开/关日志、`O` GTAO 关/开日志、以及 `shadeGrid loaded 2213x2019`（`shade.bin` 在 Web 端成功解压并绑定）；全程 **0 帧错误、0 shader 编译失败、0 未捕获异常**，实测帧耗时 `msAvg≈18.4–19.8 ms`（约 50–54 FPS，HUD 计数显示 55 FPS）。
+
+### 5.2 历史验收记录（2026-12-31，含贴图与细节精修轮）
 
 - **原生 D3D12**：`build.sh aot` 编译通过；多机位/预设/玩家模式截图回读全部满足 `failed to compile = 0`、`Stage3DApp frame error = 0`、`#3682` = 0。初始化日志：`buildings=49167 roads=10768 landmarksDraws=20 landmarkTris=38092 drawMeshes=647 nativeMaterials=85 parseMs≈22 postBuildMs≈210`（`nativeMaterials=85` 仍低于 `≤90` 预算；信号控制器加载后 `postBuildMs` 约 210 ms）。车流池 3000 辆（公交/双层 142 辆），行人同屏活跃 170–650 人；模式 1 行人（黄昏滨江）、模式 4 直升机（日间陆家嘴上空）、模式 5 游船（夜景江面）与日间主干道路标、雨夜滨江雨伞、武康路人群等多个机位在 `2139×1295` 回读分辨率下 `frame=300` 实测 `msAvg=16.57–16.66 ms`（**稳定 60 FPS**）。
   - **GPU TDR 边界如实记录**：本机 GPU 偶发 D3D12 `DEVICE_HUNG (0x887a0006)` TDR（与特定高空视线方向/提交时序相关，普通玩法机位实测发生率低但非零）；发生后后端在 250 ms 自动重建 GPU 设备并恢复渲染，进程**不会崩溃退出**（前序已在 `as3compiler/vendor/stage3d_d3d.cc` 落地 `+21/-2` 的最小防崩补丁：NULL `device` 解引用防护 + 描述符缓存按批重置，已通过 `as3compiler` 43/43 单测与 NYC 对照验证）。TDR 刚重建后的极短窗口内阴影图/反射探针尚未重画，画面可能短暂偏暗，随后恢复。测试中还实测确认「近距离 8.2 m 大尺寸加法无人机光晕叠加」会放大片元负载并造成近处白茫茫叠加过曝，收敛为 3.8 m + 近距淡出后明显改善。
@@ -149,5 +180,5 @@ node apps/shanghai/tools/verify-web-input.cjs
 ## 7. 与初版 PLAN 相比的已知边界（如实说明）
 
 - 已完整落地：15 件 Blender 地标、49k 建筑 OSM 底盘与交通、10 游轮+6 轮渡与船笛雨声、4 组 500 机无人机编队、三件套灯秀 sRGB 混色、平流雾团块云隙与黄梅雨夜雨丝、5 种玩家模式与建筑多边形碰撞、中文 asaotui 面板与小地图点击传送、Web 打包与真键盘全绿。
-- **未做/简化项**：已具备红色双层观光巴士、上海出租（含门标/顶灯/车牌/轮毂）与详细关节行人/共享单车 IK 骑行模型；仍未做外卖骑手独立制服、海关钟声与人群江风（声音为船笛+雨声两种）、全屏大地图（`M` 为左下角小地图开关）、无人机汉字拼字编队（4 组几何编队轮换）。动态载具/人物为高精度多部件硬表面拼接而非外部骨骼蒙皮网格；地面运动贴地高度固定、建筑多边形防穿墙，未做桥墩级精细物理。**交通信号与跟车已实装**（见 §2 车条目）：实测 3600 帧（60 s）连续运行 `redCross=0`（0 闯红灯）、最小净间距统计 14 个窗口全部为正（`0.8–6.4 m`，0 叠车）、红灯候驶车辆数呈清晰蓄车/绿灯消散周期（峰值约 784 辆后降至 339 辆），主体 `msAvg≈16.6 ms`（满 60 FPS），满流高峰段 17.0–17.2 ms（约 58–60 FPS）；Web 真 Chrome 信号初始化 `signals=170` 正常加载、23/23 键盘与渲染验收通过、模式 2 下 HUD 54–60 FPS。交通信号仍有的如实边界：布点为算法推导的 170 处主要路口（非全路网每个交叉口都有灯）、不含左转箭头专用相位、行人横道灯联动未接入、玩家手动驾车不强制受灯约束（NPC 会把玩家当障碍刹车，玩家闯红灯不会被系统处罚）；偶发 GPU TDR 边界见 §5（本机自定义高亮日间视角第 60–120 帧有概率 `DEVICE_HUNG`，设备重建后偶发落到 Microsoft Basic Render Driver 软光栅导致低帧率，均为后端/本机边界）。Web 端 `Sound.loadPCMFromByteArray` 当前运行时不产出可用 `SoundChannel`，故 Web 船笛表现为视觉舷窗灯闪烁 + 静默降级（原生桌面端为实际 PCM 声音）。
+- **未做/简化项**：已具备红色双层观光巴士、上海出租（含门标/顶灯/车牌/轮毂）与详细关节行人/共享单车 IK 骑行模型；仍未做外卖骑手独立制服、海关钟声与人群江风（声音为船笛+雨声两种）、无人机汉字拼字编队（4 组几何编队轮换）。动态载具/人物为高精度多部件硬表面拼接而非外部骨骼蒙皮网格；地面运动贴地高度固定、建筑多边形防穿墙，未做桥墩级精细物理。**交通信号与跟车已实装**（见 §2 车条目）：实测 3600 帧（60 s）连续运行 `redCross=0`（0 闯红灯）、最小净间距统计 14 个窗口全部为正（`0.8–6.4 m`，0 叠车）、红灯候驶车辆数呈清晰蓄车/绿灯消散周期（峰值约 784 辆后降至 339 辆），主体 `msAvg≈16.6 ms`（满 60 FPS），满流高峰段 17.0–17.2 ms（约 58–60 FPS）；Web 真 Chrome 信号初始化 `signals=170` 正常加载、23/23 键盘与渲染验收通过、模式 2 下 HUD 54–60 FPS。交通信号仍有的如实边界：布点为算法推导的 170 处主要路口（非全路网每个交叉口都有灯）、不含左转箭头专用相位、行人横道灯联动未接入、玩家手动驾车不强制受灯约束（NPC 会把玩家当障碍刹车，玩家闯红灯不会被系统处罚）；偶发 GPU TDR 边界见 §5（本机自定义高亮日间视角第 60–120 帧有概率 `DEVICE_HUNG`，设备重建后偶发落到 Microsoft Basic Render Driver 软光栅导致低帧率，均为后端/本机边界）。Web 端 `Sound.loadPCMFromByteArray` 当前运行时不产出可用 `SoundChannel`，故 Web 船笛表现为视觉舷窗灯闪烁 + 静默降级（原生桌面端为实际 PCM 声音）。
 - **性能预算说明**：场景 `nativeMaterials=85` 仍低于 P2/P3 设定的 `≤ 90 / ≤ 120` 上限；帧率在高分辨率回读下稳定在 60 FPS 左右（首次切新预设或首次真 Chrome 冷启动时会编译少量 GLSL/HLSL 变体，随后缓存）。

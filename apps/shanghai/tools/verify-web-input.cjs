@@ -290,6 +290,57 @@ async function main() {
     check('M key hides minimap (pixel diff > 15) & restores', stats.mOffDiff > 15 && stats.mRestoreDiff < stats.mOffDiff * 0.35, 'offDiff=' + stats.mOffDiff.toFixed(1) + ' restoreDiff=' + stats.mRestoreDiff.toFixed(1));
     check('H key hides Chinese panel (pixel diff > 15) & restores', stats.hHideDiff > 15 && stats.hRestoreDiff < stats.hHideDiff * 0.35, 'offDiff=' + stats.hHideDiff.toFixed(1) + ' restoreDiff=' + stats.hRestoreDiff.toFixed(1));
 
+    // 8) Batch B/C experience features: Tab full-screen map modal, Esc close, Z POV style, U aerial, O GTAO, shade height grid
+    const mBefore = await stdoutNow();
+    await dispatch('keyDown', 'Tab', 'Tab', 9, null, 0);
+    await sleep(45);
+    await dispatch('keyUp', 'Tab', 'Tab', 9, null, 0);
+    await sleep(800);
+    const mOpenOut = await stdoutNow();
+    const sMapOpen = await screenshot('map-modal');
+    await dispatch('keyDown', 'Escape', 'Escape', 27, null, 0);
+    await sleep(45);
+    await dispatch('keyUp', 'Escape', 'Escape', 27, null, 0);
+    await sleep(500);
+    const mCloseOut = await stdoutNow();
+    const sMapClosed = await screenshot('map-closed');
+    const mapPy = [
+      'from PIL import Image, ImageChops, ImageStat',
+      'import json, sys',
+      'a, b = Image.open(sys.argv[1]).convert("RGB"), Image.open(sys.argv[2]).convert("RGB")',
+      'print(round(sum(ImageStat.Stat(ImageChops.difference(a, b)).mean) / 3.0, 2))',
+    ].join('\n');
+    const mapDiff = Number(execFileSync('python', ['-c', mapPy, sMapOpen, sMapClosed], { encoding: 'utf8' }).trim());
+    check('Tab opens full-screen map (log + visual diff > 20)',
+      mOpenOut.slice(mBefore.length).indexOf('Shanghai city map open') >= 0 && mapDiff > 20,
+      'diff=' + mapDiff);
+    check('Esc closes map modal (log)',
+      mCloseOut.slice(mOpenOut.length).indexOf('Shanghai city map closed') >= 0, 'esc');
+
+    const zBefore = await stdoutNow();
+    await pressPrintable('z');
+    await sleep(300);
+    const zOut = (await stdoutNow()).slice(zBefore.length);
+    check('Z cycles camera style (POV style 1 logged)', zOut.indexOf('Shanghai camera style 1') >= 0, zOut.trim().slice(-120));
+
+    const uBefore = await stdoutNow();
+    await pressPrintable('u');
+    await sleep(250);
+    await pressPrintable('u');
+    await sleep(250);
+    const uOut = (await stdoutNow()).slice(uBefore.length);
+    check('U toggles aerial director on/off', uOut.indexOf('Shanghai aerial director on') >= 0 && uOut.indexOf('Shanghai aerial director off') >= 0, 'u');
+
+    const oBefore = await stdoutNow();
+    await pressPrintable('o');
+    await sleep(200);
+    await pressPrintable('o');
+    await sleep(200);
+    const oOut = (await stdoutNow()).slice(oBefore.length);
+    check('O toggles GTAO off and on', oOut.indexOf('Shanghai GTAO: off') >= 0 && oOut.indexOf('Shanghai GTAO: on') >= 0, 'o');
+
+    check('Shanghai shade height grid (shade.bin) loaded on Web', (await stdoutNow()).indexOf('shadeGrid loaded 2213x2019') >= 0, 'shadeGrid');
+
     // Global health checks across the whole run
     const allOut = await stdoutNow();
     const frameErrors = (allOut.match(/Stage3DApp frame error/g) || []).length;

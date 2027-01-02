@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<application xmlns="http://ns.adobe.com/air/application/51.1">
+    <id>com.asaot.three.probes.GroundStorefrontProbe</id>
+    <filename>GroundStorefrontProbe</filename>
+    <name>GroundStorefrontProbe</name>
+    <versionNumber>0.0.1</versionNumber>
+    <supportedProfiles>extendedDesktop</supportedProfiles>
+    <initialWindow>
+        <content>build/GroundStorefrontProbe.swf</content>
+        <renderMode>direct</renderMode>
+        <depthAndStencil>true</depthAndStencil>
+        <width>512</width>
+        <height>512</height>
+        <visible>true</visible>
+    </initialWindow>
+</application>

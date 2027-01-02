@@ -294,6 +294,8 @@ package shcity
             "uniform sampler2D uProbeNz;\n" +
             "uniform int uHasProbe;\n" +
             "uniform float uProbeStrength;\n" +
+            "uniform int uHdrLinearOut;\n" +
+            "uniform float uLedHdrBoost;\n" +
             // Shanghai extensions: river flow, architectural uplight, LED show,
             // advection fog layer and plum-rain wetness.
             // Packed Shanghai FX uniforms (keeps declared uniform slots < S3D_MAX_NVAR=64):
@@ -445,7 +447,9 @@ package shcity
             "  if (uHasEnv != 0) {\n" +
             "    if (wSky > 0.0) {\n" +
             "      vec2 euv = vec2(atan(R.z, R.x) / (2.0 * PI) + 0.5, acos(clamp(R.y, -1.0, 1.0)) / PI);\n" +
-            "      c = mix(c, texture(uEnvMap, euv).rgb, wSky);\n" +
+            "      vec3 envSkyC = texture(uEnvMap, euv).rgb;\n" +
+            "      if (uHdrLinearOut != 0) envSkyC = srgbToLinear(envSkyC);\n" +
+            "      c = mix(c, envSkyC, wSky);\n" +
             "    }\n" +
             "  }\n" +
             "  return c;\n" +
@@ -465,6 +469,7 @@ package shcity
             "  else { a = vec3(1.0, 0.36, 0.10); b = vec3(0.20, 0.95, 0.55); }\n" +
             "  return mix(a, b, f);\n" +
             "}\n" +
+            ShSunShadow.PCSS_GLSL +
             "void main() {\n" +
             "  vec3 texel = vec3(1.0);\n" +
             "  float alpha = uOpacity;\n" +
@@ -483,7 +488,7 @@ package shcity
             "  }\n" +
             "  vec3 f0 = mix(vec3(0.04), albedo, uMetalness);\n" +
             "  vec3 diffuse = albedo * (1.0 - uMetalness);\n" +
-            "  float sh = shadowTerm(vWorld, N);\n" +
+            "  float sh = shadowTerm(vWorld, N) * nycSunCsmFactor(vWorld, N, vDepth);\n" +
             "  vec3 color = vec3(0.0);\n" +
             // Only the sun is shadowed; the fill is the shadowless sky stand-in.
             "  color += directLight(N, V, uSunDir, uSunColor, f0, diffuse, uRoughness) * sh;\n" +
@@ -544,8 +549,9 @@ package shcity
             "    float fAmt = 1.0 - exp(-travel * dens * 0.0016);\n" +
             "    color = mix(color, uFogLayerColor, clamp(fAmt, 0.0, 0.86));\n" +
             "  }\n" +
-            "  color = toneMapColor(color);\n" +
-            "  vec3 outSrgb = linearToSrgb(color);\n" +
+            "  if (uHdrLinearOut != 0) color *= 2.8;\n" +
+            "  if (uHdrLinearOut == 0) color = toneMapColor(color);\n" +
+            "  vec3 outSrgb = (uHdrLinearOut != 0) ? color : linearToSrgb(color);\n" +
             "  float mLuj = 1.0 - smoothstep(0.85, 1.15, length((vWorld.xz - vec2(850.0, 40.0)) / vec2(760.0, 920.0)));\n" +
             "  vec2 dBV = abs(vWorld.xz - vec2(-380.0, -250.0)) - vec2(95.0, 560.0);\n" +
             "  float mBund = 1.0 - smoothstep(40.0, 170.0, max(dBV.x, dBV.y));\n" +
@@ -577,7 +583,7 @@ package shcity
             "      ledW = clamp(uFxB.x * (0.14 + 0.52 * showMask), 0.0, 0.66);\n" +
             "    }\n" +
             "  }\n" +
-            "  outSrgb = mix(outSrgb, ledCol, ledW);\n" +
+            "  outSrgb = (uHdrLinearOut != 0) ? mix(outSrgb, srgbToLinear(clamp(ledCol, 0.0, 1.0)) * uLedHdrBoost, ledW) : mix(outSrgb, ledCol, ledW);\n" +
             "  if (uHasReflection != 0) {\n" +
             "    vec2 suv = gl_FragCoord.xy / uResolution;\n" +
             "    if (uFxA.y > 0.5) {\n" +
@@ -586,6 +592,7 @@ package shcity
             "      float w2 = wetNoise(fp * 2.7 + vec2(4.1, 9.3)) - 0.5;\n" +
             "      vec2 duv = vec2(w1 * 0.020 + w2 * 0.008, w2 * 0.007);\n" +
             "      vec3 rc = wetReflection(clamp(suv + duv, vec2(0.003), vec2(0.997)), uReflectBlur * 0.32);\n" +
+            "      if (uHdrLinearOut != 0) rc = srgbToLinear(clamp(rc, 0.0, 1.0));\n" +
             "      float fresW = F_Schlick(vec3(0.025), max(dot(N, V), 0.0)).r;\n" +
             "      float amount = clamp(0.20 + fresW * (0.68 + 0.32 * uReflectStrength), 0.20, 0.88);\n" +
             "      outSrgb = mix(outSrgb, rc, amount);\n" +
@@ -596,6 +603,7 @@ package shcity
             "    } else {\n" +
             "      float smear = uReflectBlur * clamp(1.0 + vDepth * 0.006, 1.0, 3.0) * (1.0 - 0.45 * uFxC.y);\n" +
             "      vec3 reflSrgb = wetReflection(suv, smear);\n" +
+            "      if (uHdrLinearOut != 0) reflSrgb = srgbToLinear(clamp(reflSrgb, 0.0, 1.0));\n" +
             "      float fres = F_Schlick(vec3(0.04), max(dot(N, V), 0.0)).r;\n" +
             "      float wet = wetNoise(vWorld.xz * 0.16) * 0.62 + wetNoise(vWorld.xz * 0.85) * 0.38;\n" +
             "      wet = mix(mix(0.30, 0.85, uFxC.y), 1.0, smoothstep(0.34, 0.72, wet));\n" +
@@ -745,6 +753,8 @@ package shcity
             "uniform float uAlphaTest;\n" +
             "uniform int uHasMap;\n" +
             "uniform sampler2D uMap;\n" +
+            "uniform int uHdrLinearOut;\n" +
+            "uniform float uUnlitHdrBoost;\n" +
             "uniform int uFogOn;\n" +
             "uniform vec3 uFogColor;\n" +
             "uniform float uFogNear;\n" +
@@ -759,6 +769,7 @@ package shcity
             // a fog mix, and its output is already display-referred; that also means
             // it declares no uExposure at all (a uniform the compiler drops cannot
             // be set -- as_shader_set_uniform_vec would throw ArgumentError 2008).
+            "vec3 unlitToLinear(vec3 c) { return pow((clamp(c, 0.0, 1.0) + 0.055) / 1.055, vec3(2.4)); }\n" +
             "out vec4 fragColor;\n" +
             "void main() {\n" +
             "  vec3 color = uColor * vColor.rgb;\n" +
@@ -769,6 +780,7 @@ package shcity
             "    alpha *= t.a;\n" +
             "  }\n" +
             "  if (alpha < uAlphaTest) discard;\n" +
+            "  if (uHdrLinearOut != 0) color = unlitToLinear(color) * uUnlitHdrBoost;\n" +
             "  if (uFogOn != 0) {\n" +
             "    float f = smoothstep(uFogNear, uFogFar, vDepth);\n" +
             "    color = mix(color, uFogColor, f);\n" +

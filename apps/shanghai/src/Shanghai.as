@@ -59,6 +59,7 @@ package
     import shcity.ShTraffic;
     import shcity.ShWeatherFX;
     import shcity.LightPresets;
+    import shcity.ShRenderPipeline;
     import shcity.ShDrones;
     import shcity.ShBoats;
     import shcity.ShAudio;
@@ -67,6 +68,8 @@ package
     import shcity.ShAirFleet;
     import shcity.ShRoadPaint;
     import shcity.ShMinimap;
+    import shcity.ShHud;
+    import shcity.ShCityMap;
     import shcity.ShPanelView;
     import asaot.ui.Dirty;
     import asaot.ui.Theme;
@@ -104,6 +107,7 @@ package
         private var _shadow:CityShadow = null;
         private var _reflection:CityReflection = null;
         private var _probe:CityProbe = null;
+        private var _pipe:ShRenderPipeline = null;
         private var _traffic:ShTraffic = null;
         private var _weatherFX:ShWeatherFX = null;
         private var _drones:ShDrones = null;
@@ -113,6 +117,18 @@ package
         private var _airFleet:ShAirFleet = null;
         private var _bootCam:Array = null;
         private var _minimap:ShMinimap = null;
+        private var _hud:ShHud = null;
+        private var _cityMap:ShCityMap = null;
+        private var _camStyle:int = 0;
+        private var _aerialOn:Boolean = false;
+        private var _aerialAng:Number = 2.35;
+        private var _flyOn:Boolean = false;
+        private var _flyT:Number = 0, _flyDur:Number = 1.2;
+        private var _flyFromX:Number = 0, _flyFromY:Number = 0, _flyFromZ:Number = 0;
+        private var _flyFromLX:Number = 0, _flyFromLY:Number = 0, _flyFromLZ:Number = 0;
+        private var _flyToX:Number = 0, _flyToY:Number = 0, _flyToZ:Number = 0;
+        private var _flyToLX:Number = 0, _flyToLY:Number = 0, _flyToLZ:Number = 0;
+        private var _locCheckT:Number = 0, _locName:String = "陆家嘴核心";
         private var _audio:ShAudio = new ShAudio();
         private var _ui:UiApp = null;
         private var _panelView:ShPanelView = null;
@@ -315,6 +331,20 @@ package
 
             // Interactive UI: asaotui Chinese panel + bottom-left radar minimap
             _uiVisible = (uiFlag != 0);
+            if (nr != null && _reflection != null && _probe != null) {
+                try {
+                    _pipe = new ShRenderPipeline(nr, _context, _scene, _camera, _native, _sky, d);
+                    _pipe.setHelpers(_reflection, _probe);
+                    _pipe.csmEnabled = _shadowsOn;
+                    
+                    _ownsFrame = true;
+                } catch (pipeErr:Error) {
+                    _pipe = null;
+                    _ownsFrame = false;
+                    logLine("Shanghai HDR pipeline init failed: " + pipeErr.message + " " + pipeErr.getStackTrace());
+                }
+            }
+
             buildChineseUI(d);
             if (modeIdx > 0) setPlayerMode(modeIdx);
             if (_bootCam != null) {
@@ -335,14 +365,21 @@ package
             trace("[Shanghai] READY buildings=" + d.nB + " materials=" + _native.count);
         }
 
-        private function applyViewpoint(idx:int):void
+        private function applyViewpoint(idx:int, animate:Boolean = false):void
         {
+            _aerialOn = false;
             if (_playerMode != 0) setPlayerMode(0);
             _viewIdx = ((idx % VIEW_COUNT) + VIEW_COUNT) % VIEW_COUNT;
             var v:Array = VIEWS[_viewIdx];
-            _camera.position.set(v[0], v[1], v[2]);
-            _lookX = v[3]; _lookY = v[4]; _lookZ = v[5];
-            _camera.lookAt(_lookX, _lookY, _lookZ);
+            if (animate) {
+                startFlyTo(Number(v[0]), Number(v[1]), Number(v[2]), Number(v[3]), Number(v[4]), Number(v[5]), 1.2);
+                if (_hud != null) _hud.showToast(String(v[6]));
+            } else {
+                _flyOn = false;
+                _camera.position.set(v[0], v[1], v[2]);
+                _lookX = v[3]; _lookY = v[4]; _lookZ = v[5];
+                _camera.lookAt(_lookX, _lookY, _lookZ);
+            }
             if (_dome != null) _dome.position.set(v[0], 0, v[2]);
             _probeDirty = true;
             syncPanelModel();
@@ -415,6 +452,7 @@ package
             syncPanelModel();
             logLine("Shanghai preset " + _weatherPreset + ": " + PRESET_NAMES[_weatherPreset] +
                     " hour=" + _clockHour.toFixed(2));
+            if (_hud != null) _hud.showToast("招牌预设：" + PRESET_NAMES[_weatherPreset]);
             trace("[Shanghai] preset " + _weatherPreset + " " + PRESET_NAMES[_weatherPreset]);
         }
 
@@ -434,12 +472,18 @@ package
         private function handleKeys():void
         {
             if (keys == null) return;
+            if (_cityMap != null && _cityMap.isOpen) {
+                if (keys.justPressed(Keyboard.ESCAPE) || keys.justPressed(Keyboard.TAB)) _cityMap.close();
+                _inFwd = 0; _inRight = 0; _inUp = 0; _inBoost = false;
+                return;
+            }
+            if (keys.justPressed(Keyboard.TAB) && _cityMap != null) { openCityMap(); return; }
             var shift:Boolean = keys.isDown(Keyboard.SHIFT);
-            if (keys.justPressed(Keyboard.V)) applyViewpoint(_viewIdx + (shift ? -1 : 1));
+            if (keys.justPressed(Keyboard.V)) applyViewpoint(_viewIdx + (shift ? -1 : 1), true);
 
             if (shift) {
                 for (var k:int = 0; k < 10; k++) {
-                    if (keys.justPressed(Keyboard.NUMBER_0 + k)) applyViewpoint(k);
+                    if (keys.justPressed(Keyboard.NUMBER_0 + k)) applyViewpoint(k, true);
                 }
             } else {
                 if (keys.justPressed(Keyboard.NUMBER_0)) setPlayerMode(0);
@@ -501,15 +545,26 @@ package
                 _reflectionOn = !_reflectionOn;
                 syncPanelModel();
             }
-            if (keys.justPressed(Keyboard.G)) {
+            if (keys.justPressed(Keyboard.O)) toggleGtao();
+                if (keys.justPressed(Keyboard.G)) {
                 _shadowsOn = !_shadowsOn;
+                if (_pipe != null) _pipe.csmEnabled = _shadowsOn;
                 syncPanelModel();
             }
+            if (keys.justPressed(Keyboard.F8)) toggleHdrPost();
             if (keys.justPressed(Keyboard.T)) {
-                _toneIdx = (_toneIdx + 1) % TONE_MODES.length;
-                _native.toneMode = TONE_MODES[_toneIdx];
+                if (_pipe != null && _pipe.postEnabled && _pipe.post != null) {
+                    _pipe.post.postMode = (_pipe.post.postMode + 1) % 3;
+                    logLine("Shanghai post grade style " + _pipe.post.postMode);
+                } else {
+                    _toneIdx = (_toneIdx + 1) % TONE_MODES.length;
+                    _native.toneMode = TONE_MODES[_toneIdx];
+                }
                 syncPanelModel();
             }
+            if (keys.justPressed(Keyboard.Z)) toggleCamStyle();
+            if (keys.justPressed(Keyboard.U)) toggleAerial();
+            if (keys.justPressed(Keyboard.F9) && _hud != null) { _hud.setVisible(!_hud.isVisible); logLine("Shanghai HUD " + (_hud.isVisible ? "on" : "off")); }
             if (keys.justPressed(Keyboard.LEFTBRACKET)) applyHourOffset(-1);
             if (keys.justPressed(Keyboard.RIGHTBRACKET)) applyHourOffset(1);
 
@@ -522,6 +577,7 @@ package
             if (keys.isDown(Keyboard.SPACE) || keys.isDown(Keyboard.E)) _inUp += 1;
             if (keys.isDown(Keyboard.Q) || keys.isDown(Keyboard.C)) _inUp -= 1;
 
+            if (_inFwd != 0 || _inRight != 0 || _inUp != 0) { _aerialOn = false; _flyOn = false; }
             if (_playerMode == 0) {
                 var dtMove:Number = 1.0 / 60.0;
                 var ox:Number = _camera.position.x - _lookX;
@@ -572,6 +628,15 @@ package
             if (_player != null && _playerMode > 0) {
                 _player.applyCamera(_camera, dt, _sky.nightFactor);
             }
+            if (_aerialOn) {
+                updateAerial(dt);
+            } else if (_flyOn) {
+                updateFly(dt);
+            } else if (_playerMode > 0 && _player != null) {
+                applyCamStyle(dt);
+            } else {
+                restoreFreeFov(dt);
+            }
             if (_drones != null) {
                 _drones.update(dt, _sky.nightFactor, _camera.position.x, _camera.position.y, _camera.position.z);
             }
@@ -592,6 +657,8 @@ package
                                 _player.x, _player.z, _playerMode, _drones != null && _drones.isOn,
                                 _drones != null ? _drones.centerX : 0, _drones != null ? _drones.centerZ : 0);
             }
+
+            _updateExperienceUi(dt);
 
             if (_dome != null) {
                 _dome.position.x = _camera.position.x;
@@ -620,7 +687,7 @@ package
             if (_native != null) {
                 _native.time = _elapsed;
                 _native.envMap = _sky.skyTexture;
-                if (_shadow != null) {
+                if (_shadow != null && (_pipe == null || !_pipe.postEnabled)) {
                     _shadow.render(_scene, _sky.sun, _shadowsOn);
                     _native.shadowMap = _shadow.map;
                     _native.shadowMatrix = _shadow.matrix;
@@ -630,7 +697,7 @@ package
                     _native.shadowIntensity = _sky.sun.shadow.intensity;
                     _native.shadowTexel = _shadow.texel;
                 }
-                if (_probe != null && _probe.ok) {
+                if (_probe != null && _probe.ok && (_pipe == null || !_pipe.postEnabled)) {
                     // Refresh probe when camera anchor moved far, weather changed, or on startup;
                     // ONE face per frame (and only on even frames) to protect D3D12 constant ring.
                     if (Math.abs(_camera.position.x - _probeX) > 90 || Math.abs(_camera.position.z - _probeZ) > 90
@@ -648,10 +715,18 @@ package
                         }
                     }
                 }
-                _native.sync(_sky, renderer.toneMappingExposure);
-                if (_reflection != null) {
-                    _reflection.render(_scene, _camera, _native, _reflectionOn,
-                                       stage.stageWidth, stage.stageHeight);
+                if (_pipe == null || !_pipe.postEnabled) {
+                    _native.sync(_sky, renderer.toneMappingExposure);
+                    if (_reflection != null) {
+                        _reflection.render(_scene, _camera, _native, _reflectionOn,
+                                           stage.stageWidth, stage.stageHeight);
+                    }
+                } else {
+                    _native.time = _elapsed;
+                    _native.envMap = _sky.skyTexture;
+                    _pipe.renderFrame(dt, _frames, _weatherPreset, _clockHour,
+                                      stage.stageWidth, stage.stageHeight,
+                                      _reflectionOn, true);
                 }
             }
 
@@ -665,6 +740,202 @@ package
             }
         }
 
+        private function startFlyTo(tx:Number, ty:Number, tz:Number, lx:Number, ly:Number, lz:Number, dur:Number):void
+        {
+            _flyFromX = _camera.position.x; _flyFromY = _camera.position.y; _flyFromZ = _camera.position.z;
+            _flyFromLX = _lookX; _flyFromLY = _lookY; _flyFromLZ = _lookZ;
+            _flyToX = tx; _flyToY = ty; _flyToZ = tz;
+            _flyToLX = lx; _flyToLY = ly; _flyToLZ = lz;
+            _flyT = 0; _flyDur = dur; _flyOn = true; _aerialOn = false;
+        }
+
+        private function updateFly(dt:Number):void
+        {
+            _flyT += dt;
+            var u:Number = Math.min(1, _flyT / (_flyDur > 0.05 ? _flyDur : 0.05));
+            var e:Number = u * u * (3 - 2 * u);
+            _camera.position.set(_flyFromX + (_flyToX - _flyFromX) * e,
+                _flyFromY + (_flyToY - _flyFromY) * e, _flyFromZ + (_flyToZ - _flyFromZ) * e);
+            _lookX = _flyFromLX + (_flyToLX - _flyFromLX) * e;
+            _lookY = _flyFromLY + (_flyToLY - _flyFromLY) * e;
+            _lookZ = _flyFromLZ + (_flyToLZ - _flyFromLZ) * e;
+            _camera.lookAt(_lookX, _lookY, _lookZ);
+            if (u >= 1) { _flyOn = false; _probeDirty = true; }
+        }
+
+        private function updateAerial(dt:Number):void
+        {
+            _aerialAng += dt * 0.075;
+            var r:Number = 980 + Math.sin(_aerialAng * 2) * 90;
+            var tx:Number = 80 + Math.cos(_aerialAng) * r;
+            var tz:Number = 90 + Math.sin(_aerialAng) * r * 1.12;
+            var ty:Number = 210 + Math.sin(_aerialAng * 3) * 35;
+            var k:Number = Math.min(1, dt * 2.0);
+            _camera.position.x += (tx - _camera.position.x) * k;
+            _camera.position.y += (ty - _camera.position.y) * k;
+            _camera.position.z += (tz - _camera.position.z) * k;
+            _lookX = 560; _lookY = 150; _lookZ = 80;
+            _camera.lookAt(_lookX, _lookY, _lookZ);
+            restoreFreeFov(dt);
+        }
+
+        private function toggleAerial():void
+        {
+            if (_aerialOn) {
+                _aerialOn = false;
+            } else {
+                if (_playerMode != 0) setPlayerMode(0);
+                _flyOn = false;
+                _camStyle = 0;
+                _aerialAng = Math.atan2(_camera.position.z - 90, _camera.position.x - 80);
+                _aerialOn = true;
+            }
+            if (_hud != null) _hud.showToast(_aerialOn ? "黄浦江航拍巡航开启" : "航拍巡航结束");
+            logLine("Shanghai aerial director " + (_aerialOn ? "on" : "off"));
+        }
+
+        private function toggleCamStyle():void
+        {
+            _camStyle = (_camStyle + 1) % 3;
+            _flyOn = false;
+            _aerialOn = false;
+            if (_camStyle != 0 && _playerMode == 0) setPlayerMode(2);
+            var names:Array = ["镜头：标准跟随", "镜头：第一人称 POV", "镜头：低角度动感"];
+            if (_hud != null) _hud.showToast(String(names[_camStyle]));
+            logLine("Shanghai camera style " + _camStyle);
+        }
+
+        private function applyCamStyle(dt:Number):void
+        {
+            if (_player == null) return;
+            var sp:Number = Math.abs(_player.speed);
+            var targetFov:Number = 55 + Math.min(16, sp * 0.25);
+            if (_camStyle == 1 && _playerMode != 5) {
+                targetFov = 66 + Math.min(14, sp * 0.22);
+                var fx:Number = Math.sin(_player.yaw);
+                var fz:Number = Math.cos(_player.yaw);
+                var eyeH:Number = 1.35, eyeOff:Number = 0.5;
+                if (_playerMode == 1) { eyeH = 1.75; eyeOff = 0.05; }
+                else if (_playerMode == 2) { eyeH = 1.65; eyeOff = 0.85; }
+                else if (_playerMode == 3) { eyeH = 1.5; eyeOff = 0.25; }
+                else if (_playerMode == 4) { eyeH = 1.2; eyeOff = 0.2; }
+                var ex:Number = _player.x + fx * eyeOff;
+                var ey:Number = _player.y + eyeH;
+                var ez:Number = _player.z + fz * eyeOff;
+                _camera.position.set(ex, ey, ez);
+                _lookX = ex + fx * 100; _lookY = ey; _lookZ = ez + fz * 100;
+                _camera.lookAt(_lookX, _lookY, _lookZ);
+            } else if (_camStyle == 2) {
+                targetFov = 60 + Math.min(18, sp * 0.3);
+                _camera.position.y = Math.max(1.5, _camera.position.y - 1.3);
+                _camera.lookAt(_lookX, _lookY, _lookZ);
+            }
+            var pc:PerspectiveCamera = _camera as PerspectiveCamera;
+            if (pc != null && Math.abs(pc.fov - targetFov) > 0.05) {
+                pc.fov += (targetFov - pc.fov) * Math.min(1, dt * 6);
+                pc.updateProjectionMatrix();
+            }
+        }
+
+        private function restoreFreeFov(dt:Number):void
+        {
+            var pc:PerspectiveCamera = _camera as PerspectiveCamera;
+            if (pc != null && Math.abs(pc.fov - 55) > 0.05) {
+                pc.fov += (55 - pc.fov) * Math.min(1, dt * 6);
+                pc.updateProjectionMatrix();
+            }
+        }
+
+        private function toggleGtao():void
+        {
+            if (_pipe == null) return;
+            _pipe.aoEnabled = !_pipe.aoEnabled;
+            logLine("Shanghai GTAO: " + (_pipe.aoEnabled ? "on" : "off"));
+            if (_hud != null) _hud.showToast(_pipe.aoEnabled ? "环境光遮蔽 GTAO：开启" : "环境光遮蔽 GTAO：关闭");
+        }
+
+        private function toggleHdrPost():void
+        {
+            if (_pipe == null) return;
+            _pipe.applyHdrMode(!_pipe.postEnabled);
+            logLine("Shanghai HDR post " + (_pipe.postEnabled ? "on" : "off"));
+            if (_hud != null) _hud.showToast(_pipe.postEnabled ? "电影 HDR 后处理：开启" : "电影 HDR 后处理：关闭");
+        }
+
+        private function openCityMap():void
+        {
+            if (_cityMap == null) return;
+            _dragging = false;
+            _aerialOn = false;
+            _flyOn = false;
+            _cityMap.layout(stage.stageWidth, stage.stageHeight);
+            _cityMap.open(_camera.position.x, _camera.position.z, _lookX, _lookZ, stage);
+            _cityMap.update(_camera.position.x, _camera.position.z, _lookX, _lookZ, _player != null ? _player.x : 0, _player != null ? _player.z : 0, _playerMode);
+            logLine("Shanghai city map open");
+        }
+
+        private function buildExperienceUi():void
+        {
+            if (stage == null || _hud != null) return;
+            var self:Shanghai = this;
+            _hud = new ShHud(
+                function ():void { self.toggleCamStyle(); },
+                function ():void { self.toggleAerial(); },
+                function ():void {
+                    if (self._cityMap != null && self._cityMap.isOpen) self._cityMap.close();
+                    else self.openCityMap();
+                },
+                function ():void { self.toggleGtao(); },
+                function ():void { self.toggleHdrPost(); }
+            );
+            _cityMap = new ShCityMap(_data, function (wx:Number, wz:Number, label:String):void {
+                if (self._playerMode != 0) self.setPlayerMode(0);
+                var dx:Number = wx - self._camera.position.x, dz:Number = wz - self._camera.position.z;
+                var dist:Number = Math.sqrt(dx * dx + dz * dz);
+                var dur:Number = Math.max(1.1, Math.min(2.6, 0.9 + dist / 3200));
+                self.startFlyTo(wx - 150, 150, wz - 210, wx, 20, wz, dur);
+                self._probeDirty = true;
+                if (self._hud != null && label != "") self._hud.showToast("传送到：" + label);
+            }, function ():void {
+                self.logLine("Shanghai city map closed");
+            });
+            stage.addChild(_hud.container);
+            stage.addChild(_cityMap.container);
+        }
+
+        private function _updateExperienceUi(dt:Number):void
+        {
+            if (_hud == null) return;
+            _hud.setPanelState(_uiVisible, _mapOn && _uiVisible);
+            _hud.setPillActive(0, _camStyle != 0);
+            _hud.setPillActive(1, _aerialOn);
+            if (_cityMap != null) _hud.setPillActive(2, _cityMap.isOpen);
+            if (_pipe != null) {
+                _hud.setPillActive(3, _pipe.aoEnabled);
+                _hud.setPillActive(4, _pipe.postEnabled);
+            }
+            _locCheckT += dt;
+            if (_locCheckT >= 0.5) {
+                _locCheckT = 0;
+                var best:Number = 1e20;
+                var bestIdx:int = 0;
+                for (var i:int = 0; i < VIEWS.length; i++) {
+                    var vv:Array = VIEWS[i];
+                    var dx:Number = Number(vv[0]) - _camera.position.x;
+                    var dz:Number = Number(vv[2]) - _camera.position.z;
+                    var d2:Number = dx * dx + dz * dz;
+                    if (d2 < best) { best = d2; bestIdx = i; }
+                }
+                _locName = "附近：" + String(VIEWS[bestIdx][6]);
+            }
+            var altY:Number = (_player != null && _playerMode > 0) ? _player.y : _camera.position.y;
+            _hud.update(dt, _msAvg, _playerMode, (_player != null && _playerMode > 0) ? _player.speed : 0, altY, altY, _locName);
+            if (_cityMap != null && _cityMap.isOpen) {
+                _cityMap.update(_camera.position.x, _camera.position.z, _lookX, _lookZ,
+                    _player != null ? _player.x : 0, _player != null ? _player.z : 0, _playerMode);
+            }
+        }
+
         private function setPlayerMode(m:int):void
         {
             m = ((m % 6) + 6) % 6;
@@ -672,6 +943,8 @@ package
             _playerMode = m;
             if (_player != null) _player.setMode(m);
             _camOrbitYaw = 0;
+            _aerialOn = false; _flyOn = false;
+            if (m == 0) _camStyle = 0;
             if (m == 0 && prev != 0) {
                 applyViewpoint(_viewIdx);
             }
@@ -749,15 +1022,14 @@ package
 
             _minimap = new ShMinimap(d, _boats, function (wx:Number, wz:Number):void {
                 if (self._playerMode != 0) self.setPlayerMode(0);
-                _lookX = wx; _lookZ = wz; _lookY = 15;
-                _camera.position.set(wx - 180, Math.max(120, _camera.position.y), wz - 220);
-                _camera.lookAt(_lookX, _lookY, _lookZ);
+                self.startFlyTo(wx - 180, Math.max(120, _camera.position.y), wz - 220, wx, 15, wz, 1.15);
                 self._probeDirty = true;
             });
             _minimap.setVisible(_mapOn && _uiVisible);
             _minimap.layout(stage.stageWidth, stage.stageHeight);
             stage.addChild(_minimap.container);
             _minimap.installClick(stage);
+            buildExperienceUi();
             syncPanelModel();
         }
 
@@ -789,6 +1061,8 @@ package
                 if (_ui != null) _ui.invalidate(Dirty.ALL);
             }
             if (_minimap != null) _minimap.layout(w, h);
+            if (_hud != null) _hud.layout(w, h);
+            if (_cityMap != null) _cityMap.layout(w, h);
         }
 
         private var _camOrbitYaw:Number = 0;
@@ -806,6 +1080,8 @@ package
         {
             if (_uiVisible && _panelView != null && _panelView.blocksPointer(e.stageX, e.stageY)) return;
             if (_minimap != null && _minimap.blocksPointer(e.stageX, e.stageY)) return;
+            if (_cityMap != null && _cityMap.isOpen) return;
+            if (_hud != null && _hud.blocksPointer(e.stageX, e.stageY)) return;
             _dragging = true;
             _dragX = stage.mouseX;
             _dragY = stage.mouseY;
@@ -816,7 +1092,9 @@ package
         }
         private function onMouseMove(e:MouseEvent):void
         {
+            if (_cityMap != null && _cityMap.isOpen) { _dragging = false; return; }
             if (!_dragging) return;
+            _aerialOn = false; _flyOn = false;
             var dx:Number = stage.mouseX - _dragX;
             var dy:Number = stage.mouseY - _dragY;
             _dragX = stage.mouseX; _dragY = stage.mouseY;
@@ -840,6 +1118,9 @@ package
         {
             if (_uiVisible && _panelView != null && _panelView.blocksPointer(e.stageX, e.stageY)) return;
             if (_minimap != null && _minimap.blocksPointer(e.stageX, e.stageY)) return;
+            if (_cityMap != null && _cityMap.isOpen) return;
+            if (_hud != null && _hud.blocksPointer(e.stageX, e.stageY)) return;
+            _aerialOn = false;
             var factor:Number = e.delta > 0 ? 0.90 : 1.11;
             if (_playerMode != 0 && _player != null) {
                 _player.zoomWheel(factor);

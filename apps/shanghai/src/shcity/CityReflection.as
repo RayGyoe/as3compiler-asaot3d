@@ -63,6 +63,8 @@ package shcity
         private var _h:int = 0;
         private var _cam:PerspectiveCamera;
         private var _logged:Boolean = false;
+        public var linearHdr:Boolean = false;
+        private var _mapFloat:Boolean = false;
 
         public function CityReflection(renderer:NativeShaderRenderer, context:Context3D)
         {
@@ -138,9 +140,11 @@ package shcity
 
             var w:int = backW >> 1; if (w < 2) w = 2;
             var h:int = backH >> 1; if (h < 2) h = 2;
-            if (_map == null || _w != w || _h != h)
+            if (_map == null || _w != w || _h != h || _mapFloat != linearHdr)
             {
-                _map = _native["createTexture"](w, h, "bgra", true, false) as TextureBase;
+                if (_map != null) _map.dispose();
+                _map = _native["createTexture"](w, h, linearHdr ? "rgbaHalfFloat" : "bgra", true, false) as TextureBase;
+                _mapFloat = linearHdr;
                 _w = w; _h = h;
                 if (_map == null)
                 {

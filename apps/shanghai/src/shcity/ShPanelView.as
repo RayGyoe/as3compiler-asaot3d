@@ -119,7 +119,7 @@ package shcity
             for (var v:int = 0; v < 10; v += 2) kids.push(makeViewRow(v, halfW));
 
             kids.push(divider({ size: [Length.pct(1), Length.px(1)], background: 0x25334A }));
-            kids.push(text("H 隐藏面板 · J/K/B/N/M 快捷键", { text: { fontSize: 10, color: 0x9DB2CE } }));
+            kids.push(text("Tab 全屏地图 · Z 镜头 · U 航拍 · O 环境光", { text: { fontSize: 10, color: 0x9DB2CE } }));
 
             return row({ flexDirection: "row", justifyContent: "flex-end",
                          size: [Length.pct(1), Length.pct(1)] }, [

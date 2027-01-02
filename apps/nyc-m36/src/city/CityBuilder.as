@@ -21,6 +21,7 @@
 // costs ~10 draws instead of 3,384.
 package city
 {
+    import flash.utils.Dictionary;
     import asaot.three.core.BufferAttribute;
     import asaot.three.core.BufferGeometry;
     import asaot.three.core.Object3D;
@@ -98,7 +99,7 @@ package city
             buildStreetPaint(root);
             buildManholes(root);
             buildBuildings(root);
-            buildTrees(root);
+            if (!CityTrees.replacesTrees) buildTrees(root);
             buildSubway(root);
             buildFoodCarts(root);
             buildBillboards(root);
@@ -117,30 +118,8 @@ package city
             var gw:Number = _data.windowX1 - _data.windowX0;
             var gd:Number = _data.windowZ1 - _data.windowZ0;
             var plane:PlaneGeometry = new PlaneGeometry(gw, gd, 1, 1);
-            var material:MeshStandardMaterial = new MeshStandardMaterial();
-            // Tagged so CityNativeSet knows this is the one surface that takes the
-            // planar reflection (CityReflection / CityNative.FS uHasReflection).
-            material.name = "asphalt";
-            material.color.setHex(0xffffff);
-            // A wet street, but NOT a mirror, and not darker than a dry one: dropping
-            // roughness narrows the sun's GGX lobe, and the road is the largest surface
-            // in frame, so 0.62 measured a whole-frame mean of 61 with washed-out white
-            // asphalt while 0.78 fell to 35. 0.90 is where the probe still shows a sheen
-            // at grazing angles and the road keeps the luminance the exposure was tuned
-            // against.
-            material.roughness = 0.90;
-            material.metalness = 0.03;
-            var map:Texture = CityTextures.asphalt();
-            // Same 40 m tile as the old 16 km plane's repeat 400.
-            map.repeat.set(gw / 40.0, gd / 40.0);
-            material.map = map;
-            // Night bounce. 0x33291d was a warm sodium brown and, once the exposure went
-            // to 1.30, it turned the whole street into mud: every square metre of road
-            // read the same colour, which is the one thing real night asphalt never
-            // does (it is dark and it is cool; the warmth comes in pools under lamps).
-            material.emissive.setHex(0x1b2027);
-            material.emissiveIntensity = 0;
-            _city.grounds.push(material);
+            // Batch 43: LEaN/water-wave puddle asphalt in deferred G-buffer (SSR handles puddle mirror).
+            var material:ShaderMaterial = NycFacadeMaterials.groundRoadMaterial();
 
             var mesh:Mesh = new Mesh(plane, material);
             // PlaneGeometry lies in XY; lay it down so its +Y becomes world +Y.
@@ -170,16 +149,7 @@ package city
             }
             if (geo.isEmpty) return;
 
-            var material:MeshStandardMaterial = new MeshStandardMaterial();
-            // Gap batch P0-A: the pavement still measured ~1.2x the reference after
-            // the light-balance pass; 0xd6d3cc (0.84) lands it just under 0.85x of
-            // the old value without turning the concrete into asphalt.
-            material.color.setHex(0xd6d3cc);
-            material.roughness = 0.95;
-            material.map = CityTextures.sidewalk();
-            material.emissive.setHex(0x212429);
-            material.emissiveIntensity = 0;
-            _city.grounds.push(material);
+            var material:Material = NycFacadeMaterials.groundSidewalkMaterial();
             addChunks(root, geo, material, "sidewalks", false, true);
         }
 
@@ -239,14 +209,7 @@ package city
             }
             if (geo.isEmpty) return;
 
-            var material:MeshStandardMaterial = new MeshStandardMaterial();
-            // 0x8e8a80, not the paving's white: the curb saw the sun head-on and the
-            // white texture turned the 13 cm face into a bright band brighter than
-            // the pavement it edges.
-            material.color.setHex(0x6e6a62);
-            material.roughness = 0.98;
-            material.map = CityTextures.sidewalk();
-            material.side = MeshStandardMaterial.DoubleSide;
+            var material:Material = NycFacadeMaterials.groundCurbMaterial();
             addChunks(root, geo, material, "curbs", false, true);
         }
 
@@ -1434,7 +1397,13 @@ package city
         {
             var geos:Vector.<CityGeo> = new Vector.<CityGeo>();
             var i:int;
-            for (i = 0; i < CITY_STYLES; i++) geos.push(new CityGeo(58000));
+            for (i = 0; i < CITY_STYLES; i++)
+            {
+                var cgStyle:CityGeo = new CityGeo(58000);
+                cgStyle.enableBoxWall();
+                geos.push(cgStyle);
+            }
+            buildNeighbourIndex();
 
             var roofGeo:CityGeo = new CityGeo(58000);
             // Ground-floor shop strip. One bucket, not four: the tile carries its
@@ -1444,10 +1413,6 @@ package city
             // tile cannot fake, because it has to stick OUT of the wall. Same wall
             // walk as the storefront strip, a deterministic subset of the bays.
             var awningGeo:CityGeo = new CityGeo(58000);
-            // Rooftop water towers: the one silhouette that says "New York" from
-            // the air, and the cheapest one to fake (a tank + a conical lid + a
-            // dark leg band, six sides).
-            var towerGeo:CityGeo = new CityGeo(24000);
             // Fire escapes (README gap batch 7): thin iron balconies on a street-facing
             // wall of pre-war masonry buildings. One extra mesh, built once with the
             // city -- nothing per-frame.
@@ -1479,11 +1444,21 @@ package city
                     if (bpz < bminZ) bminZ = bpz;
                     if (bpz > bmaxZ) bmaxZ = bpz;
                 }
-                var style:int = facadeStyle((bminX + bmaxX) * 0.5, (bminZ + bmaxZ) * 0.5, year);
+                var cxFoot:Number = (bminX + bmaxX) * 0.5, czFoot:Number = (bminZ + bmaxZ) * 0.5;
+                var style:int = facadeStyle(cxFoot, czFoot, year);
                 styleCount[style]++;
                 var geo:CityGeo = geos[style];
-                var periodU:Number = CityTextures.facadePeriodU(style);
-                var periodV:Number = CityTextures.facadePeriodV(style);
+                var seedInt:int = Math.round(cxFoot * 31 + czFoot * 17);
+                var bTone:Number = mulberry(seedInt);
+                var seedVal:Number = (seedInt % 1000) + 0.1 + 0.8 * bTone;
+                var topY:Number = City.SIDEWALK_Y + height;
+                var boxY:Number = topY - 0.22;
+                // buildings.js:392 storefronts = !inPark && !landmark && height>=6 && rand^store < 0.55
+                // (landmarks already skipped by CityLandmarks.isReserved above).
+                var hasStorefront:Boolean = height >= 6 && !_inPark2(cxFoot, czFoot) && mulberry((seedInt ^ 0x53544f52) | 0) < 0.55;
+                b["storefronts"] = hasStorefront;
+                var groundFloorB:Number = storeyFloorHeight(style);
+                var neighboursOK:Boolean = style < 2 && height <= 60;
 
                 var s:int;
                 for (s = 0; s < shells.length; s++)
@@ -1491,10 +1466,9 @@ package city
                     var rings:Array = shells[s] as Array;
                     var outer:Array = ccw(rings[0] as Array, true);
                     if (outer.length < 6) continue;
-                    extrudeShell(geo, outer, City.SIDEWALK_Y, City.SIDEWALK_Y + height, periodU, periodV);
-                    storeShell(storeGeo, awningGeo, outer, City.SIDEWALK_Y, height);
-                    roofGeo.addRoofCap(outer, City.SIDEWALK_Y + height, CityTextures.ROOF_UV);
-                    maybeWaterTower(towerGeo, outer, height, i);
+                    extrudeGBufferShell(geo, outer, City.SIDEWALK_Y, topY, height, boxY, seedVal, false,
+                                        hasStorefront, neighboursOK, i, groundFloorB);
+                    roofGeo.addRoofCap(outer, topY, CityTextures.ROOF_UV);
                     maybeFireEscape(escapeGeo, outer, City.SIDEWALK_Y, height, style, i);
 
                     var holes:Array = rings[1] as Array;
@@ -1503,228 +1477,44 @@ package city
                     {
                         var hole:Array = ccw(holes[h] as Array, false);
                         if (hole.length < 6) continue;
-                        extrudeShell(geo, hole, City.SIDEWALK_Y, City.SIDEWALK_Y + height, periodU, periodV);
+                        extrudeGBufferShell(geo, hole, City.SIDEWALK_Y, topY, height, boxY, seedVal, true,
+                                            false, false, i);
                     }
                 }
             }
 
 
-            // ---- Rooftop details (batch 21): cornices, HVAC chillers, sidewalk
-            // sheds -- all instanced from one unit box each via iXform/iSize (D310).
-            var cornXf:Vector.<Number> = new Vector.<Number>();
-            var cornSz:Vector.<Number> = new Vector.<Number>();
-            var hvacXf:Vector.<Number> = new Vector.<Number>();
-            var hvacSz:Vector.<Number> = new Vector.<Number>();
-            var shedXf:Vector.<Number> = new Vector.<Number>();
-            var shedSz:Vector.<Number> = new Vector.<Number>();
-            var maxCorn:int = 7000;
-            var maxHvac:int = 1600;
-            var maxShed:int = 300;
+            // Batch 41: reference addBuildingDetails roof placement (128 m reserve grid +
+            // roofSpot polygon checks), 3-part 12-side cedar water towers, weathered
+            // stone cornices and fan/louver HVAC in G-buffer instanced draws.
+            var b41RoofStats:Object = NycRoofDetails.buildAndAdd(_data, root);
+            _city.drawMeshes += int(b41RoofStats["drawCalls"]);
 
-            var rd:int;
-            for (rd = 0; rd < n; rd++)
-            {
-                if (CityLandmarks.isReserved(_data.minX[rd], _data.minZ[rd],
-                                             _data.maxX[rd], _data.maxZ[rd])) continue;
-                var rb:Object = _data.buildings[rd];
-                var rh:Number = Number(rb["h"]);
-                if (rh < 6) continue;
-                var ryear:int = int(rb["y"]);
-                var rshells:Array = rb["s"] as Array;
-                var rring:Array = ccw((rshells[0] as Array)[0] as Array, true);
-                var rc:int = rring.length / 2;
-                if (rc < 3) continue;
-                var rminX:Number = Number.MAX_VALUE, rmaxX:Number = -Number.MAX_VALUE;
-                var rminZ:Number = Number.MAX_VALUE, rmaxZ:Number = -Number.MAX_VALUE;
-                var kk:int;
-                for (kk = 0; kk < rc; kk++)
-                {
-                    var qx:Number = Number(rring[kk * 2]);
-                    var qz:Number = Number(rring[kk * 2 + 1]);
-                    if (qx < rminX) rminX = qx;
-                    if (qx > rmaxX) rmaxX = qx;
-                    if (qz < rminZ) rminZ = qz;
-                    if (qz > rmaxZ) rmaxZ = qz;
-                }
-                var rcx:Number = (rminX + rmaxX) * 0.5;
-                var rcz:Number = (rminZ + rmaxZ) * 0.5;
-                style = facadeStyle(rcx, rcz, ryear);
-                var masonry:Boolean = style < 2;
-                var rrand:Function = roofRng(Math.round(rcx * 31 + rcz * 17));
-                rrand();                      // the tone draw facadeStyle consumed
-                var roofY:Number = City.SIDEWALK_Y + rh;
-                var rw:Number = rmaxX - rminX;
-                var rdp:Number = rmaxZ - rminZ;
-
-                // Cornices (masonry only): up to 16 roof edges of >= 4 m, a
-                // 0.55 x 0.65 m trim box hung 0.6*h under the roof line
-                // (reference addBuildingDetails cornices, MAX_CORNICES 7000).
-                var ce:int;
-                var done:int = 0;
-                if (masonry)
-                {
-                    for (ce = 0; ce < rc && done < 16; ce++)
-                    {
-                        if ((cornXf.length >> 2) >= maxCorn) break;
-                        var cj:int = (ce + 1) % rc;
-                        var cax:Number = Number(rring[ce * 2]);
-                        var caz:Number = Number(rring[ce * 2 + 1]);
-                        var cbx:Number = Number(rring[cj * 2]);
-                        var cbz:Number = Number(rring[cj * 2 + 1]);
-                        var cdx:Number = cbx - cax;
-                        var cdz:Number = cbz - caz;
-                        var clen:Number = Math.sqrt(cdx * cdx + cdz * cdz);
-                        if (clen < 4.0) continue;
-                        var cnx:Number = cdz / clen;
-                        var cnz:Number = -cdx / clen;
-                        _inst(cornXf, cornSz, (cax + cbx) * 0.5 - cnx * 0.1, roofY - 0.33,
-                              (caz + cbz) * 0.5 - cnz * 0.1, Math.atan2(-cnx, -cnz),
-                              clen - 0.1, 0.55, 0.65);
-                        done++;
-                    }
-                }
-
-                // HVAC chiller (reference: rand() < 0.35; w, d 2.4..5.0 m; h 2.4
-                // masonry / 3.4 glass), clamped inside the roof rectangle.
-                var hvW:Number = 2.4 + rrand() * 2.6;
-                var hvD:Number = 2.4 + rrand() * 2.6;
-                var hvRoll:Number = rrand();
-                if (hvRoll < 0.35 && (hvacXf.length >> 2) < maxHvac && rw >= hvW + 1.0 && rdp >= hvD + 1.0)
-                {
-                    var hvH:Number = masonry ? 2.4 : 3.4;
-                    var hxm:Number = hvW * 0.5 + 0.5;
-                    var hzm:Number = hvD * 0.5 + 0.5;
-                    var hxp:Number = Math.max(rminX + hxm, Math.min(rmaxX - hxm, rcx - rw * 0.14));
-                    var hzp:Number = Math.max(rminZ + hzm, Math.min(rmaxZ - hzm, rcz + rdp * 0.12));
-                    _inst(hvacXf, hvacSz, hxp, roofY + hvH * 0.5, hzp, 0, hvW, hvH, hvD);
-                }
-
-                // Sidewalk construction shed (reference: one per building with
-                // rand() < 0.06; 3.8 m deep, up to 8.5 m long, deck at 3.6 m).
-                if ((shedXf.length >> 2) < maxShed && rrand() < 0.06)
-                {
-                    var sbest:int = -1;
-                    var sbestLen:Number = 0;
-                    var sbestNx:Number = 0;
-                    var sbestNz:Number = 0;
-                    var se:int;
-                    for (se = 0; se < rc; se++)
-                    {
-                        var sj:int = (se + 1) % rc;
-                        var sax:Number = Number(rring[se * 2]);
-                        var saz:Number = Number(rring[se * 2 + 1]);
-                        var sbx:Number = Number(rring[sj * 2]);
-                        var sbz:Number = Number(rring[sj * 2 + 1]);
-                        var sdx:Number = sbx - sax;
-                        var sdz:Number = sbz - saz;
-                        var slen:Number = Math.sqrt(sdx * sdx + sdz * sdz);
-                        if (slen < 4.0 || slen <= sbestLen) continue;
-                        var snx:Number = sdz / slen;
-                        var snz:Number = -sdx / slen;
-                        // 2.6 m out from the wall must be open sidewalk.
-                        if (_data.blocked((sax + sbx) * 0.5 + snx * 2.6, (saz + sbz) * 0.5 + snz * 2.6, 0.4)) continue;
-                        sbest = se;
-                        sbestLen = slen;
-                        sbestNx = snx;
-                        sbestNz = snz;
-                    }
-                    if (sbest >= 0)
-                    {
-                        var ske:int = (sbest + 1) % rc;
-                        var smx:Number = (Number(rring[sbest * 2]) + Number(rring[ske * 2])) * 0.5;
-                        var smz:Number = (Number(rring[sbest * 2 + 1]) + Number(rring[ske * 2 + 1])) * 0.5;
-                        _inst(shedXf, shedSz, smx + sbestNx * 2.0, 3.82, smz + sbestNz * 2.0,
-                              Math.atan2(-sbestNx, -sbestNz), 3.8, 0.85, Math.min(8.5, sbestLen - 0.5));
-                    }
-                }
-            }
-
-            if (cornXf.length > 0)
-            {
-                var cornMat:MeshStandardMaterial = new MeshStandardMaterial();
-                cornMat.color.setHex(0xc8bca6);
-                cornMat.roughness = 0.78;
-                cornMat.metalness = 0.08;
-                _addInstanced(root, _unitBox(), cornMat, "cornices", cornXf, cornSz, true, true);
-            }
-            if (hvacXf.length > 0)
-            {
-                var hvacMat:MeshStandardMaterial = new MeshStandardMaterial();
-                hvacMat.color.setHex(0x7c848c);
-                hvacMat.roughness = 0.52;
-                hvacMat.metalness = 0.45;
-                _addInstanced(root, _unitBox(), hvacMat, "hvac-units", hvacXf, hvacSz, true, true);
-            }
-            if (shedXf.length > 0)
-            {
-                var shedMat:MeshStandardMaterial = new MeshStandardMaterial();
-                shedMat.color.setHex(0x214f37);
-                shedMat.roughness = 0.6;
-                shedMat.metalness = 0.25;
-                _addInstanced(root, _unitBox(), shedMat, "scaffold-sheds", shedXf, shedSz, true, true);
-            }
-            trace("[CityBuilder] roof details: " + (cornXf.length >> 2) + " cornices, "
-                  + (hvacXf.length >> 2) + " HVAC, " + (shedXf.length >> 2) + " scaffold sheds");
             trace("[CityBuilder] facades: " + styleCount[0] + "/" + styleCount[1] + "/"
                   + styleCount[2] + "/" + styleCount[3] + "/" + styleCount[4]
                   + " (limestone/brick/teal/bronze/silver)");
 
             var j:int;
+            // Batch 42: five surveyed facade styles rendered by per-pixel G-buffer
+            // ShaderMaterial templates (parallax interiors, window frames/sills/piers,
+            // entrance doors, bump normals). Per-building look comes from aBox.w in the
+            // vertex shader -- still exactly 5 shared programs for 5 styles (plus
+            // style 5 cached on demand). uInteriorGlow flows via NycDeferred custom
+            // G-buffer lightState (opts.lightState["interiorGlow"]), so _city.facades
+            // (legacy MeshStandardMaterial list) is intentionally left untouched.
             for (j = 0; j < CityTextures.FACADE_STYLES; j++)
             {
-                var material:MeshStandardMaterial = new MeshStandardMaterial();
-                // The tile carries the reference's stone / glass / frame hue, so
-                // the material colour is white and roughness alone tunes the sheen.
-                material.color.setHex(0xffffff);
-                material.roughness = STYLE_ROUGH[j];
-                // Metalness stays 0 even though an environment probe now exists: the
-                // probe is a single sky sample, so paying for it out of the diffuse
-                // term (albedo * (1 - metalness)) loses more than the reflection adds.
-                // The glass styles get their sheen from roughness instead, which is
-                // what CityNativeSet.envIntensity keys off.
-                material.metalness = 0.0;
-                // Name every curtain-wall style "glass": CityNativeSet reads it to
-                // give exactly these materials the reflection probe (uHasProbe).
-                material.name = CityTextures.facadeIsGlass(j) ? "glass" : "facade" + j;
-                material.map = CityTextures.facade(j, false);
-                material.emissiveMap = CityTextures.facade(j, true);
-                // The emissive tile carries the warm / cool window colours itself
-                // (reference warmth per style), so the material emissive is white.
-                material.emissive.setHex(0xffffff);
-                material.emissiveIntensity = 0;
-                _city.facades.push(material);
-                addChunks(root, geos[j], material, "buildings" + j, true, true);
+                var facadeMat:ShaderMaterial = NycFacadeMaterials.facadeStyleMaterial(j);
+                if (!CityB44.replacesLegacy) addChunks(root, geos[j], facadeMat, "buildings-gb" + j, true, true);
             }
 
-            // Storefronts: albedo tile + the lit companion as the emissive map, so
-            // the shops come up with the street lamps rather than with the sun.
-            var storeMaterial:MeshStandardMaterial = new MeshStandardMaterial();
-            storeMaterial.color.setHex(0xffffff);
-            storeMaterial.roughness = 0.45;
-            storeMaterial.metalness = 0.0;
-            storeMaterial.map = CityTextures.storefront(false);
-            storeMaterial.emissiveMap = CityTextures.storefront(true);
-            storeMaterial.emissive.setHex(0xffffff);
-            storeMaterial.emissiveIntensity = 0;
-            _city.storefronts.push(storeMaterial);
-            addChunks(root, storeGeo, storeMaterial, "storefronts", true, true);
+            // Batch 43 replaces this legacy ground-floor strip with createStorefrontMaterial
+            // 3D shop interiors cut at each style's groundFloor height; until then the
+            // G-buffer facade's own ground-floor glazing/masks render ground floors without
+            // double-drawn bitmap strips. Awnings above still come from awningGeo below.
 
-            // Awnings: matte canvas, one colour. Casting a shadow is the point --
-            // an awning's shadow line across the shopfront is most of why it reads
-            // as projecting instead of painted on.
-            var awningMaterial:MeshStandardMaterial = new MeshStandardMaterial();
-            awningMaterial.color.setHex(0xa6402e);
-            awningMaterial.roughness = 0.9;
-            awningMaterial.metalness = 0.0;
-            addChunks(root, awningGeo, awningMaterial, "awnings", true, true);
-
-            var towerMaterial:MeshStandardMaterial = new MeshStandardMaterial();
-            // Cedar tanks weather to a grey-brown; a bright tank would read as a
-            // vent box, which is exactly the thing this is meant to stop looking like.
-            towerMaterial.color.setHex(0x6d6152);
-            towerMaterial.roughness = 0.92;
-            towerMaterial.metalness = 0.0;
-            addChunks(root, towerGeo, towerMaterial, "water-towers", true, true);
+            // Batch 43: storefront interiors, reference awnings & blade signs built from NycRoofDetails streams.
+            buildB43StorefrontsAndAwnings(root);
 
             var escapeMaterial:MeshStandardMaterial = new MeshStandardMaterial();
             // Dark wrought iron, lifted off pure black so the sun still shapes it
@@ -1733,7 +1523,7 @@ package city
             escapeMaterial.color.setHex(0x3a3f46);
             escapeMaterial.roughness = 0.86;
             escapeMaterial.metalness = 0.0;
-            addChunks(root, escapeGeo, escapeMaterial, "fire-escapes", true, true);
+            if (!CityB44.replacesLegacy) addChunks(root, escapeGeo, escapeMaterial, "fire-escapes", true, true);
 
             var roofMaterial:MeshStandardMaterial = new MeshStandardMaterial();
             // 0x6f6b63 read as a black slab from the Empire State deck: a roof is
@@ -1746,8 +1536,11 @@ package city
             roofMaterial.color.setHex(0xffffff);
             roofMaterial.roughness = 0.95;
             roofMaterial.map = CityTextures.roof();
+            // _city.roofs stays the MeshStandardMaterial used by CityIsland's outer
+            // island roofs; inner-island roof caps render procedural flatRoof()
+            // (roofing felt rolls, tar laps, pond rings, patches) in G-buffer.
             _city.roofs = roofMaterial;
-            addChunks(root, roofGeo, roofMaterial, "roofs", true, true);
+            if (!CityB44.replacesLegacy) addChunks(root, roofGeo, NycFacadeMaterials.roofFlatMaterial(), "roofs-b41-flatroof", true, true);
 
             // Bounds for the scene culling debug and the acceptance log.
             _city.wallTriangles = 0;
@@ -1758,6 +1551,36 @@ package city
         // Deterministic facade style for a surveyed building: the reference picks
         // it from b.year and the FIRST mulberry32(round(cx*31 + cz*17)) draw
         // (buildings.js:339-344). Reproduced bit-for-bit so the street mix matches.
+        public static const GROUND_FLOOR_HEIGHTS:Array = [3.7, 3.5, 3.9, 3.8, 4.1, 3.6];
+        public static var lastStorefrontQuadCount:int = 0;
+        public static var lastAwningCount:int = 0;
+        public static var lastBladeCount:int = 0;
+
+        public static function storeyFloorHeight(style:int):Number
+        {
+            var k:int = style < 0 ? 0 : (style > 5 ? 5 : style);
+            return Number(GROUND_FLOOR_HEIGHTS[k]);
+        }
+
+        // Exact building-details.js shopAt(x, z) integer hash (zero rand() draws).
+        public static function shopAt(x:Number, z:Number):Object
+        {
+            var ix:int = int(Math.round(x * 4.0));
+            var iz:int = int(Math.round(z * 4.0));
+            var h:int = (mulberryImul(ix, int(0x9e3779b1)) ^ mulberryImul(iz, int(0x85ebca77))) | 0;
+            var i:int, u:Number, r:Array = [];
+            for (i = 0; i < 3; i++) {
+                h = mulberryImul(h ^ (h >>> 16), int(0x7feb352d));
+                h = mulberryImul(h ^ (h >>> 15), int(0x846ca68b));
+                h = (h ^ (h >>> 16)) | 0;
+                u = (h < 0 ? Number(h) + 4294967296.0 : Number(h)) / 4294967296.0;
+                r.push(u);
+            }
+            return { "shop": ix + "," + iz,
+                "namePick": (Math.floor(Number(r[0]) * 4096.0) + 0.5) / 4096.0,
+                "seed": Math.floor(Number(r[1]) * 1000.0),
+                "lit": Number(r[2]) < 0.72 };
+        }
         public static function facadeStyle(cx:Number, cz:Number, year:int):int
         {
             var tone:Number = mulberry(Math.round(cx * 31 + cz * 17));
@@ -1796,44 +1619,6 @@ package city
                 t = (t + CityBuilder.mulberryImul(t ^ (t >>> 7), 61 | t)) ^ t;
                 return ((t ^ (t >>> 14)) >>> 0) / 4294967296.0;
             };
-        }
-
-        // One water tower per eligible roof. Eligibility is deliberately narrow:
-        // only masonry-height buildings (a 300 m curtain-wall tower has plant rooms,
-        // not a cedar tank) with a roof wide enough that the tank is not hanging over
-        // the parapet, and only every fourth one so a block does not look combed.
-        private function maybeWaterTower(geo:CityGeo, ring:Array, height:Number, index:int):void
-        {
-            if (height < 18 || height > 145) return;
-            if ((index % 4) != 0) return;
-            var n:int = ring.length / 2;
-            if (n < 3) return;
-            var minX:Number = Number.MAX_VALUE, maxX:Number = -Number.MAX_VALUE;
-            var minZ:Number = Number.MAX_VALUE, maxZ:Number = -Number.MAX_VALUE;
-            var i:int;
-            for (i = 0; i < n; i++)
-            {
-                var px:Number = Number(ring[i * 2]);
-                var pz:Number = Number(ring[i * 2 + 1]);
-                if (px < minX) minX = px;
-                if (px > maxX) maxX = px;
-                if (pz < minZ) minZ = pz;
-                if (pz > maxZ) maxZ = pz;
-            }
-            var sx:Number = maxX - minX;
-            var sz:Number = maxZ - minZ;
-            if (sx < 11 || sz < 11) return;
-            var cx:Number = (minX + maxX) * 0.5;
-            var cz:Number = (minZ + maxZ) * 0.5;
-            // Nudged off-centre, like a real one squatting on the rear of the roof.
-            cx += sx * 0.18;
-            cz -= sz * 0.14;
-            var roofY:Number = City.SIDEWALK_Y + height;
-            var radius:Number = 2.4 + ((index % 3) * 0.35);
-            // Frame: a dark stand the tank sits on, so it does not grow out of the roof.
-            geo.addPrism(cx, cz, roofY, roofY + 3.2, radius * 0.62, 6);
-            geo.addPrism(cx, cz, roofY + 3.2, roofY + 8.0, radius, 6);
-            geo.addCone(cx, cz, roofY + 8.0, roofY + 9.9, radius * 1.06, 6);
         }
 
         // Fire escape: a stack of iron landings on a STREET-FACING wall of a
@@ -2120,7 +1905,137 @@ package city
             }
         }
 
-        // Ring orientation, without allocating for the common case. `wantCCW`
+
+        // Batch 42: neighbour bbox + footprint spatial hash (128 m cells) for partyWallHeight
+        // (building-footprints.js:6-23; reference queries getNeighbours only for masonry i<2,
+        // height <= 60, padding = 2 m). Sample points sit 1 m outside the wall along its
+        // outward normal (for CCW rings outward is (dz, -dx)/len, matching addWall).
+        private var _nbCellOwner:Dictionary = new Dictionary();
+        private var _nbX0:Vector.<Number> = new Vector.<Number>();
+        private var _nbX1:Vector.<Number> = new Vector.<Number>();
+        private var _nbZ0:Vector.<Number> = new Vector.<Number>();
+        private var _nbZ1:Vector.<Number> = new Vector.<Number>();
+
+        private function buildNeighbourIndex():void
+        {
+            _nbCellOwner = new Dictionary();
+            _nbX0 = new Vector.<Number>(); _nbX1 = new Vector.<Number>();
+            _nbZ0 = new Vector.<Number>(); _nbZ1 = new Vector.<Number>();
+            var n:int = _data.buildingCount;
+            for (var i:int = 0; i < n; i++)
+            {
+                var b:Object = _data.buildings[i];
+                var h:Number = Number(b["h"]);
+                if (!(h > 0)) continue;
+                var x0:Number = Number(b["minX"]), x1:Number = Number(b["maxX"]);
+                var z0:Number = Number(b["minZ"]), z1:Number = Number(b["maxZ"]);
+                if (isNaN(x0) || isNaN(z0)) {
+                    var s0:Array = (b["s"] as Array)[0] as Array;
+                    var r0:Array = s0[0] as Array;
+                    x0 = Number.MAX_VALUE; z0 = Number.MAX_VALUE;
+                    x1 = -Number.MAX_VALUE; z1 = -Number.MAX_VALUE;
+                    for (var k:int = 0; k < r0.length / 2; k++) {
+                        var px:Number = Number(r0[k * 2]), pz:Number = Number(r0[k * 2 + 1]);
+                        if (px < x0) x0 = px; if (px > x1) x1 = px;
+                        if (pz < z0) z0 = pz; if (pz > z1) z1 = pz;
+                    }
+                }
+                _nbX0.push(x0); _nbX1.push(x1); _nbZ0.push(z0); _nbZ1.push(z1);
+                var ix0:int = Math.floor((x0 - 2) / 128), ix1:int = Math.floor((x1 + 2) / 128);
+                var iz0:int = Math.floor((z0 - 2) / 128), iz1:int = Math.floor((z1 + 2) / 128);
+                for (var ix:int = ix0; ix <= ix1; ix++) {
+                    for (var iz:int = iz0; iz <= iz1; iz++) {
+                        var key:String = ix + "," + iz;
+                        var list:Vector.<int> = _nbCellOwner[key] as Vector.<int>;
+                        if (list == null) { list = new Vector.<int>(); _nbCellOwner[key] = list; }
+                        list.push(i);
+                    }
+                }
+            }
+        }
+
+        private function partyWallHeightLocal(selfIdx:int, ax:Number, az:Number, bx:Number, bz:Number, wallH:Number):Number
+        {
+            var dx:Number = bx - ax, dz:Number = bz - az;
+            var length:Number = Math.sqrt(dx * dx + dz * dz);
+            if (length < 0.05) return 0;
+            var nx:Number = dz / length, nz:Number = -dx / length;
+            var outH:Number = 0;
+            var ts:Array = [0.15, 0.5, 0.85];
+            for (var ti:int = 0; ti < 3; ti++) {
+                var t:Number = Number(ts[ti]);
+                var sx:Number = ax + dx * t + nx, sz:Number = az + dz * t + nz;
+                var key:String = Math.floor(sx / 128) + "," + Math.floor(sz / 128);
+                var list:Vector.<int> = _nbCellOwner[key] as Vector.<int>;
+                var roof:Number = 0;
+                if (list != null) {
+                    for (var li:int = 0; li < list.length; li++) {
+                        var k:int = list[li];
+                        if (k == selfIdx) continue;
+                        var b:Object = _data.buildings[k];
+                        var kh:Number = Number(b["h"]);
+                        if (!(kh > 0)) continue;
+                        if (sx < _nbX0[k] || sx > _nbX1[k] || sz < _nbZ0[k] || sz > _nbZ1[k]) continue;
+                        var shells:Array = b["s"] as Array;
+                        var insideAny:Boolean = false;
+                        for (var si:int = 0; si < shells.length; si++) {
+                            var outer:Array = (shells[si] as Array)[0] as Array;
+                            if (pointInFlatRing(outer, sx, sz)) { insideAny = true; break; }
+                        }
+                        if (insideAny && kh > roof) roof = kh;
+                    }
+                }
+                if (roof <= 0) return 0;
+                if (roof > outH) outH = roof;
+            }
+            return outH;
+        }
+
+        private static function pointInFlatRing(ring:Array, x:Number, z:Number):Boolean
+        {
+            var n:int = ring.length / 2;
+            var inside:Boolean = false;
+            var j:int = n - 1;
+            for (var i:int = 0; i < n; j = i++) {
+                var xi:Number = Number(ring[i * 2]), zi:Number = Number(ring[i * 2 + 1]);
+                var xj:Number = Number(ring[j * 2]), zj:Number = Number(ring[j * 2 + 1]);
+                if (((zi > z) != (zj > z)) && (x < (xj - xi) * (z - zi) / ((zj - zi) + 1e-12) + xi)) inside = !inside;
+            }
+            return inside;
+        }
+
+        // Extrude a closed CCW ring (outer) or CW hole ring with outward-facing winding
+        // matching addWall, attaching aBox/aWall for nycFacadeCell footprintLocal mode.
+        private function extrudeGBufferShell(geo:CityGeo, ring:Array, baseY:Number, topY:Number,
+                                             height:Number, boxY:Number, seedVal:Number, isHole:Boolean,
+                                             hasStorefront:Boolean, neighboursOK:Boolean, selfIdx:int, groundFloor:Number = -1.0):void
+        {
+            var n:int = ring.length / 2;
+            for (var i:int = 0; i < n; i++) {
+                var j:int = (i + 1) % n;
+                var ax:Number = Number(ring[i * 2]), az:Number = Number(ring[i * 2 + 1]);
+                var bx:Number = Number(ring[j * 2]), bz:Number = Number(ring[j * 2 + 1]);
+                var dx:Number = bx - ax, dz:Number = bz - az;
+                var width:Number = Math.sqrt(dx * dx + dz * dz);
+                if (width < 0.05) continue;
+                var adjacentH:Number = 0;
+                if (!isHole && neighboursOK) adjacentH = partyWallHeightLocal(selfIdx, ax, az, bx, bz, height);
+                var kind:int;
+                if (isHole) kind = 2;            // WALL_KINDS.rear
+                else if (adjacentH > 0) kind = 3; // WALL_KINDS.lotLine
+                else if (hasStorefront) kind = 0; // WALL_KINDS.shop
+                else kind = 1;                   // WALL_KINDS.front
+                var exposedH:Number = adjacentH > 0 ? Math.max(0, topY - adjacentH) : height;
+                var reverse:Boolean = (Math.abs(dz) >= Math.abs(dx) ? dz : dx) < 0;
+                var alongA:Number = reverse ? 1 : 0;
+                var alongB:Number = reverse ? 0 : 1;
+                var wallBottom:Number = baseY;
+                if (kind == 0 && groundFloor > baseY + 0.05 && topY - groundFloor > 0.05) wallBottom = groundFloor;
+                geo.addFacadeWall(ax, az, bx, bz, wallBottom, topY, width, boxY, exposedH, seedVal, alongA, alongB, kind);
+            }
+        }
+
+        // Ring orientation, without allocating for the common case. wantCCW
         // selects the winding a SOLID wants (walls face out) versus the one a HOLE
         // wants (walls face into the courtyard).
         public static function ccw(ring:Array, wantCCW:Boolean):Array
@@ -2316,96 +2231,295 @@ package city
 
         private function buildBillboards(root:Group):void
         {
-            var i:int;
-            var kinds:int = 5;
-            var geos:Vector.<CityGeo> = new Vector.<CityGeo>();
-            for (i = 0; i < kinds; i++) geos.push(new CityGeo(30000));
-
-            // Column: z from 42nd St (0) up to 47th (-330), both walls of the
-            // avenue, alternating heights so the corridor does not read as a grid.
             var slots:Array = [
-                //  z,   side,  baseY, height, width(z), kind
-                [-40,  1, 11, 12, 17, 0],
-                [-46, -1, 14, 16, 20, 1],
-                [-96,  1, 10, 20, 22, 2],
-                [-104, -1, 18, 12, 16, 3],
-                [-152, 1, 12, 14, 18, 4],
-                [-158, -1, 9, 22, 24, 0],
-                [-214, 1, 15, 13, 17, 1],
-                [-222, -1, 11, 18, 21, 2],
-                [-268, 1, 9, 16, 19, 3],
+                [-40,  1, 11, 12, 17, 0], [-46, -1, 14, 16, 20, 1], [-96,  1, 10, 20, 22, 2],
+                [-104, -1, 18, 12, 16, 3], [-152, 1, 12, 14, 18, 4], [-158, -1, 9, 22, 24, 0],
+                [-214, 1, 15, 13, 17, 1], [-222, -1, 11, 18, 21, 2], [-268, 1, 9, 16, 19, 3],
                 [-276, -1, 13, 15, 18, 4]
             ];
-            var n:int = 0;
-            for (i = 0; i < slots.length; i++)
-            {
+            // Keep 5 legacy materials for CityLandmarks._initBillboards contract (never drawn).
+            for (var k:int = 0; k < 5; k++) {
+                var legacy:MeshBasicMaterial = new MeshBasicMaterial();
+                legacy.map = new Texture(CityTextures.billboardTile(k));
+                legacy.fog = true;
+                _city.billboards.push(legacy);
+            }
+            var pos:Vector.<Number> = new Vector.<Number>();
+            var nrm:Vector.<Number> = new Vector.<Number>();
+            var uv:Vector.<Number> = new Vector.<Number>();
+            var ch:Vector.<Number> = new Vector.<Number>();
+            var idx:Vector.<Number> = new Vector.<Number>();
+            var countQ:int = 0;
+            for (var i:int = 0; i < slots.length; i++) {
                 var slot:Array = slots[i] as Array;
-                var z:Number = Number(slot[0]);
-                var side:Number = Number(slot[1]);
-                var y0:Number = Number(slot[2]);
-                var hgt:Number = Number(slot[3]);
-                var wid:Number = Number(slot[4]);
-                var kind:int = int(Number(slot[5]));
-                var bestX:Number = 0;
-                // The screen hangs on the ACTUAL wall, found by scanning the
-                // buildings that span this z, not at a guessed distance from the
-                // avenue centreline: a hard-coded 11.4 m left the screens floating
-                // in mid-air over the roadway in the first build, because 7th Ave
-                // is wider than the default.
-                var x:Number = TS_AVE_X + side * 12.0;
-                var bestD:Number = 1e9;
-                var bestBi:int = -1;
-                var bi:int;
-                var bn:int = _data.buildingCount;
-                for (bi = 0; bi < bn; bi++)
-                {
-                    if (CityLandmarks.isReserved(_data.minX[bi], _data.minZ[bi],
-                                                 _data.maxX[bi], _data.maxZ[bi])) continue;
+                var z:Number = Number(slot[0]), side:Number = Number(slot[1]);
+                var y0:Number = Number(slot[2]), hgt:Number = Number(slot[3]), wid:Number = Number(slot[4]);
+                var x:Number = TS_AVE_X + side * 12.0, bestX:Number = 0, bestD:Number = 1e9, bestBi:int = -1;
+                for (var bi:int = 0; bi < _data.buildingCount; bi++) {
+                    if (CityLandmarks.isReserved(_data.minX[bi], _data.minZ[bi], _data.maxX[bi], _data.maxZ[bi])) continue;
                     if (_data.minZ[bi] > z + 1 || _data.maxZ[bi] < z - 1) continue;
                     var face:Number = (side > 0) ? _data.minX[bi] : _data.maxX[bi];
                     var dist:Number = Math.abs(face - TS_AVE_X);
                     if (dist < 7 || dist > 34) continue;
-                    if (dist < bestD) { bestD = dist; bestX = face + side * 0.5; bestBi = bi; }
+                    if (dist < bestD) { bestD = dist; bestX = face - side * 0.35; bestBi = bi; }
                 }
-                // No wall, no screen. Keeping the 12 m fallback is what put screens
-                // in mid-air over the roadway in the first build: the slot list is
-                // authored by z, and a gap in the massing at that z silently turned
-                // into a floating quad.
                 if (bestBi < 0) continue;
                 x = bestX;
-                // Fit the screen to the wall it is hung on -- width to the facade's
-                // z-extent, height to the building's own roof. A 24 m screen on a
-                // 15 m facade overhangs its corner, which reads as a floating panel
-                // from every viewpoint.
-                var bz0:Number = _data.minZ[bestBi] + 1.0;
-                var bz1:Number = _data.maxZ[bestBi] - 1.0;
+                var bz0:Number = _data.minZ[bestBi] + 1.0, bz1:Number = _data.maxZ[bestBi] - 1.0;
                 var bH:Number = Number((_data.buildings[bestBi] as Object)["h"]);
-                var z0:Number = z - wid * 0.5;
-                var z1:Number = z + wid * 0.5;
+                var z0:Number = z - wid * 0.5, z1:Number = z + wid * 0.5;
                 if (z0 < bz0) z0 = bz0;
                 if (z1 > bz1) z1 = bz1;
                 if (z1 - z0 < wid * 0.35) continue;
                 if (y0 + hgt > bH - 1.0) hgt = bH - 1.0 - y0;
                 if (hgt < 5) continue;
                 var nx:Number = -side;
-                var geo:CityGeo = geos[kind] as CityGeo;
-                var a:Vector.<Number> = Vector.<Number>([x, y0, z0]);
-                var b:Vector.<Number> = Vector.<Number>([x, y0, z1]);
-                var c:Vector.<Number> = Vector.<Number>([x, y0 + hgt, z1]);
-                var d:Vector.<Number> = Vector.<Number>([x, y0 + hgt, z0]);
-                geo.addQuad(a, b, c, d, nx, 0, 0);
-                n++;
+                var scrW:Number = z1 - z0;
+                var asp:Number = scrW / hgt;
+                var bucket:int = 0;
+                if (Math.abs(asp - 1.36) < Math.abs(asp - 2.0)) bucket = Math.abs(asp - 1.36) < Math.abs(asp - 0.62) ? 1 : 2;
+                else bucket = Math.abs(asp - 2.0) < Math.abs(asp - 0.62) ? 0 : 2;
+                var ci:int = bucket * 4 + (countQ % 4);
+                // Viewer right on screen = (nz, 0, -nx) -> for nx=-1 is +z, for nx=+1 is -z.
+                var tz:Number = -nx;
+                var lx:Number = x, lz:Number = z - tz * (scrW * 0.5), rx:Number = x, rz:Number = z + tz * (scrW * 0.5);
+                var baseV:int = pos.length / 3;
+                // A bottom-left, B bottom-right, C top-right, D top-left
+                pos.push(lx, y0, lz, rx, y0, rz, rx, y0 + hgt, rz, lx, y0 + hgt, lz);
+                for (var v:int = 0; v < 4; v++) { nrm.push(nx, 0, 0); ch.push(ci); }
+                uv.push(0, 0, 1, 0, 1, 1, 0, 1);
+                idx.push(baseV, baseV + 1, baseV + 2, baseV, baseV + 2, baseV + 3);
+                countQ++;
             }
-            if (n == 0) return;
+            if (countQ == 0) return;
+            var g:BufferGeometry = new BufferGeometry();
+            g.setAttribute("position", new BufferAttribute(pos, 3));
+            g.setAttribute("normal", new BufferAttribute(nrm, 3));
+            g.setAttribute("uv", new BufferAttribute(uv, 2));
+            g.setAttribute("aChannel", new BufferAttribute(ch, 1));
+            g.setIndex(new BufferAttribute(idx, 1));
+            g.computeBoundingSphere();
+            var m:Mesh = new Mesh(g, NycFacadeMaterials.billboardLedMaterial());
+            m.name = "billboards-led-b43";
+            m.castShadow = false;
+            m.receiveShadow = false;
+            m.frustumCulled = false;
+            root.add(m);
+            _city.drawMeshes++;
+            trace("[CityBuilder] b43 Times Square LED screens: " + countQ + " quads in 1 forward draw");
+        }
 
-            for (i = 0; i < kinds; i++)
-            {
-                var material:MeshBasicMaterial = new MeshBasicMaterial();
-                material.map = new Texture(CityTextures.billboardTile(i));
-                material.fog = true;
-                _city.billboards.push(material);
-                addChunks(root, geos[i] as CityGeo, material, "billboard" + i, false, false);
+        // Batch 43 storefront quads (shop-interiors.js) + exact awnings and blade signs.
+        private function buildB43StorefrontsAndAwnings(root:Group):void
+        {
+            var shopGeo:CityGeo = new CityGeo(50000);
+            shopGeo.enableShopAttrs();
+            var quads:int = 0;
+            for (var i:int = 0; i < _data.buildingCount; i++) {
+                var b:Object = _data.buildings[i];
+                if (CityLandmarks.isReserved(_data.minX[i], _data.minZ[i], _data.maxX[i], _data.maxZ[i])) continue;
+                var height:Number = Number(b["h"]);
+                var hasSf:Boolean = b["storefronts"] != null ? Boolean(b["storefronts"]) : false;
+                if (!hasSf || height <= 0) continue;
+                var cxFoot:Number = (_data.minX[i] + _data.maxX[i]) * 0.5, czFoot:Number = (_data.minZ[i] + _data.maxZ[i]) * 0.5;
+                var style:int = facadeStyle(cxFoot, czFoot, int(b["y"]));
+                var groundFloor:Number = storeyFloorHeight(style);
+                var topY:Number = City.SIDEWALK_Y + height;
+                if (topY - groundFloor < 0.05) continue;
+                var neighboursOK:Boolean = style < 2 && height <= 60;
+                var shells:Array = b["s"] as Array;
+                if (shells == null || shells.length == 0) continue;
+                var outer:Array = ccw((shells[0] as Array)[0] as Array, true);
+                var n:int = outer.length / 2;
+                for (var k:int = 0; k < n; k++) {
+                    var j:int = (k + 1) % n;
+                    var ax:Number = Number(outer[k * 2]), az:Number = Number(outer[k * 2 + 1]);
+                    var bx:Number = Number(outer[j * 2]), bz:Number = Number(outer[j * 2 + 1]);
+                    var dx:Number = bx - ax, dz:Number = bz - az;
+                    var width:Number = Math.sqrt(dx * dx + dz * dz);
+                    if (width < 0.05) continue;
+                    var adjacentH:Number = neighboursOK ? partyWallHeightLocal(i, ax, az, bx, bz, height) : 0;
+                    if (adjacentH > 0) continue;
+                    var units:int = Math.max(int(Math.round(width / 7.5)), 1);
+                    var shopWidth:Number = width / units;
+                    for (var u:int = 0; u < units; u++) {
+                        var x0:Number = ax + dx * u / units, z0:Number = az + dz * u / units;
+                        var x1:Number = ax + dx * (u + 1) / units, z1:Number = az + dz * (u + 1) / units;
+                        var sh:Object = shopAt((x0 + x1) * 0.5, (z0 + z1) * 0.5);
+                        var hasAw:Number = NycRoofDetails.lastAwningShops[String(sh["shop"])] != null ? 1.0 : 0.0;
+                        shopGeo.addShopQuad(x0, z0, x1, z1, City.SIDEWALK_Y, groundFloor, shopWidth,
+                            Number(sh["seed"]), Number(sh["namePick"]), sh["lit"] ? 1.0 : 0.0, hasAw);
+                        quads++;
+                    }
+                }
             }
+            lastStorefrontQuadCount = quads;
+            var b43ShopM:Material = NycFacadeMaterials.storefrontMaterial();
+            if (!CityB44.replacesLegacy) addChunks(root, shopGeo, b43ShopM, "storefronts-b43", false, true);
+
+            // Awning instances (ref storefront-details.js awningGeometry + wallAnchor).
+            var list:Array = NycRoofDetails.lastAwnings;
+            var palette:Array = [0x8e1b23, 0x1d5236, 0x1f3561, 0x5a1626, 0x1d1d20, 0xc8641e, 0xd9a52a, 0x2456a6];
+            var palLin:Array = [];
+            for (var p:int = 0; p < palette.length; p++) palLin.push(NycFacadeMaterials.srgbHexToLinearArray(uint(palette[p])));
+            var nAw:int = Math.min(list.length, 90000);
+            var aXf:Vector.<Number> = new Vector.<Number>();
+            var aSz:Vector.<Number> = new Vector.<Number>();
+            var aCol:Vector.<Number> = new Vector.<Number>();
+            var aStyle:Vector.<Number> = new Vector.<Number>();
+            var bXf:Vector.<Number> = new Vector.<Number>();
+            var bSz:Vector.<Number> = new Vector.<Number>();
+            var bCol:Vector.<Number> = new Vector.<Number>();
+            var bSign:Vector.<Number> = new Vector.<Number>();
+            for (var a:int = 0; a < nAw; a++) {
+                var rec:Object = list[a];
+                var wx:Number = Number(rec["x"]), wz:Number = Number(rec["z"]), wy:Number = Number(rec["y"]);
+                var ry:Number = Number(rec["ry"]), dd:Number = Number(rec["d"]);
+                var ci2:int = int(rec["colorIdx"]) % 8; if (ci2 < 0) ci2 += 8;
+                var lc:Array = palLin[ci2] as Array;
+                var nameRow:Number = Math.floor(Number(rec["namePick"]) * 32.0);
+                nameRow = Math.max(0, Math.min(31, nameRow));
+                var litB:Boolean = Boolean(rec["lit"]);
+                aXf.push(wx, wy, wz, ry);
+                aSz.push(1.0, 1.0, dd, 0.0);
+                aCol.push(Number(lc[0]), Number(lc[1]), Number(lc[2]), 0.0);
+                aStyle.push(nameRow, rec["stripes"] ? 1.0 : 0.0, (rec["backlit"] && litB) ? 1.0 : 0.0, dd);
+                var bladeSide:int = int(rec["blade"]);
+                if (bladeSide != 0) {
+                    var nxB:Number = Math.cos(ry), nzB:Number = -Math.sin(ry);
+                    var alongB:Number = bladeSide * (dd * 0.5 - 0.05);
+                    var outB:Number = 0.15 + 0.6 * 0.5;
+                    bXf.push(wx + nxB * outB - nzB * alongB, wy + 0.2 + 0.9 * 0.5, wz + nzB * outB + nxB * alongB, ry);
+                    bSz.push(0.6, 0.9, 0.07, 0.0);
+                    bCol.push(Number(lc[0]), Number(lc[1]), Number(lc[2]), 0.0);
+                    bSign.push(nameRow, litB ? 1.0 : 0.0, 0.0, 0.0);
+                }
+            }
+            lastAwningCount = aXf.length >> 2;
+            lastBladeCount = bXf.length >> 2;
+            var awUnit:BufferGeometry = buildAwningUnitGeo();
+            addB43InstancedMesh(root, awUnit, NycFacadeMaterials.awningMaterial(), "shop-awnings-b43", aXf, aSz,
+                ["aAwnCol", "aAwnStyle"], [aCol, aStyle], buildAwnPartPerVertex(nAw));
+            var blUnit:BufferGeometry = buildUnitBoxB43Geo();
+            addB43InstancedMesh(root, blUnit, NycFacadeMaterials.bladeMaterial(), "shop-blades-b43", bXf, bSz,
+                ["aBladeCol", "aBladeInfo"], [bCol, bSign]);
+            trace("[CityBuilder] b43 storefront quads=" + quads + " awnings=" + lastAwningCount + " blades=" + lastBladeCount);
+        }
+
+        private function addB43InstancedMesh(root:Group, unit:BufferGeometry, material:Material, name:String,
+                                             xf:Vector.<Number>, size:Vector.<Number>, extraNames:Array, extraArrs:Array,
+                                             perVertexColor:Vector.<Number> = null):void
+        {
+            var nInst:int = size.length >> 2;
+            if (nInst == 0) return;
+            var geo:BufferGeometry = unit;
+            var xa:BufferAttribute = new BufferAttribute(xf, 4); xa.divisor = 1;
+            geo.setAttribute("iXform", xa);
+            var sa:BufferAttribute = new BufferAttribute(size, 4); sa.divisor = 1;
+            geo.setAttribute("iSize", sa);
+            if (perVertexColor != null) {
+                geo.setAttribute("iColor", new BufferAttribute(perVertexColor, 4)); // divisor 0: per-vertex iColor.x = awnPart
+            } else {
+                var col:Vector.<Number> = new Vector.<Number>(nInst * 4, false);
+                for (var i:int = 0; i < col.length; i++) col[i] = 1.0;
+                var ca:BufferAttribute = new BufferAttribute(col, 4); ca.divisor = 1;
+                geo.setAttribute("iColor", ca);
+            }
+            for (var e:int = 0; e < extraNames.length; e++) {
+                var ea:BufferAttribute = new BufferAttribute(extraArrs[e] as Vector.<Number>, 4);
+                ea.divisor = 1;
+                geo.setAttribute(String(extraNames[e]), ea);
+            }
+            var mesh:Mesh = new Mesh(geo, material);
+            mesh.name = name;
+            mesh.castShadow = false;
+            mesh.receiveShadow = true;
+            mesh.frustumCulled = false;
+            root.add(mesh);
+            _city.drawMeshes++;
+        }
+
+        private function buildAwnPartPerVertex(vertCountSrc:int):Vector.<Number>
+        {
+            // Unit awning geometry has 16 vertices (4 quads of 4); divisor 0 repeats it for every instance.
+            var parts:Array = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2];
+            var out:Vector.<Number> = new Vector.<Number>(parts.length * 4, false);
+            for (var i:int = 0; i < parts.length; i++) { out[i * 4] = Number(parts[i]); out[i * 4 + 3] = 1.0; }
+            return out;
+        }
+        private function buildAwningUnitGeo():BufferGeometry
+        {
+            var outA:Number = 1.4, lowA:Number = -0.7, hemA:Number = lowA - 0.28;
+            var pos:Vector.<Number> = new Vector.<Number>(), nrm:Vector.<Number> = new Vector.<Number>();
+            var uv:Vector.<Number> = new Vector.<Number>(), part:Vector.<Number> = new Vector.<Number>(), idx:Vector.<Number> = new Vector.<Number>();
+            var quads:Array = [
+                { c: [[0, 0, -0.5], [0, 0, 0.5], [outA, lowA, 0.5], [outA, lowA, -0.5]], uv: [[0, 0], [1, 0], [1, 1], [0, 1]], p: 0 },
+                { c: [[outA, lowA, -0.5], [outA, lowA, 0.5], [outA, hemA, 0.5], [outA, hemA, -0.5]], uv: [[0, 0], [1, 0], [1, 1], [0, 1]], p: 1 },
+                { c: [[0, 0, -0.5], [outA, lowA, -0.5], [outA, hemA, -0.5], [0, lowA, -0.5]], uv: null, p: 2 },
+                { c: [[0, 0, 0.5], [outA, lowA, 0.5], [outA, hemA, 0.5], [0, lowA, 0.5]], uv: null, flip: true, p: 2 }
+            ];
+            for (var q:int = 0; q < quads.length; q++) {
+                var qo:Object = quads[q] as Object;
+                var cs:Array = (qo["c"] as Array).concat();
+                var uvs:Array = qo["uv"] != null ? (qo["uv"] as Array).concat() : null;
+                if (uvs == null) {
+                    uvs = [];
+                    for (var ci:int = 0; ci < 4; ci++) uvs.push([Number(cs[ci][0]) / outA, Number(cs[ci][1]) / hemA]);
+                }
+                if (qo["flip"] === true) { cs.reverse(); uvs.reverse(); }
+                var p0:Array = cs[0] as Array, p1:Array = cs[1] as Array, p2:Array = cs[2] as Array;
+                var e1x:Number = Number(p1[0]) - Number(p0[0]), e1y:Number = Number(p1[1]) - Number(p0[1]), e1z:Number = Number(p1[2]) - Number(p0[2]);
+                var e2x:Number = Number(p2[0]) - Number(p0[0]), e2y:Number = Number(p2[1]) - Number(p0[1]), e2z:Number = Number(p2[2]) - Number(p0[2]);
+                var fnx:Number = e1y * e2z - e1z * e2y, fny:Number = e1z * e2x - e1x * e2z, fnz:Number = e1x * e2y - e1y * e2x;
+                var fl:Number = Math.sqrt(fnx * fnx + fny * fny + fnz * fnz) || 1.0;
+                fnx /= fl; fny /= fl; fnz /= fl;
+                var baseV:int = pos.length / 3;
+                for (var k:int = 0; k < 4; k++) {
+                    pos.push(Number(cs[k][0]), Number(cs[k][1]), Number(cs[k][2]));
+                    nrm.push(fnx, fny, fnz);
+                    uv.push(Number(uvs[k][0]), Number(uvs[k][1]));
+                    part.push(Number(qo["p"]));
+                }
+                idx.push(baseV, baseV + 1, baseV + 2, baseV, baseV + 2, baseV + 3);
+            }
+            var g:BufferGeometry = new BufferGeometry();
+            g.setAttribute("position", new BufferAttribute(pos, 3));
+            g.setAttribute("normal", new BufferAttribute(nrm, 3));
+            g.setAttribute("uv", new BufferAttribute(uv, 2));
+            g.setIndex(new BufferAttribute(idx, 1));
+            g.computeBoundingSphere();
+            return g;
+        }
+
+        private function buildUnitBoxB43Geo():BufferGeometry
+        {
+            var pos:Vector.<Number> = new Vector.<Number>(), nrm:Vector.<Number> = new Vector.<Number>();
+            var uv:Vector.<Number> = new Vector.<Number>(), idx:Vector.<Number> = new Vector.<Number>();
+            var faces:Array = [
+                { n: [1, 0, 0], c: [[0.5, -0.5, 0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [0.5, 0.5, 0.5]] },
+                { n: [-1, 0, 0], c: [[-0.5, -0.5, -0.5], [-0.5, -0.5, 0.5], [-0.5, 0.5, 0.5], [-0.5, 0.5, -0.5]] },
+                { n: [0, 1, 0], c: [[-0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5]] },
+                { n: [0, -1, 0], c: [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, -0.5, 0.5], [-0.5, -0.5, 0.5]] },
+                { n: [0, 0, 1], c: [[-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]] },
+                { n: [0, 0, -1], c: [[0.5, -0.5, -0.5], [-0.5, -0.5, -0.5], [-0.5, 0.5, -0.5], [0.5, 0.5, -0.5]] }
+            ];
+            for (var f:int = 0; f < 6; f++) {
+                var fo:Object = faces[f] as Object, nn:Array = fo["n"] as Array, cc:Array = fo["c"] as Array;
+                var b0:int = pos.length / 3;
+                for (var k:int = 0; k < 4; k++) {
+                    pos.push(Number(cc[k][0]), Number(cc[k][1]), Number(cc[k][2]));
+                    nrm.push(Number(nn[0]), Number(nn[1]), Number(nn[2]));
+                    uv.push(k % 2, k < 2 ? 0 : 1);
+                }
+                idx.push(b0, b0 + 1, b0 + 2, b0, b0 + 2, b0 + 3);
+            }
+            var g:BufferGeometry = new BufferGeometry();
+            g.setAttribute("position", new BufferAttribute(pos, 3));
+            g.setAttribute("normal", new BufferAttribute(nrm, 3));
+            g.setAttribute("uv", new BufferAttribute(uv, 2));
+            g.setIndex(new BufferAttribute(idx, 1));
+            g.computeBoundingSphere();
+            return g;
         }
 
         // Empire State crown: three setbacks and a mast on the tallest roof near

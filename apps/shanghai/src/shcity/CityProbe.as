@@ -50,6 +50,25 @@ package shcity
         // False when the context refused createTexture: the probe stays off and
         // glass keeps the sky-only env probe (no fake, no crash).
         public var ok:Boolean = false;
+        private var _facesFloat:Boolean = false;
+
+        public function setLinearHdr(on:Boolean):void
+        {
+            if (_facesFloat == on && _faces.length == COUNT) return;
+            for (var j:int = 0; j < _faces.length; j++) {
+                if (_faces[j] != null) {
+                    _faces[j].dispose();
+                }
+            }
+            _faces.length = 0;
+            for (var i:int = 0; i < COUNT; i++) {
+                var t:TextureBase = _native["createTexture"](SIZE, SIZE, on ? "rgbaHalfFloat" : "bgra", true, false) as TextureBase;
+                if (t == null) { ok = false; return; }
+                _faces.push(t);
+            }
+            _facesFloat = on;
+            ok = true;
+        }
 
         public function CityProbe(renderer:NativeShaderRenderer, context:Context3D)
         {

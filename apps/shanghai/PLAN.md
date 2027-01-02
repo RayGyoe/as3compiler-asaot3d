@@ -300,3 +300,12 @@ AS3 侧写一个精简 `ShMeshPack.as` 用 `ByteArray` 直接读入并组装成�
   - 多列候灯日间/夜间与多车道车流截图：`temp/sig5-pov-day.bmp`、`temp/sig4-pov-night.bmp`、`temp/sig5-mode2.bmp`；Web 真 Chrome `verify-web-input.cjs` 复跑 **23/23 PASS**（`mOffDiff=69.5`、`hHideDiff=140.1`、0 帧错误、0 shader 失败、0 未捕获异常），Web 包 `26.65 MiB` 原始 / `10.80 MiB` gzip-9。玩家模式 2 长测 `minGap=4.1`、0 错误、0 掉设备。
   - 已知边界如实记录：①信号布点为算法筛选的 170 处主要路口，非每个物理路口均设灯；未做左转箭头独立相位与行人过街信号联动，玩家手动驾车不强制受灯约束（无闯红灯处罚）。②自定义日间视角 `(-399,5.8,-558)` 在本机第 60–120 帧有概率触发 `0x887a0006` `DEVICE_HUNG`（第 2 轮时该视角已存在约半数复现率），触发后 250 ms 自动重建，但重建偶发落到 adapter 1 Microsoft Basic Render Driver 软光栅导致 `msAvg≈150 ms`，需重启进程回到 4090 独显；未为规避该本机 TDR 削减交通规模或修改共享后端（`stage3d_d3d.cc` 保持前序最小补丁不变）。
 
+### 10.5 对标 `nyc-m36` 的线性 HDR 与体验层对齐（2027-01-03 实测）
+
+在不修改 NYC、`kit`、`seam` 与编译器共享后端的前提下，上海侧独立完成对齐：
+
+- **新增模块（均位于 `src/shcity/`）**：`ShRenderPipeline`（渲染总装）、`ShShaderLib`（公共线性/噪声 GLSL 片段）、`ShSky`（物理大气散射、太阳与云层、与预设联动的曝光）、`ShPost`（Bloom、AgX/ACES 类 tone 与 5 个预设 LOOK、FSR1 EASU/RCAS 上采样）、`ShAo`（由纯 native 深度预 pass 提供深度计算 GTAO，在 Bloom 前乘入）、`ShSunShadow`（双级联 PCSS 代理阴影 + 8 m 城市高度图远景遮荫，配离线工具 `tools/city-bin.cjs` 与 `tools/gen-shade-height.cjs` 生成 `assets/shanghai/shade.bin`）、`ShHud`（轻量 HUD 与可点工具栏）、`ShCityMap`（`Tab` 全屏地图模态）。
+- **关键工程结论**：混合 AGAL/原生着色器同屏时，避免 `setRenderTargets` 绑定独立 `nativeDepth` 造成两套 DSV 不一致；改用「纯 native 深度预 pass + `setRenderToBackBuffer` 之外的主目标 `setRenderToTexture` 色彩 pass」同时满足天空/ GTAO 深度采样与两类材质深度测试。`ShSunShadow` 的四元数实例 VS（`SOLID_INST_ROT_VS`）补齐 `uniform mat4 uLightMVP;` 与 `out float vNdcZ;` 声明后，原生与严格 WebGL2 均为 0 shader 编译失败。
+- **交互与界面**：保留上海既有 `M`/`H`/`B`/`V`/`P` 等已测键位语义；新增 `Z`（镜头循环 + 速度 FOV）、`U`（黄浦江航拍导演）、`Tab`/`Esc`（全屏地图模态与平滑飞行传送）、`O`（GTAO）、`F8`（HDR 后处理回退开关）、`F9`（纯观景 HUD）。机位切换与小地图/大地图传送改为平滑 ease-in-out 飞行。
+- **验收**：原生 70 秒跨预设长测 `msAvg` 17.31–19.19 ms（52.1–57.8 FPS，`renderScale=0.85` + FSR1 上采样，中文 UI/HUD 全开）、`redCross=0`、0 shader 失败、0 device-lost；Web 真 Chrome `verify-web-input.cjs` 29/29 PASS，`shade.bin` 正常加载、0 shader 失败、0 未捕获异常。
+- **尚未移植的 NYC 深层特性**（后续里程碑候选）：屋顶设备/空调外机与三档流送立面构件、3D 树冠多档 LOD 风摆与交叉淡化、MOBIL 主动换道与左转专用相位、人行道导航图与路人等灯过街、PBD 布娃娃与 17 骨骼动捕步态、发动机转速多档 PCM 声池与海关钟声、全屏地图上的 GPS A* 路径折线（当前为点选/地标平滑飞行传送）。
