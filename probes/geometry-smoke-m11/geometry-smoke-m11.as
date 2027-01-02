@@ -193,6 +193,22 @@ var mid:Vector3 = straight.getPoint(0.5);
 check(near(mid.x, 0) && near(mid.y, 1) && near(mid.z, 0, 1e-6), "catmull-rom through collinear points stays on the line");
 check(near(straight.getLength(), 2, 1e-3), "catmull-rom length of a 2-unit straight path = 2");
 
+// Curve.getPoints / getSpacedPoints (Curve.js:97 / :121): divisions+1 samples,
+// both endpoints included, parameterized d/divisions.
+var gp:Vector.<Vector3> = straight.getPoints(4);
+check(gp.length == 5, "getPoints(4) returns divisions+1 = 5 points");
+check(near(gp[0].y, 0, 1e-6) && near(gp[4].y, 2, 1e-6), "getPoints includes both endpoints");
+check(near(gp[1].y, 0.5, 1e-4) && near(gp[2].y, 1, 1e-4) && near(gp[3].y, 1.5, 1e-4),
+      "getPoints evenly parameterized along a straight curve");
+check(near(gp[0].x, 0, 1e-6) && near(gp[0].z, 0, 1e-6), "getPoints stays on the line");
+var gpDefault:Vector.<Vector3> = straight.getPoints();
+check(gpDefault.length == 6, "getPoints() default divisions=5 -> 6 points");
+var gs:Vector.<Vector3> = straight.getSpacedPoints(4);
+check(gs.length == 5, "getSpacedPoints(4) returns 5 points");
+check(near(gs[0].y, 0, 1e-4) && near(gs[4].y, 2, 1e-4), "getSpacedPoints includes both endpoints");
+check(near(gs[2].y, 1, 1e-3), "getSpacedPoints arc-length midpoint of a straight path");
+check(straight.getSpacedPoints().length == 6, "getSpacedPoints() default divisions=5 -> 6 points");
+
 var frames:FrenetFrames = straight.computeFrenetFrames(4, false);
 check(frames.tangents.length == 5, "computeFrenetFrames returns segments+1 tangents");
 check(unit(frames.tangents[0]) && unit(frames.normals[0]) && unit(frames.binormals[0]),

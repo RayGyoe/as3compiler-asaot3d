@@ -1005,7 +1005,7 @@ M14 落两件事：**点得中**（Ray → Raycaster → Mesh.raycast）与**转
 |---|---|---|---|
 | 射线 | `kit/asaot/three/math/Ray.as` | `at/lookAt/recast/distanceToPoint/distanceSqToPoint/intersectSphere/intersectsSphere/distanceToPlane/intersectPlane/intersectBox/intersectsBox/intersectTriangle/applyMatrix4/equals` | `Ray.js:78/:90/:104/:141/:153/:307/:345/:360/:395/:449/:521/:538/:671` |
 | 驱动 | `kit/asaot/three/core/Raycaster.as` | `setFromCamera`（透视/正交两分支）、`setFromPointer`（AIR 桥）、`intersectObject(s)`、`sortByDistance` | `Raycaster.js:119/:200/:220/:248` |
-| 三角 | `kit/asaot/three/math/Triangle.as` | `getNormal/getBarycoord/isFrontFacing` | `Triangle.js:66/:94/:223` |
+| 三角 | `kit/asaot/three/math/Triangle.as` | 静态 `getNormal/getBarycoord/containsPoint/isFrontFacing` + 实例 `(a,b,c) ctor/getArea/getMidpoint/containsPoint` | `Triangle.js:66/:94/:136/:223/:321/:336/:405` |
 | 命中 | `kit/asaot/three/core/Mesh.as` | `raycast` + `getVertexPosition`，逐三角形 | `Mesh.js:246/:292/:429/:459/:505` |
 
 **顺序不是随便排的**（`Mesh.js:246` 的早退阶梯，照抄）：
@@ -2622,7 +2622,7 @@ AIR：`./apps/panel-m24/build.sh air` 编译 196,498 B，`adl` 起窗 `Stage3DAp
 | 例程用法 | 现状 | 缺口 |
 |---|---|---|
 | `LightProbe` + `LightProbeGenerator.fromCubeTexture` | ✅ M27（§35.4） | 9 个 SH 系数（L2）由 cube 图按立体角积分，但**求值不在片元里**（D176）：CPU 烘 16×16 irradiance cube（纹素 `E/π`）绑 `fs7` |
-| `LightProbeHelper`（SH 可视化小球） | ❌ | 有了 SH 就能画（球面网格 + 顶点色）；未做，登记在 §35.8 |
+| `LightProbeHelper`（SH 可视化小球） | ✅ D293（`helpers/LightProbeHelper.as`） | 单位球每顶点色 = `SphericalHarmonics3.getAt`，照 r187 `LightProbeHelper.js`；见 §53.3 |
 | `CubeTextureLoader` + `scene.background = cubeTexture` | ✅ M9 + M20 | — |
 | `MeshStandardMaterial.envMap`/`envMapIntensity`（metalness 0 / roughness 0） | ✅ M9（粗糙度用 `mix(R,N,r²)` 近似） | 粗糙度 0 时与 PMREM 结果一致；中间粗糙度是我们**已知的近似** |
 | `NoToneMapping` | ✅ M10 | — |
@@ -5204,7 +5204,7 @@ mat4 instanceMatrix = mat4(instanceMatrix0, instanceMatrix1, instanceMatrix2, in
 - **AGAL 路径拒绝**：`_renderMesh` 头部——`InstancedMesh` 且材质不是 `ShaderMaterial` ⇒ `_warnOnce("instanced-agal", …)` 后
   `return`；AGAL 阴影巡游——`InstancedMesh` 且 `visible && castShadow` ⇒ `_warnOnce("instanced-shadow", …)` 后跳过。
   `ShaderMaterial` + `InstancedMesh` 正常落到下方 `_drawShaderMaterial`（native 通道照常实例化绘制）。
-- 未做（保持登记）：`raycast`（§19.7）；AGAL 阴影投射（native 阴影走 nyc 自己的 `CityShadow`）。
+- 已补（D291，§53.2）：`InstancedMesh.raycast`（`kit/asaot/three/objects/InstancedMesh.as:205`，逐实例矩阵 × matrixWorld 交给 `Mesh` 的三角形拾取）；AGAL 阴影投射仍未做（`_warnOnce("instanced-shadow", …)` 跳过，native 阴影走 nyc 自己的 `CityShadow`）。
 
 ### 46.3 拍板
 

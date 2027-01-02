@@ -214,6 +214,40 @@ package asaot.three.core
             }
         }
 
+        // Object3D.js:1128 -- recompute THIS node's world matrix unconditionally
+        // (no `matrixWorldNeedsUpdate` early-out), optionally walking up the
+        // ancestors first and/or recursing into children. three.js's
+        // getWorldQuaternion/getWorldScale call updateWorldMatrix(true, false).
+        public function updateWorldMatrix(updateParents:Boolean, updateChildren:Boolean):void
+        {
+            var parent:Object3D = this.parent;
+            if (updateParents && parent != null) parent.updateWorldMatrix(true, false);
+
+            if (this.matrixAutoUpdate) this.updateMatrix();
+
+            if (parent == null) this.matrixWorld.copy(this.matrix);
+            else this.matrixWorld.multiplyMatrices(parent.matrixWorld, this.matrix);
+            this.matrixWorldNeedsUpdate = false;
+
+            if (updateChildren)
+            {
+                var i:int = 0;
+                while (i < this.children.length)
+                {
+                    this.children[i].updateWorldMatrix(false, true);
+                    i++;
+                }
+            }
+        }
+
+        // Scratch for the world-space decompose queries (three.js `_position`,
+        // `_scale`, `_quaternion` module scratch). Static: no per-call allocation
+        // on the query itself -- the only allocation left is the temporary
+        // Matrix4 inside Matrix4.decompose, same as that method's existing use.
+        private static var _wqPos:Vector3 = new Vector3();
+        private static var _wqQuat:Quaternion = new Quaternion();
+        private static var _wqScale:Vector3 = new Vector3();
+
         // ---- picking (M14) ----
         // Every Object3D is a picking target in principle; only Mesh has geometry,
         // so the base answer is "checked, nothing hit". Returning FALSE prunes the
@@ -229,6 +263,23 @@ package asaot.three.core
         {
             this.updateMatrixWorld(true);
             return target.setFromMatrixPosition(this.matrixWorld);
+        }
+
+        public function getWorldQuaternion(target:Quaternion):Quaternion
+        {
+            this.updateWorldMatrix(true, false);
+            this.matrixWorld.decompose(_wqPos, target, _wqScale);
+            return target;
+        }
+
+        // Object3D.js:1149 -- column lengths of matrixWorld; a negative
+        // determinant (mirroring) is folded into the X scale, exactly what
+        // Matrix4.decompose does for the same matrix.
+        public function getWorldScale(target:Vector3):Vector3
+        {
+            this.updateWorldMatrix(true, false);
+            this.matrixWorld.decompose(_wqPos, _wqQuat, target);
+            return target;
         }
 
         public function getWorldDirection(target:Vector3):Vector3

@@ -1397,6 +1397,19 @@ package asaot.three.loaders
                 {
                     std.emissiveMap = this._loadTextureIndexed(def["emissiveTexture"], true);
                 }
+                // KHR_materials_emissive_strength: three.js's
+                // GLTFMaterialsEmissiveStrengthExtension.extendMaterialParams
+                // sets materialParams.emissiveIntensity = extension.emissiveStrength
+                // (GLTFLoader.js:868). glTF's default strength is 1, which is
+                // MeshStandardMaterial's built-in default, so absence changes nothing.
+                if (this._hasExt(def, "KHR_materials_emissive_strength"))
+                {
+                    var es:Object = def["extensions"]["KHR_materials_emissive_strength"];
+                    if (es["emissiveStrength"] != null)
+                    {
+                        std.emissiveIntensity = Number(es["emissiveStrength"]);
+                    }
+                }
 
                 // Occlusion: glTF occlusionTexture.strength is three.js's
                 // aoMapIntensity (GLTFLoader.js:3762-3770).

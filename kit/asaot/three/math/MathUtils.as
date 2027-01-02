@@ -14,6 +14,9 @@ package asaot.three.math
         public static const DEG2RAD:Number = Math.PI / 180;
         public static const RAD2DEG:Number = 180 / Math.PI;
 
+        // Module-level generator state for seededRandom (MathUtils.js:5 `let _seed = 1234567`).
+        public static var _seed:uint = 1234567;
+
         // Clamp value to the closed interval [min, max].
         public static function clamp(value:Number, min:Number, max:Number):Number
         {
@@ -92,6 +95,41 @@ package asaot.three.math
         public static function randFloatSpread(range:Number):Number
         {
             return range * (0.5 - Math.random());
+        }
+
+        // MathUtils.js:242 -- mulberry32 PRNG. A `seed` argument (not NaN) reseeds
+        // the generator; otherwise the previous state continues. Returns a float
+        // in [0, 1). three.js uses Math.imul here; AS3 numbers are doubles, so the
+        // 32-bit wrapping multiply is spelled out in _imul (low 32 bits, unsigned).
+        public static function seededRandom(seed:Number = NaN):Number
+        {
+            if (!isNaN(seed)) _seed = uint(seed);
+
+            _seed = uint(_seed + 0x6D2B79F5);
+            var t:uint = _seed;
+
+            t = _imul(t ^ (t >>> 15), t | 1);
+            t = t ^ uint(t + _imul(t ^ (t >>> 7), t | 61));
+
+            // three.js's `>>> 0` matters in AS3 too: `t ^ (t >>> 14)` is a signed
+            // int32 in AS3, so without the unsigned shift the Number conversion
+            // keeps the sign bit and the result goes negative.
+            return Number((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        }
+
+        // Math.imul(a, b) for unsigned 32-bit inputs: keep the low 32 bits of the
+        // exact product by splitting both operands into 16-bit halves, so every
+        // intermediate stays inside a double's exact integer range (< 2^53).
+        private static function _imul(a:uint, b:uint):uint
+        {
+            var ah:uint = (a >>> 16) & 0xffff;
+            var al:uint = a & 0xffff;
+            var bh:uint = (b >>> 16) & 0xffff;
+            var bl:uint = b & 0xffff;
+
+            var lo:uint = al * bl;
+            var mid:uint = ((ah * bl + al * bh) << 16) >>> 0;
+            return uint((lo + mid) % 4294967296);
         }
 
         public static function degToRad(degrees:Number):Number

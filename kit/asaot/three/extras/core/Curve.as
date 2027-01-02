@@ -153,6 +153,33 @@ package asaot.three.extras.core
             return this.getPoint(t, target);
         }
 
+        // Curve.js:97 -- divisions+1 evenly-parameterized samples, endpoints
+        // included (d = 0 .. divisions, parameter d / divisions).
+        public function getPoints(divisions:int = 5):Vector.<Vector3>
+        {
+            var points:Vector.<Vector3> = new Vector.<Vector3>();
+            var d:int = 0;
+            while (d <= divisions)
+            {
+                points.push(this.getPoint(d / divisions));
+                d++;
+            }
+            return points;
+        }
+
+        // Curve.js:121 -- same count, but evenly spaced by ARC LENGTH (getPointAt).
+        public function getSpacedPoints(divisions:int = 5):Vector.<Vector3>
+        {
+            var points:Vector.<Vector3> = new Vector.<Vector3>();
+            var d:int = 0;
+            while (d <= divisions)
+            {
+                points.push(this.getPointAt(d / divisions));
+                d++;
+            }
+            return points;
+        }
+
         // Curve.js:341 -- central difference over +/-1e-4 with clamping at the
         // ends, so a curve with a hard corner still yields a finite tangent.
         public function getTangent(t:Number, target:Vector3 = null):Vector3

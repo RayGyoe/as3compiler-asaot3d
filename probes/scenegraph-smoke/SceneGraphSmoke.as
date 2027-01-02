@@ -115,4 +115,44 @@ var gcopy:Object3D = g.clone(true);
 check("clone position", near(gcopy.position.x, 1) && near(gcopy.position.y, 1));
 check("clone recursive children", gcopy.children.length == 1);
 
+// ---- 11) getWorldQuaternion / getWorldScale compose down the hierarchy ----
+// parent: 90 deg around Y, scale (2,1,1); child: scale (1,3,1) rotated 0.
+// World rotation = parent's Y90; world scale = column lengths = (2,3,1).
+var p2:Object3D = new Object3D();
+var c2:Object3D = new Object3D();
+p2.add(c2);
+p2.rotation.y = Math.PI / 2;
+p2.scale.set(2, 1, 1);
+c2.scale.set(1, 3, 1);
+p2.updateMatrixWorld(true);
+
+var wq:Quaternion = new Quaternion();
+c2.getWorldQuaternion(wq);
+var expectQ:Quaternion = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2);
+check("getWorldQuaternion child = parent Y90", Math.abs(wq.dot(expectQ)) > 0.9999);
+
+var ws:Vector3 = new Vector3();
+c2.getWorldScale(ws);
+check("getWorldScale child = (2,3,1)", near(ws.x, 2) && near(ws.y, 3) && near(ws.z, 1));
+
+// getWorldQuaternion must recompute the world matrix itself even when the
+// caller never called updateMatrixWorld (updateWorldMatrix(true,false) path).
+var c3:Object3D = new Object3D();
+p2.add(c3);
+c3.position.set(1, 0, 0);
+c3.scale.set(0.5, 0.5, 0.5);
+var ws3:Vector3 = new Vector3();
+c3.getWorldScale(ws3);
+check("getWorldScale lazy world-matrix update", near(ws3.x, 1) && near(ws3.y, 0.5) && near(ws3.z, 0.5));
+
+// Negative determinant (mirrored parent): column lengths still positive, with
+// the sign folded into X, matching Matrix4.decompose.
+var mirror:Object3D = new Object3D();
+var mc:Object3D = new Object3D();
+mirror.add(mc);
+mirror.scale.set(-2, 3, 4);
+mc.getWorldScale(ws);
+check("getWorldScale mirrored parent folds sign into x",
+      near(ws.x, -2) && near(ws.y, 3) && near(ws.z, 4));
+
 trace(failed == 0 ? "RESULT: PASS" : "RESULT: FAIL (" + failed + ")");

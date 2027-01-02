@@ -262,6 +262,8 @@ Methods / properties:
 - `getObjectByName(name:String):Object3D`
 - `getWorldDirection(target:Vector3):Vector3`
 - `getWorldPosition(target:Vector3):Vector3`
+- `getWorldQuaternion(target:Quaternion):Quaternion`
+- `getWorldScale(target:Vector3):Vector3`
 - `localToWorld(v:Vector3):Vector3`
 - `lookAt(x:Number, y:Number, z:Number):void`
 - `raycast(raycaster:Raycaster, intersects:Vector.<Intersection>):Boolean`
@@ -281,6 +283,7 @@ Methods / properties:
 - `traverseVisible(callback:Function):void`
 - `updateMatrix():void`
 - `updateMatrixWorld(force:Boolean = false):void`
+- `updateWorldMatrix(updateParents:Boolean, updateChildren:Boolean):void`
 - `worldToLocal(v:Vector3):Vector3`
 
 ### `asaot.three.geometries.BoxGeometry`

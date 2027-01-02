@@ -15,6 +15,7 @@ import asaot.three.math.Euler;
 import asaot.three.math.MathUtils;
 import asaot.three.math.Matrix4;
 import asaot.three.math.Quaternion;
+import asaot.three.math.Triangle;
 import asaot.three.math.Vector3;
 
 var failed:int = 0;
@@ -41,6 +42,34 @@ check("MathUtils.clamp", MathUtils.clamp(5, 0, 3) == 3);
 check("MathUtils.degToRad", near(MathUtils.degToRad(180), Math.PI));
 check("MathUtils.radToDeg", near(MathUtils.radToDeg(Math.PI), 180));
 check("MathUtils.isPowerOfTwo", MathUtils.isPowerOfTwo(1024) && !MathUtils.isPowerOfTwo(1000));
+
+// ---- MathUtils.seededRandom (mulberry32, MathUtils.js:242) ----
+// Same seed -> identical sequence; values strictly inside [0, 1).
+MathUtils.seededRandom(42);
+var srA:Number = MathUtils.seededRandom();
+var srB:Number = MathUtils.seededRandom();
+var srC:Number = MathUtils.seededRandom();
+MathUtils.seededRandom(42);
+check("seededRandom same seed repeats", MathUtils.seededRandom() == srA && MathUtils.seededRandom() == srB);
+check("seededRandom third value repeats", MathUtils.seededRandom() == srC);
+check("seededRandom sequence not constant", srA != srB && srB != srC);
+MathUtils.seededRandom(1234567);
+var lo:Number = 1;
+var hi:Number = 0;
+var iSeed:int = 0;
+while (iSeed < 200)
+{
+    var r:Number = MathUtils.seededRandom();
+    if (r < lo) lo = r;
+    if (r > hi) hi = r;
+    iSeed++;
+}
+check("seededRandom in [0,1)", lo >= 0 && hi < 1 && hi > lo);
+// Golden vectors from three.js r187 MathUtils.js (mulberry32). seededRandom(s)
+// reseeds AND returns that first draw, so the seed argument call is value #1.
+check("seededRandom golden first value", near(MathUtils.seededRandom(1234567), 0.6074679309967905, 1e-12));
+check("seededRandom golden second value", near(MathUtils.seededRandom(), 0.19144689152017236, 1e-12));
+check("seededRandom golden third value", near(MathUtils.seededRandom(), 0.43751312675885856, 1e-12));
 
 // ---- Vector3 ----
 check("Vector3.add", v3near(new Vector3(1, 2, 3).add(new Vector3(4, 5, 6)), 5, 7, 9));
@@ -117,5 +146,48 @@ while (i < 16)
     i++;
 }
 check("Matrix4.invert", invertOk);
+
+// ---- Triangle: static + instance surface ----------------------------------
+// Right triangle in the z=0 plane: (0,0,0), (4,0,0), (0,3,0). Area = 6.
+var ta:Vector3 = new Vector3(0, 0, 0);
+var tb:Vector3 = new Vector3(4, 0, 0);
+var tc:Vector3 = new Vector3(0, 3, 0);
+var tri:Triangle = new Triangle(ta, tb, tc);
+check("Triangle.getArea == 6", near(tri.getArea(), 6, 1e-6));
+
+var tmid:Vector3 = new Vector3();
+tri.getMidpoint(tmid);
+check("Triangle.getMidpoint centroid", v3near(tmid, 4 / 3, 1, 0));
+
+// Barycentric, stored as (1-u-v, v, u) in the a/b/c basis. Hand-computed for
+// p=(1,1,0): u = 1/3 (weight of c), v = 1/4 (weight of b), a = 5/12.
+var tbary:Vector3 = new Vector3();
+Triangle.getBarycoord(new Vector3(1, 1, 0), ta, tb, tc, tbary);
+check("Triangle.getBarycoord", near(tbary.x, 5 / 12) && near(tbary.y, 0.25) && near(tbary.z, 1 / 3));
+Triangle.getBarycoord(tc, ta, tb, tc, tbary);
+check("Triangle.getBarycoord at vertex c = (0,0,1)", v3near(tbary, 0, 0, 1));
+// Vertices give the unit weights.
+Triangle.getBarycoord(tb, ta, tb, tc, tbary);
+check("Triangle.getBarycoord at vertex b = (0,1,0)", v3near(tbary, 0, 1, 0));
+
+// Contains: inside (1,1,0), on edge midpoint (2,0,0), outside (3,3,0).
+check("Triangle.containsPoint inside", tri.containsPoint(new Vector3(1, 1, 0)));
+check("Triangle.containsPoint static agrees", Triangle.containsPoint(new Vector3(1, 1, 0), ta, tb, tc));
+check("Triangle.containsPoint edge midpoint", tri.containsPoint(new Vector3(2, 0, 0)));
+check("Triangle.containsPoint outside", !tri.containsPoint(new Vector3(3, 3, 0)));
+
+// Degenerate (collinear) triangle: no barycoord, contains nothing, area 0.
+var colA:Vector3 = new Vector3(0, 0, 0);
+var colB:Vector3 = new Vector3(1, 0, 0);
+var colC:Vector3 = new Vector3(2, 0, 0);
+check("Triangle.getBarycoord degenerate returns null",
+      Triangle.getBarycoord(new Vector3(1, 0, 0), colA, colB, colC, tbary) == null);
+check("Triangle.containsPoint degenerate is false",
+      !Triangle.containsPoint(new Vector3(1, 0, 0), colA, colB, colC));
+check("Triangle.getArea degenerate == 0", near(new Triangle(colA, colB, colC).getArea(), 0, 1e-9));
+
+// Non-axis-aligned area: (c-b) x (a-b) length is orientation independent.
+var tri3:Triangle = new Triangle(new Vector3(0, 0, 0), new Vector3(0, 0, 2), new Vector3(0, 2, 0));
+check("Triangle.getArea in the yz plane == 2", near(tri3.getArea(), 2, 1e-9));
 
 trace(failed == 0 ? "RESULT: PASS" : "RESULT: FAIL (" + failed + ")");

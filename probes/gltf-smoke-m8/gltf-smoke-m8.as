@@ -219,4 +219,39 @@ check(inlineMesh.geometry.index != null && inlineMesh.geometry.index.count == 3,
 check(inlineMesh.geometry.getAttribute("normal") != null,
       "missing normals are computed from the triangle");
 
+// ======================================================================
+// 6. KHR_materials_emissive_strength -> MeshStandardMaterial.emissiveIntensity
+//    (three.js GLTFMaterialsEmissiveStrengthExtension, GLTFLoader.js:868).
+// ======================================================================
+var emissiveJson:Object = JSON.parse(
+    '{"asset":{"version":"2.0"},' +
+    '"buffers":[{"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIA"}],' +
+    '"bufferViews":[' +
+    '{"buffer":0,"byteOffset":0,"byteLength":36},' +
+    '{"buffer":0,"byteOffset":36,"byteLength":6}],' +
+    '"accessors":[' +
+    '{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","max":[1,1,0],"min":[0,0,0]},' +
+    '{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}],' +
+    '"materials":[{"pbrMetallicRoughness":{},"emissiveFactor":[1,0.5,0],' +
+    '"extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":4}}}],' +
+    '"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"mode":4,"material":0}]}],' +
+    '"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}]}');
+
+var emissiveRoot:Group = null;
+var emissiveLoader:GLTFLoader = new GLTFLoader();
+emissiveLoader.parse(emissiveJson, "", function(root:Object3D):void { emissiveRoot = Group(root); }, null);
+check(emissiveRoot != null, "emissive-strength glTF parses");
+var emissiveMesh:Mesh = findMesh(emissiveRoot);
+check(emissiveMesh != null && emissiveMesh.material is MeshStandardMaterial, "emissive-strength mesh has MeshStandardMaterial");
+var emissiveStd:MeshStandardMaterial = MeshStandardMaterial(emissiveMesh.material);
+check(near(emissiveStd.emissiveIntensity, 4, 1e-6),
+      "KHR_materials_emissive_strength.emissiveStrength 4 -> emissiveIntensity (got " + emissiveStd.emissiveIntensity + ")");
+check(near(emissiveStd.emissive.r, 1, 1e-4) && near(emissiveStd.emissive.g, 0.5, 1e-3),
+      "emissiveFactor still applied alongside the strength");
+
+// A material without the extension keeps the glTF default strength of 1.
+var plainStd:MeshStandardMaterial = MeshStandardMaterial(inlineMesh.material);
+check(near(plainStd.emissiveIntensity, 1, 1e-6),
+      "no emissive_strength extension -> emissiveIntensity stays 1 (got " + plainStd.emissiveIntensity + ")");
+
 trace("gltf-smoke-m8: " + (failed == 0 ? "ALL PASS" : failed + " FAILURES"));
