@@ -212,11 +212,11 @@ package city
             "    return texelFetch(atlas, ivec2(col * 256 + ix, row * 128 + iy), 0).rgb;\n" +
             "}\n" +
             "vec3 nycPmremSampleSlice(sampler2D atlas, int k, float fx, float fyc) {\n" +
-            "    int col = k % 4, row = k / 4;\n" +
+            "    int col = k & 3, row = k >> 2;\n" +
             "    int x0 = int(floor(fx));\n" +
             "    float tx = fx - floor(fx);\n" +
-            "    int wx0 = ((x0 % 256) + 256) % 256;\n" +
-            "    int wx1 = (wx0 + 1) % 256;\n" +
+            "    int wx0 = x0 & 255;\n" +
+            "    int wx1 = (wx0 + 1) & 255;\n" +
             "    int y0 = int(floor(fyc));\n" +
             "    int y1 = min(y0 + 1, 127);\n" +
             "    float ty = fyc - floor(fyc);\n" +
@@ -249,8 +249,9 @@ package city
             "#define NYC_SHADER_AERIAL_FOG\n" +
             "vec3 nycPmremBlend(sampler2D envA, sampler2D envB, float envBlend, vec3 dir, float rough) {\n" +
             "    vec3 a = samplePmremAtlas(envA, dir, rough);\n" +
-            "    if (envBlend <= 0.001) return a;\n" +
-            "    return mix(a, samplePmremAtlas(envB, dir, rough), envBlend);\n" +
+            "    vec3 outB = a;\n" +
+            "    if (envBlend > 0.001) outB = mix(a, samplePmremAtlas(envB, dir, rough), envBlend);\n" +
+            "    return outB;\n" +
             "}\n" +
             "vec3 nycAerialFog(sampler2D envA, sampler2D envB, float envBlend, float fogDensity, float fogHeight,\n" +
             "                  vec3 hazeSunDir, vec3 hazeSunColor, vec3 col, vec3 wp, vec3 camPos, int hasEnv, vec3 fallbackCol) {\n" +
@@ -258,7 +259,8 @@ package city
             "    float dist = length(toFrag);\n" +
             "    vec3 dir = toFrag / max(dist, 0.001);\n" +
             "    vec3 horizonDir = normalize(vec3(dir.x, max(dir.y, 0.015), dir.z));\n" +
-            "    vec3 skyColor = (hasEnv != 0) ? nycPmremBlend(envA, envB, envBlend, horizonDir, 0.0) : fallbackCol;\n" +
+            "    vec3 skyColor = fallbackCol;\n" +
+            "    if (hasEnv != 0) skyColor = nycPmremBlend(envA, envB, envBlend, horizonDir, 0.0);\n" +
             "    float H = fogHeight;\n" +
             "    float ya = max(wp.y, 0.0);\n" +
             "    float yb = max(camPos.y, 0.0);\n" +

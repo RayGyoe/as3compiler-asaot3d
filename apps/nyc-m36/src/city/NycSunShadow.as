@@ -1,5 +1,6 @@
 package city
 {
+    import asaot.three.core.InstancedBufferGeometry;
     import flash.display3D.Context3D;
     import flash.display3D.textures.Texture;
     import flash.display3D.textures.TextureBase;
@@ -223,6 +224,8 @@ package city
         public var csmActive:Boolean = true;
         public var drawProxies:Boolean = true;
         public var drawDirect:Boolean = true;
+        // Batch 45: optional per-mesh shadow material resolver (wind + alphaTest foliage).
+        public var customShadowMaterial:Function = null;
         public var shadeActive:Boolean = true;
         public var normalBias:Number = 0.05;
         public var proxiesBuilt:Boolean = false;
@@ -562,8 +565,9 @@ package city
                     }
                     _mvp.multiplyMatrices(vp, dm.matrixWorld);
                     var dmat:ShaderMaterial = dm.material as ShaderMaterial;
-                    var cut:Boolean = dmat != null && dmat.alphaTest > 0 && dm.geometry.getAttribute("uv") != null;
-                    var sm:ShaderMaterial = cut ? _cutout : (_directInst[di] ? _solidInst : _solid);
+                    var customSm:ShaderMaterial = customShadowMaterial != null ? customShadowMaterial(dm) as ShaderMaterial : null;
+                    var cut:Boolean = customSm == null && dmat != null && dmat.alphaTest > 0 && dm.geometry.getAttribute("uv") != null;
+                    var sm:ShaderMaterial = customSm != null ? customSm : (cut ? _cutout : (_directInst[di] ? _solidInst : _solid));
                     sm.uniforms["uLightMVP"]["value"] = _mvp.elements;
                     if (cut)
                     {
@@ -781,7 +785,7 @@ package city
                 var m:Mesh = meshes[i];
                 if (m.geometry == null || m.geometry.getAttribute("position") == null) continue;
                 if (m.userData != null && m.userData["shadowProxy"] == true) continue;
-                var inst:Boolean = m.geometry.getAttribute("iXform") != null;
+                var inst:Boolean = m.geometry.getAttribute("iXform") != null || m.geometry is InstancedBufferGeometry;
                 var pa:Vector.<Number> = m.geometry.getAttribute("position").array;
                 if (pa == null || pa.length < 9) continue;
                 if (inst)

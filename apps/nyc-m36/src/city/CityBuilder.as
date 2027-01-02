@@ -99,7 +99,7 @@ package city
             buildStreetPaint(root);
             buildManholes(root);
             buildBuildings(root);
-            buildTrees(root);
+            if (!CityTrees.replacesTrees) buildTrees(root);
             buildSubway(root);
             buildFoodCarts(root);
             buildBillboards(root);

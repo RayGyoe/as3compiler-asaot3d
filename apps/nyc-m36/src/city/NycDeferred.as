@@ -701,6 +701,15 @@ package city
                 if (_sunShadow != null) _sunShadow.fillUniforms(u, _fwdShadowOn);
                 else NycSunShadow.clearUniforms(u, _dfgFallback);
             }
+            if (u["uTreeEnvA"] != null) {
+                u["uTreeEnvA"]["value"] = _fEnvA != null ? _fEnvA : _dfgFallback;
+                u["uTreeEnvB"]["value"] = _fEnvB != null ? _fEnvB : _dfgFallback;
+                u["uTreeEnvBlend"]["value"] = _fEnvBlend;
+                u["uTreeEnvOn"]["value"] = _fHasEnv;
+            }
+            if (u["uNoise"] != null && tables != null && tables.noiseTable != null) {
+                u["uNoise"]["value"] = tables.noiseTable;
+            }
         }
 
         private static function insertAfterPrecision(src:String, block:String):String
@@ -750,7 +759,7 @@ package city
             var fs:String = null;
             var vs:String = sm.vertexShader;
             var srgbIn:Number = 0.0;
-            var lib:String = "\n" + NycShaderLib.COMMON + "\n" + NycShaderLib.PMREM_ATLAS + "\n" + NycShaderLib.AERIAL_FOG + "\n" + n37Decls() + "\n";
+            var lib:String = "#define NYC_FWD_N37_DECLS 1\n\n" + NycShaderLib.COMMON + "\n" + NycShaderLib.PMREM_ATLAS + "\n" + NycShaderLib.AERIAL_FOG + "\n" + n37Decls() + "\n";
 
             if (srcFs.indexOf("color = toneMapColor(color);") >= 0) {
                 var isCityCsm:Boolean = srcFs.indexOf("float shadowTerm(vec3 wp") >= 0;
@@ -799,6 +808,7 @@ package city
 
                 srgbIn = (srcFs.indexOf("nycSrgbToLinear") >= 0 || srcFs.indexOf("srgbToLinear(") >= 0) ? 0.0 : 1.0;
                 if (sm.name != null && sm.name.indexOf("signal") == 0) srgbIn = 0.0;
+                if (sm.uniforms != null && sm.uniforms["uLinearForwardOut"] != null) srgbIn = 0.0;
 
                 fs = insertAfterPrecision(fBody, lib + "\nin vec3 vNycViewPos;\n");
                 fs += "\nvoid main() {\n" +
@@ -813,6 +823,7 @@ package city
                     "  " + outName + " = vec4(c, " + outName + ".a);\n" +
                     "}\n";
 
+                if (vs.indexOf("vNycViewPos") < 0) {
                 var cands:Array = ["aPos", "position", "aPosition", "aVertex"];
                 var pName:String = "aPos";
                 for (var ci:int = 0; ci < cands.length; ci++) {
@@ -825,6 +836,7 @@ package city
                 var lb:int = vs.lastIndexOf("}");
                 if (lb < 0) throw new Error("forward VS missing closing brace: " + sm.name + " " + sm.name);
                 vs = vs.slice(0, lb) + "\n  vNycViewPos = (modelViewMatrix * vec4(" + pName + ", 1.0)).xyz;\n" + vs.slice(lb);
+                }
             }
 
             var vu:Object = {};
@@ -844,7 +856,7 @@ package city
             vu["uN37ProjInv"] = { value: identityM4() };
             vu["uN37SrgbIn"] = { value: srgbIn };
             vu["uN37FogOn"] = { value: 1 };
-            if (srcFs.indexOf("float shadowTerm(vec3 wp") >= 0) NycSunShadow.addUniformSlots(vu);
+            if (srcFs.indexOf("float shadowTerm(vec3 wp") >= 0 || srcFs.indexOf("uCsmMap0") >= 0) NycSunShadow.addUniformSlots(vu);
             if (fs.indexOf("uniform sampler2D uReflTex;") >= 0) NycReflections.addUniformSlots(vu);
 
             var s2:Object = {};
@@ -852,12 +864,11 @@ package city
             if (ss != null) for (var sk:String in ss) s2[sk] = ss[sk];
             s2["uN37EnvA"] = "clamp/nearest/none";
             s2["uN37EnvB"] = "clamp/nearest/none";
-            if (srcFs.indexOf("float shadowTerm(vec3 wp") >= 0) NycSunShadow.addSamplerSlots(s2);
+            if (srcFs.indexOf("float shadowTerm(vec3 wp") >= 0 || srcFs.indexOf("uCsmMap0") >= 0) NycSunShadow.addSamplerSlots(s2);
             if (fs.indexOf("uniform sampler2D uReflTex;") >= 0) NycReflections.addSamplerSlots(s2);
             if (srcFs.indexOf("float shadowTerm(vec3 wp") >= 0) {
                 for (var swk:String in vu) { if (swk.indexOf("uShadow") == 0) { delete vu[swk]; delete s2[swk]; } }
             }
-
             var vm:ShaderMaterial = makeMat("L37_" + (sm.name != null ? sm.name : "mat"), vs, fs, vu, s2);
             _fwdLinMats[sm] = vm;
             return vm;

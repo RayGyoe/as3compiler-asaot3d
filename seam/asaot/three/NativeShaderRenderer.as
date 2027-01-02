@@ -1002,6 +1002,7 @@ package asaot.three
                 }
             }
             var stale:int = _boundMask & ~newMask;
+
             if (stale != 0)
             {
                 for (var s:int = 0; s < 8; s++)

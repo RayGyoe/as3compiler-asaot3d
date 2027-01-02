@@ -322,7 +322,7 @@ package city
             _buildBuildings(city);
             // Outer approximate trees also defer to batch 45 (alongside BoroughIslandTrees)
             // to avoid holding ~400+ MB of CPU Vector doubles plus forward VBOs on 32-bit.
-            if (!CityB44.replacesLegacy) _buildTrees(city);
+            if (!CityB44.replacesLegacy && !CityTrees.replacesTrees) _buildTrees(city);
             _buildSubway(city);
             _buildOuter(city);
 

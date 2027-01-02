@@ -111,6 +111,7 @@ package
 import city.NycTables;
     import city.NycGroundTex;
     import city.CityB44;
+    import city.CityTrees;
     import city.CityAudio;
     import city.CityTextures;
     import city.Controllers;
@@ -146,6 +147,9 @@ import city.NycTables;
         private var _data:CityData;
         private var _island:CityIsland;
         private var _b44:CityB44 = null;
+        private var _trees:CityTrees = null;
+        private var _treesStarted:Boolean = false;
+        public var treesMounted:Boolean = false;
         private var _b44RetireDone:Boolean = false;
         private var _b44Started:Boolean = false;
         private var _b44Mounted:Boolean = false;
@@ -614,8 +618,27 @@ import city.NycTables;
             System.gc();
             b44StatsPublic = _b44.summary();
             logLine("[CityB44] finalized scene+shadow programs=" + NycFacadeMaterials.programCount());
+            startTrees();
         }
 
+        private function startTrees():void
+        {
+            if (_treesStarted || _context == null) return;
+            _treesStarted = true;
+            var self:NycM36 = this;
+            _trees = new CityTrees();
+            _trees.load(_context, _sunShadow, function(t:CityTrees):void {
+                _scene.add(t.root);
+                treesMounted = true;
+                if (_sunShadow != null) _sunShadow.invalidateShadowCasters();
+                System.gc();
+                logLine("[CityTrees] mounted " + t.statsText);
+                logLine("[CityTrees] finalized");
+            }, function(errT:Error):void {
+                logLine("[CityTrees] FAILED: " + errT.message);
+            });
+        }
+        
         public function b44Info():Object
         {
             return _b44 != null ? _b44.summary() : null;
@@ -1039,6 +1062,12 @@ import city.NycTables;
                 var bp:Vector3 = _camera.position;
                 if (!_b44Started && _elapsed > 15.0) { _islandFinished = true; startB44(); }
                 _b44.update(_camera, (_abPose != null ? 0.0 : _elapsed), bp.x, bp.z);
+            }
+            if (_trees != null && _trees.isReady)
+            {
+                var tvp:Vector3 = _camera.position;
+                var tls:Object = (_lightCur != null) ? _lightCur : LightPresets.presetState(0, null);
+                _trees.update(tvp.x, tvp.y, tvp.z, (_abPose != null ? 0.0 : _elapsed), false, tls);
             }
             if (_sound != null && _ctl != null && _cam != null)
             {
